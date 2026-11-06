@@ -1,14 +1,77 @@
 # 관심 기업 목록
 # name: 기업 공식 명칭
-# aliases: 기사 본문/제목에서 매칭에 쓸 별칭(약칭, 영문명 등)
+# aliases: 기사 본문/제목에서 매칭에 쓸 별칭(약칭, 영문명, 옛 사명 등)
 companies:
+  # ── IT 서비스 · 플랫폼 ──
   - name: "네이버"
     aliases: ["NAVER", "네이버클라우드"]
   - name: "카카오"
     aliases: ["Kakao", "카카오톡"]
-  - name: "삼성전자"
-    aliases: ["Samsung Electronics", "삼성"]
   - name: "쿠팡"
     aliases: ["Coupang"]
   - name: "토스"
     aliases: ["비바리퍼블리카", "Toss"]
+  - name: "우아한형제들"
+    aliases: ["배달의민족", "Woowa Brothers"]
+  - name: "당근마켓"
+    aliases: ["Daangn"]
+  - name: "라인플러스"
+    aliases: ["LINE Plus"]
+  - name: "무신사"
+    aliases: ["MUSINSA"]
+  - name: "컬리"
+    aliases: ["마켓컬리", "Kurly"]
+  - name: "야놀자"
+    aliases: ["Yanolja"]
+
+  # ── 금융 IT ──
+  - name: "카카오뱅크"
+    aliases: ["KakaoBank"]
+  - name: "카카오페이"
+    aliases: ["KakaoPay"]
+  - name: "네이버페이"
+    aliases: ["네이버파이낸셜", "Naver Financial"]
+
+  # ── 대기업 IT · SI ──
+  - name: "삼성전자"
+    aliases: ["Samsung Electronics"]
+  - name: "삼성SDS"
+    aliases: ["삼성에스디에스", "Samsung SDS"]
+  - name: "LG CNS"
+    aliases: ["LG씨엔에스", "엘지씨엔에스"]
+  - name: "LG전자"
+    aliases: ["LG Electronics"]
+  - name: "SK AX"
+    aliases: ["SK C&C", "SK씨앤씨"]
+  - name: "SK하이닉스"
+    aliases: ["SK hynix"]
+  - name: "KT"
+    aliases: ["케이티"]
+  - name: "SK텔레콤"
+    aliases: ["SKT"]
+  - name: "LG유플러스"
+    aliases: ["LGU+", "LG U+"]
+
+  # ── 모빌리티 · 제조 IT ──
+  - name: "현대오토에버"
+    aliases: ["Hyundai AutoEver"]
+  - name: "현대자동차"
+    aliases: ["현대차", "Hyundai Motor"]
+  - name: "현대모비스"
+    aliases: ["Hyundai Mobis"]
+
+  # ── 방산 ──
+  - name: "LIG D&A"
+    aliases: ["LIG넥스원", "LIG Nex1", "LIG디펜스앤에어로스페이스"]
+  - name: "한화시스템"
+    aliases: ["Hanwha Systems"]
+
+  # ── 게임 ──
+  - name: "넥슨"
+    aliases: ["NEXON"]
+  - name: "엔씨소프트"
+    aliases: ["NCSOFT"]
+  - name: "넷마블"
+    aliases: ["Netmarble"]
+  - name: "크래프톤"
+    aliases: ["KRAFTON"]

@@ -1,15 +1,44 @@
 """환경 변수(.env) 로딩.
 
-TODO: python-dotenv로 .env를 읽어 설정값을 노출한다.
-- DB 접속 정보 (storage 쪽에서 주로 사용)
-- NAVER_CLIENT_ID / NAVER_CLIENT_SECRET
-- COLLECT_INTERVAL_SECONDS (기본 600)
-- LOG_LEVEL, LOG_DIR 등
-
-필수 값이 없으면 어떻게 할지(기본값 vs 예외) 구현 시 결정한다.
+실제로 그 값이 필요한 지점에서 비어 있으면 그 호출이 실패하고, 호출부가 이를 에러로 처리한다.
 """
 
-# TODO: from dataclasses import dataclass
-# TODO: @dataclass
-# TODO: class Settings: ...
-# TODO: def load_settings() -> Settings: ...
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+
+@dataclass(frozen=True)
+class Settings:
+    naver_client_id: str | None
+    naver_client_secret: str | None
+    collect_interval_seconds: int
+    log_level: str
+    postgres_host: str
+    postgres_port: int
+    postgres_db: str | None
+    postgres_user: str | None
+    postgres_password: str | None
+
+
+def load_settings(env_path: str | Path | None = None) -> Settings:
+    """.env를 로드해 Settings를 반환한다.
+
+    env_path를 지정하면 그 파일을, 아니면 기본 탐색 경로(.env)를 사용한다.
+    이미 설정된 OS 환경 변수는 .env보다 우선한다(override=False).
+    """
+    load_dotenv(dotenv_path=env_path, override=False)
+
+    return Settings(
+        naver_client_id=os.getenv("NAVER_CLIENT_ID") or None,
+        naver_client_secret=os.getenv("NAVER_CLIENT_SECRET") or None,
+        collect_interval_seconds=int(os.getenv("COLLECT_INTERVAL_SECONDS", "600")),
+        log_level=os.getenv("LOG_LEVEL", "INFO"),
+        postgres_host=os.getenv("POSTGRES_HOST", "localhost"),
+        postgres_port=int(os.getenv("POSTGRES_PORT", "5432")),
+        postgres_db=os.getenv("POSTGRES_DB") or None,
+        postgres_user=os.getenv("POSTGRES_USER") or None,
+        postgres_password=os.getenv("POSTGRES_PASSWORD") or None,
+    )
