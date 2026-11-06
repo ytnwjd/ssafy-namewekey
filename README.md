@@ -1,86 +1,54 @@
-# 나만의 자소설닷컴 — 기업 뉴스 수집기 (de-pjt)
+# 나만의 자소설닷컴
 
-> SSAFY 관통 프로젝트 6회차. 관심 기업의 기업 뉴스를 주기적으로 수집·정제해 PostgreSQL에 저장한다.
-> 다음 회차에서 Kafka Producer / Flink 연동으로 확장될 예정이라 수집(collector)과 저장(storage)을 분리된 모듈로 구성한다.
+> SSAFY 1학기 최종 관통 프로젝트. 프론트엔드·백엔드·데이터를 모노레포로 관리하고, 루트 아래 폴더 단위로 분리한다.
 
-## 활용 목적
+## 레포 구조
 
-TODO
-
-## 수집원 · 주기
-
-TODO: 수집원 목록(네이버 뉴스 검색 API, RSS 등), 기본 수집 주기(COLLECT_INTERVAL_SECONDS)
-
-## 디렉터리 구조
-
-```
-/
-├── docker-compose.yml
-├── .env.example
-├── requirements.txt
-├── config/
-│   └── companies.yaml
-├── common/
-│   ├── models.py
-│   ├── config.py
-│   └── logging_setup.py
-├── collector/
-│   ├── sources/
-│   ├── clean.py
-│   ├── company_matcher.py
-│   └── collect.py
-├── storage/
-│   ├── db.py
-│   └── repository.py
-├── postgres/
-│   └── init.sql
-├── scripts/
-│   └── verify.sql
-├── main.py
-├── tests/
-└── docs/
-    └── verification.md
+```txt
+root/
+├── frontend/
+├── backend/
+├── data/
+├── .gitignore
+└── README.md
 ```
 
-## 테이블 정의
+## Git 관리 전략
 
-TODO: `postgres/init.sql` 요약 + ERD
+- `master` : 최종 배포 버전 관리 (발표·제출용 안정 버전)
+- `develop` : 개발 변경 사항 통합
+- `master`, `develop`에는 직접 push 금지 → MR로만 머지
 
+## 브랜치 전략
 
-## 설정 (.env)
+- `feature/{영역}-{기능명}` : 새 기능 개발, `develop`에서 분기 (예: `feature/data-crawl-jobs`)
+- `fix/{영역}-{버그명}` : `develop`에서 발견한 버그 수정
+- `hotfix/{버그명}` : 배포 후 긴급 수정, `master`에서 분기 → `master`, `develop` 양쪽에 반영
+- 영역: `fe`(프론트엔드) · `be`(백엔드) · `data`(데이터 수집·정제)
 
-TODO: `.env.example` 항목별 설명
+### 작업 흐름
 
-## 설치 · 실행
+1. 작업 시작 전 `develop` 최신화 (`git pull origin develop`)
+2. `develop`에서 작업 브랜치 생성
+3. 작업 완료 후 `develop`으로 MR 생성
+4. 팀원 1명 승인 후 Squash merge
+5. 머지된 작업 브랜치는 삭제
+6. 마일스톤 단위로 `develop` → `master` 머지 후 태그 (`v1.0.0`, `v1.1.0` …)
 
-TODO
+## 커밋 컨벤션
 
-```bash
-docker compose up -d
-pip install -r requirements.txt
-python -m collector.collect --source naver_news --dry-run
-python main.py --once
+```txt
+type(scope): summary
+
+- 변경 내용 1
+- 변경 내용 2
 ```
 
-## 시간대 · 누락 값 처리 기준
+- type: `feat` · `fix` · `refactor` · `docs` · `style` · `test` · `chore`
+- scope: `fe` · `be` · `data`
+- summary: 영어, 동사 원형으로 시작, 마침표 없이 간결하게
+- 예시: `feat(data): add job posting crawler`
 
-- DB에는 `timestamptz`(UTC)로 저장한다.
-- 원본 날짜에 시간대 정보가 없으면 KST(Asia/Seoul)로 간주한다.
-- 화면/조회 표시는 KST로 변환한다.
-- `published_at`이 없으면 `collected_at`으로 대체한다.
-- `summary`, `publisher`가 없으면 `NULL`로 저장한다.
+## 영역별 문서
 
-
-## 중복 · 변경 처리 정책 (F604)
-
-TODO: `url` 정규화 기준, `content_hash` 기반 갱신 조건, 여러 수집원에서 같은 URL이 들어올 때 처리 방식
-
-
-## 오류 처리 정책 (F605)
-
-TODO: 수집/저장 각각의 재시도·건너뛰기 정책, `collect_log` 기록 방식
-
-
-## 검증 방법과 결과
-
-TODO: `docs/verification.md` 요약 (통합 단계에서 작성)
+- [data/README.md](data/README.md) — 기업 뉴스 수집·정제·저장 모듈
