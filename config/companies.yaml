@@ -1,0 +1,14 @@
+# 관심 기업 목록
+# name: 기업 공식 명칭
+# aliases: 기사 본문/제목에서 매칭에 쓸 별칭(약칭, 영문명 등)
+companies:
+  - name: "네이버"
+    aliases: ["NAVER", "네이버클라우드"]
+  - name: "카카오"
+    aliases: ["Kakao", "카카오톡"]
+  - name: "삼성전자"
+    aliases: ["Samsung Electronics", "삼성"]
+  - name: "쿠팡"
+    aliases: ["Coupang"]
+  - name: "토스"
+    aliases: ["비바리퍼블리카", "Toss"]

@@ -1,0 +1,6 @@
+requests
+feedparser
+psycopg[binary]
+python-dotenv
+PyYAML
+pytest
