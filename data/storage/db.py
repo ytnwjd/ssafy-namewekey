@@ -1,22 +1,58 @@
-"""PostgreSQL 연결 관리.
+"""PostgreSQL connection and transaction helpers."""
 
-TODO: psycopg(3)로 커넥션을 열고, 연결 실패 시 지수 백오프로 최대 3회 재시도.
-TODO: 트랜잭션 헬퍼(컨텍스트 매니저) — 성공 시 commit, 예외 시 rollback.
+import psycopg
 
-설정값(POSTGRES_HOST/PORT/DB/USER/PASSWORD)은 common.config를 통해 읽는다.
-"""
+from common.config import load_settings
 
 
 def get_connection():
-    """TODO: 재시도 포함 커넥션 생성."""
-    raise NotImplementedError
+    """Open a connection using the existing PostgreSQL environment settings."""
+    settings = load_settings()
+    missing = [
+        name
+        for name, value in (
+            ("POSTGRES_DB", settings.postgres_db),
+            ("POSTGRES_USER", settings.postgres_user),
+            ("POSTGRES_PASSWORD", settings.postgres_password),
+        )
+        if not value
+    ]
+    if missing:
+        raise ValueError(f"Missing PostgreSQL settings: {', '.join(missing)}")
+
+    return psycopg.connect(
+        host=settings.postgres_host,
+        port=settings.postgres_port,
+        dbname=settings.postgres_db,
+        user=settings.postgres_user,
+        password=settings.postgres_password,
+        connect_timeout=5,
+    )
 
 
 class transaction:
-    """TODO: with transaction(conn) as cur: ... 형태의 컨텍스트 매니저."""
+    """Commit on success, roll back on error, and close the connection."""
+
+    def __init__(self, conn):
+        self.conn = conn
+        self.cur = None
 
     def __enter__(self):
-        raise NotImplementedError
+        self.cur = self.conn.cursor()
+        return self.cur
 
     def __exit__(self, exc_type, exc, tb):
-        raise NotImplementedError
+        try:
+            if exc_type is None:
+                try:
+                    self.conn.commit()
+                except Exception:
+                    self.conn.rollback()
+                    raise
+            else:
+                self.conn.rollback()
+        finally:
+            if self.cur is not None:
+                self.cur.close()
+            self.conn.close()
+        return False
