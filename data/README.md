@@ -77,7 +77,7 @@ ERD와 SQL은 테이블·식별자·관계 및 핵심 컬럼에서 일치한다.
 | `CollectStats.fetched`, `valid`, `skipped` | 같은 이름의 `collect_log` 건수 컬럼. |
 | `CollectStats.errors` | `collect_log.error_message`에 요약할 오류 입력이다. `status`와 저장 결과의 `inserted`, `updated`, `unchanged`, `failed`는 A 입력에 없으며 저장 단계가 최종 결과로 확정한다. |
 
-`news_article.id`, `news_source.id`, `company.id`, `collect_log.id`는 DB가 생성한다. `content_hash`는 제목과 요약을 기준으로 저장 단계에서 계산하는 필드이며 A 입력 필드가 아니다. `updated_at` 역시 저장 단계의 갱신 시각이다. A와는 `source` 이름의 `news_source.name` 사전 등록 방식, `companies` 값이 `company.name`과 일치하는 기준, 모든 `datetime`이 timezone-aware인지 확인이 필요하다. `published_at` 누락 시 대체와 `summary` 누락 시 `None` 전달도 이 계약에 맞춰야 한다.
+`news_article.id`, `news_source.id`, `company.id`, `collect_log.id`는 DB가 생성한다. `content_hash`는 제목과 요약을 기준으로 저장 단계에서 계산하는 필드이며 A 입력 필드가 아니다. `updated_at` 역시 저장 단계의 갱신 시각이다. 현재 A 코드에서는 `Article.source`와 `CollectStats.source`가 모두 `naver_news`이며, `companies`는 설정의 공식 기업명으로 반환되고, 수집·발행 시각은 timezone-aware로 생성된다. 따라서 확인한 입력 규격 차이는 없다. DB에는 전달된 수집원 이름과 기업 공식명이 각각 `news_source.name`, `company.name`으로 사전 등록되어 있어야 한다.
 
 ### 시간대와 누락 값
 
@@ -91,18 +91,67 @@ ERD와 SQL은 테이블·식별자·관계 및 핵심 컬럼에서 일치한다.
 
 ## 설정 (.env)
 
-TODO: `.env.example` 항목별 설명
+`data/.env.example`을 `data/.env`로 복사하고 `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`를 설정한다. 실제 `.env`와 접속 정보는 저장소에 커밋하지 않는다. `POSTGRES_HOST`는 로컬 실행 기준 `localhost`, `POSTGRES_PORT` 기본값은 `5432`다. `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET`, 수집 주기와 로그 수준은 수집 쪽 설정이다.
 
 ## 설치 · 실행
 
-TODO
+Compose 파일과 초기 스키마는 `data/`에 있다. PostgreSQL 컨테이너를 시작하고 Python 의존성을 설치한다.
 
 ```bash
+cd data
+cp .env.example .env
+# .env의 POSTGRES_DB, POSTGRES_USER, POSTGRES_PASSWORD를 실제 개발값으로 설정
 docker compose up -d
 pip install -r requirements.txt
-python -m collector.collect --source naver_news --dry-run
-python main.py --once
 ```
+
+`docker compose down`은 컨테이너를 멈추지만 `pgdata` named volume을 보존한다. 기존 데이터를 보존하려면 `docker compose down -v`를 사용하지 않는다. `postgres/init.sql`은 PostgreSQL 데이터 디렉터리가 비어 있을 때만 자동 실행된다. 이미 생성된 DB에는 스키마 변경을 별도로 적용해야 한다.
+
+### 수집원·기업 사전 준비
+
+`Article.source`는 `news_source.name`에 이미 등록되어 있어야 한다. 현재 A의 Naver 어댑터는 `naver_news`를 전달한다. `Article.companies`의 이름도 `company.name`에 등록되어 있어야 매칭 행을 저장한다. 알 수 없는 수집원은 전체 배치를 롤백하고, 등록되지 않은 기업명은 경고를 남기고 해당 연결만 건너뛴다. 예시 사전 등록 SQL:
+
+```sql
+INSERT INTO news_source (name, type, base_url)
+VALUES ('naver_news', 'api', 'https://naverapihub.apigw.ntruss.com/search/v1/news')
+ON CONFLICT (name) DO NOTHING;
+
+INSERT INTO company (name) VALUES ('네이버')
+ON CONFLICT (name) DO NOTHING;
+```
+
+### A → B 입력 예시
+
+저장 호출은 `save(articles, stats)`이며 `Article`과 `CollectStats`는 `common/models.py` 정의를 따른다. 아래 시간은 timezone-aware 예시다.
+
+```python
+from datetime import datetime, timezone
+from common.models import Article, CollectStats
+from storage.repository import save
+
+collected_at = datetime.now(timezone.utc)
+articles = [Article(
+    url="https://example.com/news/123",  # A가 정규화한 URL
+    source="naver_news",
+    title="네이버 새 서비스 출시",
+    summary=None,
+    publisher=None,
+    published_at=collected_at,  # 발행 시각을 모를 때 수집 시각으로 대체
+    collected_at=collected_at,
+    companies=["네이버"],
+)]
+stats = CollectStats(
+    source="naver_news",
+    started_at=collected_at,
+    finished_at=collected_at,
+    fetched=1,
+    valid=1,
+    skipped=0,
+)
+result = save(articles, stats)
+```
+
+기사 행과 기업 연결은 배치 전체를 하나의 트랜잭션으로 저장한다. URL 중복 시 제목·요약 해시가 달라진 경우에만 제목·요약·해시·`updated_at`을 갱신한다. 같은 내용이면 기사는 변경하지 않되 새 기업 연결을 추가한다. `source_id`, 최초 `collected_at`, `publisher`, `published_at`은 URL 충돌 시 기존 값을 유지한다.
 
 ## 시간대 · 누락 값 처리 기준
 
@@ -115,14 +164,35 @@ python main.py --once
 
 ## 중복 · 변경 처리 정책 (F604)
 
-TODO: `url` 정규화 기준, `content_hash` 기반 갱신 조건, 여러 수집원에서 같은 URL이 들어올 때 처리 방식
+저장기는 URL을 자체 정규화하지 않고 A가 전달한 정규화 URL을 UNIQUE 기준으로 사용한다. 제목과 nullable 요약의 JSON 표현에 SHA-256을 계산한다. 해시가 바뀔 때만 기사 제목·요약·해시와 `updated_at`을 갱신하고, 같으면 `updated_at`을 유지한다. 같은 URL이 다른 수집원에서 들어오면 최초 `source_id`와 최초 수집 시각을 보존한다. 기업 연결은 매 저장마다 `ON CONFLICT DO NOTHING`으로 추가하므로 기존 연결을 중복 생성하지 않는다.
 
 
 ## 오류 처리 정책 (F605)
 
-TODO: 수집/저장 각각의 재시도·건너뛰기 정책, `collect_log` 기록 방식
+저장 배치 도중 오류가 나면 기사와 기업 연결을 모두 롤백한다. DB 연결과 배치 트랜잭션은 각각 최대 3회 시도하되, SQLSTATE상 연결·직렬화·일시 서버 상태 오류만 재시도한다. 제약 위반과 다른 영구 오류는 재시도하지 않는다. 실패 후 별도 연결/트랜잭션으로 `collect_log`를 기록해 롤백의 영향을 받지 않게 한다. 로그에는 최종 `inserted`, `updated`, `unchanged`, `failed`만 반영한다. DB 연결 또는 실패 로그 기록도 불가능하면 애플리케이션 로거에 오류 원인을 남긴다.
 
 
 ## 검증 방법과 결과
 
-TODO: `docs/verification.md` 요약 (통합 단계에서 작성)
+테스트 DB에 접속하도록 `.env` 값을 설정한 뒤 `data/`에서 다음 명령으로 실제 PostgreSQL 통합 시나리오를 실행한다. 이 검증은 고유 URL의 합성 데이터와 고유 기업명을 사용하며 기존 기사·기업·볼륨을 삭제하지 않는다.
+
+```bash
+python -m scripts.verify_storage
+```
+
+검증 쿼리는 [`scripts/verify.sql`](scripts/verify.sql)의 7~9번이다. 기사·기업 연결 및 시간은 KST로 표시하며, URL/연결 중복 쿼리는 결과가 0행이어야 한다.
+
+### PostgreSQL 통합 검증 결과
+
+검증은 PostgreSQL 16에서 기존 Compose/init.sql을 사용해 별도 Compose project `news-storage-ticket-verify`와 별도 named volume `news-storage-ticket-verify_pgdata`로 실행했다. 기본 `pgdata` 볼륨은 사용하거나 삭제하지 않았다. `python -m scripts.verify_storage`는 고유 ID `4790b6f22be34c9595b8cd8c30471bf2`인 합성 샘플을 만들었다.
+
+| 시나리오 | 실제 결과 |
+| --- | --- |
+| 최초 기사와 기업 연결 저장 | `inserted=1`, `updated=0`, `unchanged=0`, `failed=0`; 처음 전달한 요약·언론사 `None`이 SQL에서 NULL이고, 기사와 기업 연결 1건 확인 |
+| 동일 배치 3회 반복 | 매회 `unchanged=1`; 세 번 모두 `updated_at`은 계속 NULL |
+| 제목·요약 변경 | `updated=1`; 변경된 두 필드 저장 및 `updated_at=2026-11-06 17:40:25.539327` 확인 |
+| 같은 기사에 두 번째 기업 연결 | `unchanged=1`; 기사 1건의 연결 기업 수 2 확인 |
+| DB 트리거 강제 오류로 2건 배치 실패 | 반환 `inserted=0`, `updated=0`, `unchanged=0`, `failed=2`; 두 기사 모두 롤백됨. 별도 `collect_log`에는 `status=failed`, `inserted=0`, `updated=0`, `unchanged=0`, `failed=2`와 오류 원인이 기록됨 |
+| 중복 확인 SQL | 중복 URL 0건, 중복 기사–기업 연결 0건 |
+
+`scripts/verify.sql` 전체를 검증 DB에서 실행했다. 결과에는 `naver_news` 기사와 두 기업 연결, 발행 시각 `2026-11-06 17:40:25.018540` KST 및 갱신 시각이 표시됐고, 강제 오류 로그가 최상단에 `failed=2`로 나왔다. URL 중복과 기사–기업 연결 중복은 각각 0행이었다. 실행 스크립트의 전체 assertion도 통과했다. Python 테스트 결과: `51 passed` (`python -m pytest -q`).

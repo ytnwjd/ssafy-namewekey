@@ -48,3 +48,45 @@ SELECT
 FROM collect_log
 ORDER BY finished_at DESC
 LIMIT 10;
+
+-- 7) 샘플 저장 스크립트가 만든 기사와 기업 연결 (스크립트 실행별 URL)
+SELECT
+    a.url,
+    a.title,
+    a.summary,
+    a.publisher,
+    s.name AS source,
+    c.name AS company,
+    a.published_at AT TIME ZONE 'Asia/Seoul' AS published_at_kst,
+    a.collected_at AT TIME ZONE 'Asia/Seoul' AS collected_at_kst,
+    a.updated_at AT TIME ZONE 'Asia/Seoul' AS updated_at_kst,
+    a.content_hash
+FROM news_article a
+JOIN news_source s ON s.id = a.source_id
+LEFT JOIN article_company ac ON ac.article_id = a.id
+LEFT JOIN company c ON c.id = ac.company_id
+WHERE a.url LIKE 'https://storage-verification.invalid/%'
+ORDER BY a.collected_at DESC, c.name;
+
+-- 8) 저장 검증용 실행 로그 (최신 실행 결과와 실패 사유)
+SELECT
+    source, status, fetched, valid, skipped,
+    inserted, updated, unchanged, failed,
+    started_at AT TIME ZONE 'Asia/Seoul' AS started_at_kst,
+    finished_at AT TIME ZONE 'Asia/Seoul' AS finished_at_kst,
+    error_message
+FROM collect_log
+WHERE source = 'naver_news'
+ORDER BY finished_at DESC
+LIMIT 10;
+
+-- 9) URL 또는 기사-기업 연결 중복 (두 조회 모두 0행이어야 함)
+SELECT url, count(*)
+FROM news_article
+GROUP BY url
+HAVING count(*) > 1;
+
+SELECT article_id, company_id, count(*)
+FROM article_company
+GROUP BY article_id, company_id
+HAVING count(*) > 1;
