@@ -6,3 +6,5 @@ venv/
 output/
 logs/
 *.log
+.vscode/
+.idea/
