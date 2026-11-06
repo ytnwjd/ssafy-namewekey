@@ -8,3 +8,4 @@ logs/
 *.log
 .vscode/
 .idea/
+.pytest_cache/
