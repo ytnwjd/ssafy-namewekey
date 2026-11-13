@@ -1,0 +1,6 @@
+-- 가공 결과 컬럼 추가 (담당: 임승화)
+--
+-- - pgvector 확장
+-- - news_article: category, keywords TEXT[], embedding vector(1536),
+--                 embedding_model, embedding_status (done / failed / pending)
+-- - 유사 기사 조회용 벡터 인덱스

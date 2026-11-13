@@ -1,0 +1,84 @@
+# Kafka 실행 환경
+#
+# - ZooKeeper 1대 + Kafka 브로커 1대 (Confluent Platform 7.6 = Apache Kafka 3.6)
+# - 리스너
+#     호스트(Producer를 로컬에서 실행할 때): localhost:9092
+#     컨테이너(Flink 등 같은 네트워크 안에서): kafka:29092
+# - kafka-init: 브로커가 뜨면 scripts/create_topics.sh로 토픽을 만들고 종료한다
+# - 네트워크 news-pipeline: PostgreSQL·Flink와 공유
+#
+# 실행 (data/ 에서):
+#   docker compose -f docker-compose.yml -f docker-compose-kafka.yml up -d
+#   docker compose -f docker-compose.yml -f docker-compose-kafka.yml -f docker-compose-flink.yml up -d
+# 토픽만 다시 만들기:
+#   docker compose -f docker-compose-kafka.yml run --rm kafka-init
+
+
+services:
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.6.1
+    restart: unless-stopped
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    volumes:
+      - zookeeper-data:/var/lib/zookeeper/data
+      - zookeeper-log:/var/lib/zookeeper/log
+    networks:
+      - news-pipeline
+
+  kafka:
+    image: confluentinc/cp-kafka:7.6.1
+    restart: unless-stopped
+    depends_on:
+      - zookeeper
+    ports:
+      - "${KAFKA_HOST_PORT:-9092}:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:29092,EXTERNAL://0.0.0.0:9092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://localhost:${KAFKA_HOST_PORT:-9092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      # 토픽은 kafka-init에서 명시적으로 만든다 (오타 토픽이 자동 생성되지 않게)
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server kafka:29092 > /dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 15s
+    networks:
+      - news-pipeline
+
+  kafka-init:
+    image: confluentinc/cp-kafka:7.6.1
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP: kafka:29092
+      KAFKA_TOPIC_NEWS: ${KAFKA_TOPIC_NEWS:-news.raw}
+      KAFKA_TOPIC_DLQ: ${KAFKA_TOPIC_DLQ:-news.dlq}
+    volumes:
+      - ./scripts/create_topics.sh:/create_topics.sh:ro
+    entrypoint: ["sh", "/create_topics.sh"]
+    restart: "no"
+    networks:
+      - news-pipeline
+
+volumes:
+  zookeeper-data:
+  zookeeper-log:
+  kafka-data:
+
+networks:
+  news-pipeline:
+    name: news-pipeline
