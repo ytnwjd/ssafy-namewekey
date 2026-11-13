@@ -1,0 +1,8 @@
+# Kafka 실행 환경 (담당: 유수정)
+#
+# - Kafka 단일 브로커 (KRaft 모드, ZooKeeper 없음)
+# - 토픽: news.raw (기업 뉴스), news.dlq (파싱·구조 오류 메시지)
+# - PostgreSQL·Flink compose와 같은 네트워크를 사용한다 (네트워크 이름은 docs/stream-contract.md)
+#
+# 실행 예:
+#   docker compose -f docker-compose.yml -f docker-compose-kafka.yml -f docker-compose-flink.yml up -d

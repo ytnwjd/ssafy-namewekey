@@ -1,0 +1,5 @@
+# Flink 실행 환경 (담당: 임승화)
+#
+# - JobManager / TaskManager
+# - consumer/Dockerfile 이미지 사용 (PyFlink + Kafka connector)
+# - Kafka·PostgreSQL과 같은 네트워크를 사용한다 (네트워크 이름은 docs/stream-contract.md)
