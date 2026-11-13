@@ -5,7 +5,10 @@ collect(source_name) -> tuple[list[Article], CollectStats]
   2. clean.py로 정제 (strip_html, normalize_url, parse_datetime)
   3. clean.validate로 검증, 실패 항목은 skipped로 집계하고 계속 진행
   4. company_matcher로 companies 채우기 (정제된 title+summary 기준으로 전체 관심기업과 재매칭)
-  5. Article 리스트 + CollectStats 반환
+  5. 정규화 URL 기준으로 중복 제거 — 여러 기업 검색에 같은 기사가 걸리면 1건으로 합치고
+     companies는 합집합으로 모은다. valid는 중복 제거 후 건수다
+     (fetched - skipped - valid = 중복으로 합쳐진 건수)
+  6. Article 리스트 + CollectStats 반환
 
 오류 처리 정책 (F605, 수집 쪽):
 - HTTP 요청 timeout=10초, 실패 시 지수 백오프로 최대 3회 재시도 (sources/naver_news.fetch에서 처리)
@@ -51,10 +54,10 @@ def collect(source_name: str) -> tuple[list[Article], CollectStats]:
 
     started_at = datetime.now(timezone.utc)
     fetched = 0
-    valid = 0
     skipped = 0
+    duplicates = 0
     errors: list[str] = []
-    articles: list[Article] = []
+    articles_by_url: dict[str, Article] = {}
 
     for company in companies:
         company_name = company["name"]
@@ -83,22 +86,27 @@ def collect(source_name: str) -> tuple[list[Article], CollectStats]:
                 continue
 
             published_at = clean.parse_datetime(raw.get("published_raw")) or collected_at
-            matched_companies = match_companies(title, summary, companies)
+            matched_companies = match_companies(title, summary, companies) or raw.get("companies", [])
 
-            articles.append(
-                Article(
-                    url=url,
-                    source=raw["source"],
-                    title=title,
-                    summary=summary,
-                    publisher=raw.get("publisher"),
-                    published_at=published_at,
-                    collected_at=collected_at,
-                    companies=matched_companies or raw.get("companies", []),
-                )
+            existing = articles_by_url.get(url)
+            if existing is not None:
+                duplicates += 1
+                existing.companies = list(dict.fromkeys([*existing.companies, *matched_companies]))
+                continue
+
+            articles_by_url[url] = Article(
+                url=url,
+                source=raw["source"],
+                title=title,
+                summary=summary,
+                publisher=raw.get("publisher"),
+                published_at=published_at,
+                collected_at=collected_at,
+                companies=list(matched_companies),
             )
-            valid += 1
 
+    articles = list(articles_by_url.values())
+    valid = len(articles)
     finished_at = datetime.now(timezone.utc)
     stats = CollectStats(
         source=source_name,
@@ -110,11 +118,12 @@ def collect(source_name: str) -> tuple[list[Article], CollectStats]:
         errors=errors,
     )
     logger.info(
-        "collect done: source=%s fetched=%d valid=%d skipped=%d errors=%d",
+        "collect done: source=%s fetched=%d valid=%d skipped=%d duplicates=%d errors=%d",
         source_name,
         fetched,
         valid,
         skipped,
+        duplicates,
         len(errors),
     )
     return articles, stats
