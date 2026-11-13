@@ -10,6 +10,7 @@ import requests
 
 from collector.collect import collect
 from common.config import Settings
+from common.sources import RssFeed
 
 FAKE_SETTINGS = Settings(
     naver_client_id="id",
@@ -151,3 +152,69 @@ def test_duplicate_merges_fallback_company_of_each_search(mock_settings, mock_co
     assert len(articles) == 1
     assert articles[0].companies == ["네이버", "카카오"]
     assert (stats.fetched, stats.valid) == (2, 1)
+
+
+# ── RSS 수집원 ─────────────────────────────────────────────
+
+RSS_FEED = RssFeed("rss_test", "https://feed.invalid/rss", "테스트신문")
+
+
+def _rss_entry(title, link, summary="요약"):
+    return {"title": title, "link": link, "summary": summary, "published": "Fri, 13 Nov 2026 10:00:00 +0900"}
+
+
+@pytest.fixture
+def rss_env():
+    with (
+        patch("collector.collect.supported_sources", return_value=("naver_news", "rss_test")),
+        patch("collector.collect.load_rss_feeds", return_value=[RSS_FEED]),
+        patch("collector.collect.load_companies", return_value=FAKE_COMPANIES),
+        patch("collector.collect.rss.fetch") as mock_fetch,
+    ):
+        yield mock_fetch
+
+
+def test_rss_keeps_only_articles_mentioning_companies(rss_env):
+    rss_env.return_value = [
+        _rss_entry("네이버 신규 서비스", "https://example.com/1"),
+        _rss_entry("날씨 소식", "https://example.com/2"),  # 관심 기업 없음
+        _rss_entry("", "https://example.com/3"),  # 제목 없음
+    ]
+
+    articles, stats = collect("rss_test")
+
+    assert [a.url for a in articles] == ["https://example.com/1"]
+    assert articles[0].companies == ["네이버"]
+    assert articles[0].source == "rss_test"
+    assert articles[0].publisher == "테스트신문"
+    # 관심 기업이 없는 기사는 skipped(검증 실패)가 아니라 저장 대상에서 빠진 것
+    assert (stats.fetched, stats.valid, stats.skipped) == (3, 1, 1)
+    assert stats.errors == []
+
+
+def test_rss_fetch_failure_is_recorded(rss_env):
+    rss_env.side_effect = requests.ConnectionError("down")
+
+    articles, stats = collect("rss_test")
+
+    assert articles == []
+    assert stats.fetched == 0
+    assert "rss_test" in stats.errors[0]
+
+
+def test_rss_parse_failure_is_recorded(rss_env):
+    from collector.sources.rss import FeedParseError
+
+    rss_env.side_effect = FeedParseError("not a valid feed")
+
+    articles, stats = collect("rss_test")
+
+    assert articles == []
+    assert "not a valid feed" in stats.errors[0]
+
+
+def test_rss_source_does_not_call_naver(rss_env):
+    rss_env.return_value = []
+    with patch("collector.collect.naver_news.fetch") as naver_fetch:
+        collect("rss_test")
+    naver_fetch.assert_not_called()
