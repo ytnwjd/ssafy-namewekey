@@ -105,3 +105,49 @@ class TestCollect:
         assert stats.fetched == 1  # 카카오분만 집계됨
         assert stats.valid == 1
         assert len(articles) == 1
+
+
+@patch("collector.collect.naver_news.fetch")
+@patch("collector.collect.load_companies")
+@patch("collector.collect.load_settings")
+def test_same_url_from_multiple_company_searches_is_merged(mock_settings, mock_companies, mock_fetch):
+    """네이버·카카오 검색 양쪽에 같은 기사가 걸리면 1건으로 합치고 기업을 모두 남긴다."""
+    mock_settings.return_value = FAKE_SETTINGS
+    mock_companies.return_value = FAKE_COMPANIES  # 네이버, 카카오
+    both = {
+        **VALID_ITEM,
+        "title": "<b>네이버</b>·<b>카카오</b> 협업 발표",
+        "description": "두 회사가 협업한다.",
+        # 같은 기사, 추적 파라미터만 다름 -> 정규화 후 같은 URL
+        "originallink": "https://example.com/both?utm_source=naver",
+    }
+    second_copy = {**both, "originallink": "https://example.com/both?utm_campaign=x"}
+
+    def fetch_side_effect(client_id, client_secret, query, display=20):
+        return [both] if query == "네이버" else [second_copy]
+
+    mock_fetch.side_effect = fetch_side_effect
+
+    articles, stats = collect("naver_news")
+
+    assert len(articles) == 1
+    assert articles[0].url == "https://example.com/both"
+    assert articles[0].companies == ["네이버", "카카오"]
+    assert (stats.fetched, stats.valid, stats.skipped) == (2, 1, 0)
+
+
+@patch("collector.collect.naver_news.fetch")
+@patch("collector.collect.load_companies")
+@patch("collector.collect.load_settings")
+def test_duplicate_merges_fallback_company_of_each_search(mock_settings, mock_companies, mock_fetch):
+    """본문에 기업명이 없어 검색어 기업으로 대체된 경우에도 두 검색어 기업이 모두 남는다."""
+    mock_settings.return_value = FAKE_SETTINGS
+    mock_companies.return_value = FAKE_COMPANIES
+    no_mention = {**VALID_ITEM, "title": "IT 업계 동향", "description": "업계 소식"}
+    mock_fetch.return_value = [no_mention]
+
+    articles, stats = collect("naver_news")
+
+    assert len(articles) == 1
+    assert articles[0].companies == ["네이버", "카카오"]
+    assert (stats.fetched, stats.valid) == (2, 1)
