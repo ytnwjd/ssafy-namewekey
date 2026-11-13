@@ -90,3 +90,67 @@ SELECT article_id, company_id, count(*)
 FROM article_company
 GROUP BY article_id, company_id
 HAVING count(*) > 1;
+
+-- B-06 integration verification. Replace the run id with the value used by
+-- `python -m scripts.send_test_messages --b06-phase ... --run-id <id>`.
+-- The test URL is https://pipeline-test.invalid/b06/<run-id>/state.
+SELECT a.id, a.url, a.title, a.content_hash, a.embedding_model,
+       a.embedding_status, md5(a.embedding::text) AS embedding_fingerprint,
+       vector_dims(a.embedding) AS embedding_dim,
+       array_agg(c.name ORDER BY c.name) FILTER (WHERE c.name IS NOT NULL) AS companies
+FROM news_article a
+LEFT JOIN article_company ac ON ac.article_id = a.id
+LEFT JOIN company c ON c.id = ac.company_id
+WHERE a.url = 'https://pipeline-test.invalid/b06/replace-run-id/state'
+GROUP BY a.id;
+
+-- The baseline, duplicate, company-add, and content-update messages must leave
+-- one row for the URL; company additions are additive and link rows are unique.
+SELECT count(*) AS article_rows
+FROM news_article
+WHERE url = 'https://pipeline-test.invalid/b06/replace-run-id/state';
+SELECT count(*) AS db_recovery_article_rows
+FROM news_article
+WHERE url = 'https://pipeline-test.invalid/b06/replace-run-id/db-recovery';
+SELECT c.name, count(*) AS link_rows
+FROM article_company ac
+JOIN news_article a ON a.id = ac.article_id
+JOIN company c ON c.id = ac.company_id
+WHERE a.url = 'https://pipeline-test.invalid/b06/replace-run-id/state'
+GROUP BY c.name
+ORDER BY c.name;
+
+-- Compare the embedding_fingerprint before/after the company-add phase. It
+-- should stay identical when the baseline embedding succeeded.
+-- After a deliberately failed content-update embedding, embedding_fingerprint,
+-- embedding_model, and embedding_dim should be NULL and status should be failed.
+
+-- Backfill residuals (actual counts, not fixture assumptions).
+SELECT count(*) AS backfill_remaining
+FROM news_article
+WHERE embedding IS NULL OR embedding_status IN ('pending', 'failed');
+SELECT embedding_status, count(*)
+FROM news_article
+GROUP BY embedding_status
+ORDER BY embedding_status;
+
+-- Cosine nearest neighbors for a successful B-06 reference article. The base
+-- article itself is excluded, and only completed vectors from the same model
+-- participate. Fewer than five rows may be returned in a small verification DB.
+WITH reference AS (
+    SELECT id, embedding, embedding_model
+    FROM news_article
+    WHERE url = 'https://pipeline-test.invalid/b06/replace-run-id/similarity/1'
+      AND embedding IS NOT NULL
+      AND embedding_status = 'done'
+)
+SELECT candidate.id, candidate.url, candidate.title,
+       candidate.embedding <=> reference.embedding AS cosine_distance
+FROM reference
+JOIN news_article candidate
+  ON candidate.embedding_model = reference.embedding_model
+WHERE candidate.id <> reference.id
+  AND candidate.embedding_status = 'done'
+  AND candidate.embedding IS NOT NULL
+ORDER BY candidate.embedding <=> reference.embedding
+LIMIT 5;

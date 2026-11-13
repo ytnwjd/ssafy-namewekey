@@ -1,0 +1,10 @@
+# Optional network isolation for disposable integration-test Compose projects.
+# The project name already scopes named volumes; this override prevents sharing
+# the production network, where the explicit news-pipeline name would overlap.
+networks:
+  news-pipeline:
+    name: news-b06-verify-network
+
+volumes:
+  pgdata:
+    name: ${B06_PGDATA_VOLUME:-news-b06-verify_pgdata}

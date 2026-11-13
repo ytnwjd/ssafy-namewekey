@@ -3,6 +3,8 @@
 --   원본에 timezone 정보가 없으면 KST(Asia/Seoul)로 간주한 뒤 UTC로 변환해 넣는다.
 --   화면 표시는 KST로 변환해서 보여준다.
 
+CREATE EXTENSION IF NOT EXISTS vector;
+
 CREATE TABLE IF NOT EXISTS company (
     id          SERIAL PRIMARY KEY,
     name        TEXT NOT NULL UNIQUE,           -- 기업 공식 명칭
@@ -26,10 +28,19 @@ CREATE TABLE IF NOT EXISTS news_article (
     published_at    TIMESTAMPTZ NOT NULL,        -- 원문 발행 시각(UTC 저장). 없으면 collected_at으로 대체
     collected_at    TIMESTAMPTZ NOT NULL,        -- 최초 수집 시각(UTC)
     updated_at      TIMESTAMPTZ,                 -- 내용이 바뀌어 갱신된 시각(UTC). 갱신 이력 없으면 NULL
-    content_hash    TEXT NOT NULL                -- title+summary 기준 해시. 변경 감지(F604)에 사용
+    content_hash    TEXT NOT NULL,               -- title+summary 기준 해시. 변경 감지(F604)에 사용
+    category        TEXT NOT NULL DEFAULT '기타',
+    keywords        TEXT[] NOT NULL DEFAULT '{}',
+    embedding       vector(1536),
+    embedding_model TEXT,
+    embedding_status TEXT NOT NULL DEFAULT 'pending',
+    CONSTRAINT chk_news_article_embedding_status
+        CHECK (embedding_status IN ('done', 'failed', 'pending'))
 );
 
 CREATE INDEX IF NOT EXISTS idx_news_article_published_at ON news_article (published_at);
+CREATE INDEX IF NOT EXISTS idx_news_article_embedding_hnsw
+    ON news_article USING hnsw (embedding vector_cosine_ops);
 
 CREATE TABLE IF NOT EXISTS article_company (
     article_id  INTEGER NOT NULL REFERENCES news_article(id) ON DELETE CASCADE,

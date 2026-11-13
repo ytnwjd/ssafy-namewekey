@@ -41,7 +41,7 @@
 ```
 data/
 ├── main.py                      # 진입점: seed → 수집원마다 collect() → save(), 주기 반복
-├── docker-compose.yml           # PostgreSQL 16 + init.sql 자동 실행
+├── docker-compose.yml           # pgvector/PostgreSQL 16 + init.sql 자동 실행
 ├── .env.example                 # 환경 변수 예시
 ├── requirements.txt
 ├── config/
@@ -150,6 +150,177 @@ python main.py --once   # 사전 데이터 동기화 → 수집 → 저장을 �
 ```
 
 `docker compose down`은 컨테이너를 멈추지만 `pgdata` named volume을 보존한다. 기존 데이터를 보존하려면 `docker compose down -v`를 사용하지 않는다. `postgres/init.sql`은 PostgreSQL 데이터 디렉터리가 비어 있을 때만 자동 실행된다. 이미 생성된 DB에는 스키마 변경을 별도로 적용해야 한다.
+
+### Kafka · Flink 실행 (B-01)
+
+Kafka와 Flink 설정도 `data/` 기준 상대 경로를 사용한다. 먼저 `data/.env.example`을 `data/.env`로 복사하고 PostgreSQL 접속 값을 채운 뒤, 저장소 루트가 아닌 `data/`에서 아래처럼 전체 스택을 시작한다.
+
+```bash
+cd data
+docker compose -f docker-compose.yml -f docker-compose-kafka.yml -f docker-compose-flink.yml up -d --build
+docker compose -f docker-compose.yml -f docker-compose-kafka.yml -f docker-compose-flink.yml ps
+```
+
+Compose 서비스명은 `postgres`, `kafka`, `kafka-init`, `jobmanager`, `taskmanager`다. 세 Compose 파일은 `news-pipeline` 네트워크를 공유하고 PostgreSQL 데이터는 기본 Compose의 `pgdata` named volume에 남는다. Flink JobManager는 Kafka healthcheck와 토픽 생성 서비스, PostgreSQL healthcheck가 끝난 뒤 시작한다. 컨테이너 간 접속은 Kafka `kafka:29092`, PostgreSQL `postgres:5432`를 사용하며 호스트에서 접속할 때는 Kafka `localhost:9092`, PostgreSQL `localhost:5432`다. Flink UI는 [http://localhost:8081](http://localhost:8081)에서 확인한다 (`FLINK_UI_PORT`로 호스트 포트를 바꿀 수 있다).
+
+Job 진입점은 `consumer/job.py`다. 입력은 `KAFKA_TOPIC_NEWS`(기본 `news.raw`), DLQ는 `KAFKA_TOPIC_DLQ`(기본 `news.dlq`)를 사용한다. 새 consumer group은 최초 시작 때 기존 offset이 없으면 `latest`부터 읽고, 이후에는 checkpoint offset부터 이어 읽는다. `common.message.parse_message()`가 `MessageParseError`를 내면 `error_type=parse`, `MessageSchemaError`면 `error_type=schema`로 분류해 `common.message.dlq_message()` 형식의 JSON을 DLQ로 전송한다. 정상 메시지는 원문 JSON을 유지해 URL별 변경 감지·가공 단계로 넘긴다.
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose-kafka.yml -f docker-compose-flink.yml exec jobmanager /opt/flink/bin/flink run -py /opt/flink/usrlib/consumer/job.py
+```
+
+Job을 제출한 뒤 Flink UI에서 Job 상태가 `RUNNING`이고 TaskManager가 등록된 것을 확인한 다음 별도 터미널에서 아래 순서로 parse 오류, 계약 오류, 정상 기사를 보낸다. `run-id` 값은 DLQ 조회와 TaskManager 로그를 구분하기 위해 매 실행마다 바꾼다. 새 consumer group은 `latest`부터 읽으므로 Job이 준비되기 전에 보내면 안 된다.
+
+```bash
+python -m scripts.send_test_messages --b02-smoke --run-id demo-001
+python -m scripts.send_test_messages --b03-state-smoke --run-id demo-state-001
+docker compose -f docker-compose.yml -f docker-compose-kafka.yml -f docker-compose-flink.yml logs --since 2m taskmanager
+```
+
+TaskManager 로그에서 B-03 결과 `created`, `unchanged`, `unchanged`, `content_updated`, `companies_added`와 기사 `article_id`/URL을 확인한다. GMS 설정이 없거나 API 요청이 실패하면 `embedding_status=failed`가 결과에 남지만 Job은 계속 처리한다. 다음 명령은 DLQ 전체에서 B-02 실행 marker가 든 두 오류 레코드를 보여준다(Windows PowerShell 기준).
+
+```powershell
+docker compose -f docker-compose.yml -f docker-compose-kafka.yml -f docker-compose-flink.yml exec -T kafka kafka-console-consumer --bootstrap-server kafka:29092 --topic news.dlq --from-beginning | Select-String 'b02-smoke-demo-001'
+```
+
+DLQ 토픽은 기존 `.env.example` 및 `scripts/create_topics.sh` 설정을 재사용한다. `summary`와 `publisher`의 null 허용 등 상세 검사 기준은 `common.message.parse_message()` 그대로다. B-03까지 PostgreSQL sink는 호출하지 않는다. Compose의 PostgreSQL healthcheck는 컨테이너의 `pg_isready`만 확인하므로 Flink에서 DB 인증·쿼리까지 성공하는 결과와는 구분한다. PostgreSQL 저장은 B-04에서 구현한다. Flink 서비스를 중지할 때 `down`에 `-v`를 붙이지 않는다.
+
+### URL별 변경 감지 · 가공 (B-03)
+
+`common.message.parse_message()`로 검증된 정상 JSON을 다시 파싱한 뒤 Producer가 보낸 정규화 `url`로 `key_by`한다. `consumer/flink_state.py`의 `ValueState`에는 URL별 제목·요약 해시, 기업명 목록, 직전 카테고리·키워드를 저장한다. 해시는 저장 모듈과 동일하게 JSON `[title, summary]`의 SHA-256이다.
+
+| 결과 `change_type` | 판정 | 가공·임베딩 | `save_required` |
+| --- | --- | --- | --- |
+| `created` | 해당 URL 상태 없음 | enrich + embedding | true |
+| `content_updated` | 제목 또는 요약 해시 변경 | enrich + embedding | true |
+| `companies_added` | 내용 해시는 같고 기업 연결 추가 | enrich의 키워드만 갱신, embedding 보존 | true |
+| `companies_changed` | 내용 해시는 같고 기업 연결 제거 또는 추가·제거 혼합 | enrich의 키워드만 갱신, embedding 보존 | true |
+| `unchanged` | 내용 해시·기업 집합 모두 같음 | 재가공하지 않음 | false |
+
+`enrich()` 실제 규칙은 카테고리 점수를 제목·요약으로만 계산하고, 키워드에는 입력 `companies`를 포함한다. 따라서 기업 연결만 바뀌면 기존 카테고리를 보존하고 키워드만 새 계산 결과로 교체한다. 수집 시각만 달라진 메시지는 제목·요약 해시가 같아 재임베딩하지 않는다. 임베딩은 A 모듈의 `embedding_text(title, summary)`와 `embed([text])`를 호출한다. 요약이 null이면 제목만 입력한다. `EmbeddingError`는 처리 결과의 `embedding_status=failed`, `embedding_error`에 남기며 Job을 중단하지 않는다.
+
+현재 A/B JSON 계약에는 별도 본문 필드가 없고 `summary`는 null을 허용한다. 따라서 이번 처리는 수신된 제목·요약만 사용하며, 요약이 없으면 임베딩에 제목만 넣는다. PDF의 텍스트 추출에서는 본문/요약의 필수 여부를 판독할 수 있는 명확한 필드 규칙을 확인하지 못했다. 계약이 달라져 본문 필수 조건이 확정되면 메시지 계약을 팀과 먼저 맞춰야 한다.
+
+B-04 Sink에 전달할 값은 JSON 문자열이다. 공통 필드(`article_id`, `url`, `source`, `title`, `summary`, `publisher`, `published_at`, `collected_at`, `companies`)에 `change_type`, `save_required`, `content_hash`, `added_companies`, `removed_companies`, `category`, `keywords`, `embedding`, `embedding_model`, `embedding_status`, `embedding_action`, `embedding_error`를 더한다. `embedding_action=replace`면 벡터/상태를 반영하고, `preserve`면 기존 벡터를 건드리지 않는다. Sink는 `save_required=true`만 저장해야 한다. `unchanged`도 관찰용 결과 스트림에는 나오지만 저장 대상은 아니다.
+
+Flink 상태 갱신은 PostgreSQL 저장 성공을 보장하지 않는다. B-04 Sink는 일시 DB 오류를 재시도하고 최종 실패를 체크포인트 실패로 전파한다. DB 반영 후 체크포인트 전에 재시작하면 같은 이벤트가 재전달될 수 있으므로 URL 기준 idempotent upsert와 기업 연결 `ON CONFLICT DO NOTHING`으로 중복을 막는다. `EmbeddingError` 결과는 벡터 없이 `embedding_status=failed`로 저장해 후속 backfill 대상에 남긴다.
+
+로컬 분기 검증:
+
+```bash
+python -m pytest -q tests/test_flink_job.py tests/test_flink_state.py
+python -m scripts.send_test_messages --dry-run --b03-state-smoke --run-id local-check
+```
+
+### PostgreSQL pgvector Sink (B-04)
+
+PostgreSQL uses `pgvector/pgvector:pg16`; the existing `pgdata` named volume is unchanged. A new database runs `postgres/init.sql` automatically and creates the `vector` extension, enrichment columns, and cosine HNSW index. The embedding contract is `text-embedding-3-small` with 1536 dimensions (`common.config` defaults and `consumer.embedding`); Compose passes the same `EMBEDDING_MODEL` and `EMBEDDING_DIM` to Flink. The sink rejects a dimension other than 1536 or a vector with non-finite/non-numeric values.
+
+For an existing database, first start the PostgreSQL service with the pgvector image, then apply the idempotent migration. This does not recreate or clear the database volume:
+
+```powershell
+cd data
+docker compose -f docker-compose.yml up -d postgres
+Get-Content -Raw postgres/migrations/002_enrichment.sql | docker compose -f docker-compose.yml exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```
+
+After migration, start the full stack and submit the B-03/B-04 job:
+
+```powershell
+docker compose -f docker-compose.yml -f docker-compose-kafka.yml -f docker-compose-flink.yml up -d --build
+docker compose -f docker-compose.yml -f docker-compose-kafka.yml -f docker-compose-flink.yml exec jobmanager /opt/flink/bin/flink run -py /opt/flink/usrlib/consumer/job.py
+```
+
+The sink persists only `save_required=true`. Each record's article UPSERT, enrichment fields, embedding state, and additive article–company links commit in one PostgreSQL transaction. `companies_changed` events do not delete old links: this follows `storage.repository.save()`, which only inserts links with `ON CONFLICT DO NOTHING`. Unknown company names are logged and skipped as in that repository. A repeated committed event is idempotent by unique normalized URL and `(article_id, company_id)` primary key.
+
+`embedding_action=preserve` leaves an existing vector/model/status untouched; on a new row it stores a null vector with `pending` status so B-05 can find it. A successful `replace` stores the validated vector, model, and `done`. A failed `replace` stores `failed` and clears a stale vector if the content hash changed. If the failed result is a replay for the same content and a valid `done` vector already exists, the UPSERT keeps that vector/model/status.
+
+The synchronous persistence map commits before returning. Flink checkpoints include source offsets and keyed state, but a DB commit is not itself a checkpoint commit. If a DB write fails, the exception escapes the Python map operator and fails the task/job; recovery replays from the prior checkpoint with the earlier URL state. If the DB commit succeeds before the checkpoint completes, recovery may replay it; URL UPSERT and unique company links make that safe. The Flink checkpoint directory is mounted on the `flink-checkpoints` volume. The PyFlink 1.19 runtime uses this Python map operator because its `SinkFunction` is a Java wrapper and cannot be subclassed as a Python user function. This path has no two-phase commit, so correctness relies on idempotent database writes and replay rather than cross-system atomic commit.
+
+Useful checks after migration and a smoke run:
+
+```sql
+SELECT extname FROM pg_extension WHERE extname = 'vector';
+SELECT column_name, data_type, udt_name
+FROM information_schema.columns
+WHERE table_name = 'news_article'
+  AND column_name IN ('category', 'keywords', 'embedding', 'embedding_model', 'embedding_status')
+ORDER BY column_name;
+SELECT url, content_hash, category, keywords, embedding_model, embedding_status,
+       vector_dims(embedding) AS embedding_dim
+FROM news_article
+ORDER BY id DESC LIMIT 10;
+SELECT url, count(*) FROM news_article GROUP BY url HAVING count(*) > 1;
+SELECT article_id, company_id, count(*) FROM article_company
+GROUP BY article_id, company_id HAVING count(*) > 1;
+```
+
+Expected: extension exists, embedding column is `vector(1536)`, successful rows have `embedding_status='done'` and `embedding_dim=1536`, failed rows have null embeddings and `failed`, and both duplicate queries return no rows. `pg_isready` only establishes server readiness; successful `psql` migration/query and a Flink sink write are separate checks of authentication and SQL execution.
+
+### 임베딩 백필 (B-05)
+
+`scripts.backfill_embeddings`는 현재 DB에서 `embedding IS NULL OR embedding_status IN ('pending', 'failed')` 대상 수와 최대 ID를 시작 시점에 확인하고, 그 ID까지 keyset 순회한다. 실행 중 실패한 행은 이미 지나간 ID라 같은 실행에서 다시 선택되지 않는다. 각 배치에서 `id`, `url`, `title`, `summary`, `content_hash`만 읽고 조회 연결을 닫은 후 A의 `embedding_text(title, summary)`와 `embed(texts)`를 호출한다. 쓰기는 별도 트랜잭션에서 `id`, 읽은 `content_hash`, 현재 대상 조건이 모두 맞는 행에만 한다. 따라서 API 호출 중 DB 트랜잭션은 열려 있지 않고, Flink가 내용을 바꾸거나 다른 작업이 완료한 행은 조건부 UPDATE 0건으로 집계한다. 실패 행은 `failed`로 남겨 다음 명령 실행에서 재시도할 수 있다.
+
+기존 DB 마이그레이션이 아직 적용되지 않았다면 먼저 위 B-04의 `002_enrichment.sql` 명령을 적용한다. 실제 `pgdata`를 백필하기 전에 별도 Compose 프로젝트의 검증 DB에서 연결·쿼리 동작을 확인할 수 있다. 별도 프로젝트명은 별도 named volume을 만들며 기본 `pgdata`는 건드리지 않는다. 아래 예시는 호스트 포트 55432를 사용한다.
+
+```powershell
+cd data
+$env:POSTGRES_PORT = '55432'
+docker compose -p news-backfill-verify -f docker-compose.yml up -d postgres
+Get-Content -Raw postgres/migrations/002_enrichment.sql | docker compose -p news-backfill-verify -f docker-compose.yml exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```
+
+**대상 확인 → 소량 실행 → 전체 실행 → 잔여 확인** 순서로 진행한다. Python 명령은 `.env`의 PostgreSQL/GMS 설정을 읽는다. 검증 DB에 접속하려면 같은 PowerShell에서 `POSTGRES_HOST=localhost`, `POSTGRES_PORT=55432`를 설정하고, Compose의 `POSTGRES_DB`·`POSTGRES_USER`·`POSTGRES_PASSWORD`와 동일한 값으로 `.env`를 준비한다. 비밀값은 콘솔에 출력하지 않는다.
+
+```powershell
+# 1. 마이그레이션 후 실제 대상 수 확인 (DB 읽기만 수행)
+docker compose -p news-backfill-verify -f docker-compose.yml exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT count(*) AS remaining FROM news_article WHERE embedding IS NULL OR embedding_status IN (''pending'', ''failed'');"'
+
+# 2. API 호출과 DB 쓰기 없는 백필 dry-run
+python -m scripts.backfill_embeddings --dry-run
+
+# 3. GMS 연결과 조건부 저장을 소량으로 확인
+python -m scripts.backfill_embeddings --limit 5
+
+# 4. 확인 후 전체 대상 수동 실행 (실행 자체가 자동으로 시작되지는 않음)
+python -m scripts.backfill_embeddings
+
+# 5. 최종 잔여 대상 수와 상태 확인
+docker compose -p news-backfill-verify -f docker-compose.yml exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT count(*) AS remaining FROM news_article WHERE embedding IS NULL OR embedding_status IN (''pending'', ''failed'');"'
+docker compose -p news-backfill-verify -f docker-compose.yml exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT embedding_status, count(*) FROM news_article GROUP BY embedding_status ORDER BY embedding_status;"'
+```
+
+다른 PowerShell 세션에서 별도 검증 DB 접속값을 지정하는 예:
+
+```powershell
+$env:POSTGRES_HOST = 'localhost'
+$env:POSTGRES_PORT = '55432'
+python -m scripts.backfill_embeddings --dry-run
+```
+
+각 실행은 JSON으로 `target_at_start`, `scheduled`, `succeeded`, `failed`, `skipped`, `remaining`을 출력한다. `target_at_start`와 `remaining`은 매번 DB에서 집계하며 고정값을 사용하지 않는다. `--limit`은 시작 시 대상 중 낮은 ID부터 처리할 최대 행 수이고, `--batch-size`는 GMS 호출 묶음 크기다. 성공 시 `embedding`, `embedding_model`, `embedding_status='done'`을 함께 저장하며 기사 내용·카테고리·키워드·기업 연결은 변경하지 않는다. UPDATE 0건은 내용 해시가 바뀌었거나 다른 작업이 임베딩을 채운 경우로 `skipped`에 포함된다.
+
+검증 SQL:
+
+```sql
+SELECT count(*) AS remaining
+FROM news_article
+WHERE embedding IS NULL OR embedding_status IN ('pending', 'failed');
+
+SELECT embedding_status, count(*)
+FROM news_article
+GROUP BY embedding_status
+ORDER BY embedding_status;
+
+SELECT id, url, content_hash, embedding_model, embedding_status,
+       vector_dims(embedding) AS embedding_dim
+FROM news_article
+WHERE embedding IS NOT NULL
+ORDER BY id DESC
+LIMIT 10;
+```
+
+기대 결과는 성공 행의 상태가 `done`, 모델이 스트림과 같은 `text-embedding-3-small`, 차원이 1536인 것이다. 실패 행은 `failed` 대상으로 남고, 동시 변경/완료 행은 기존 최신 값을 보존한다. 전체 백필은 이번 카드에서 실행하지 않았으며 운영자가 dry-run·소량 결과를 확인한 뒤 별도로 시작한다. 검증 DB 컨테이너를 중지할 때 `down -v`는 사용하지 않는다.
 
 ### 수집원·기업 사전 준비
 
@@ -307,3 +478,156 @@ python -m scripts.verify_storage
 `scripts/verify.sql` 전체를 검증 DB에서 실행했다. 결과에는 `naver_news` 기사와 두 기업 연결, 발행 시각 `2026-11-06 17:40:25.018540` KST 및 갱신 시각이 표시됐고, 강제 오류 로그가 최상단에 `failed=2`로 나왔다. URL 중복과 기사–기업 연결 중복은 각각 0행이었다. 실행 스크립트의 전체 assertion도 통과했다. 당시 Python 테스트 결과는 `51 passed`였다. 2026-11-13 저장 모듈 upsert·`collect_log` 구현 후 다시 실행했을 때도 `verify_storage`의 21개 확인 항목이 모두 통과했다.
 
 시나리오별 상세 기록은 [`docs/verification.md`](docs/verification.md)에 정리한다.
+
+## B-06 통합 검증 및 유사 기사 조회
+
+### 격리된 환경과 기존 스키마 migration
+
+검증은 별도 Compose 프로젝트 news-b06-verify를 사용한다. docker-compose-verify.yml은 생산 네트워크와 분리된 네트워크를 지정하고, Compose 프로젝트명은 news-b06-verify_pgdata 같은 독립 named volume을 만든다. POSTGRES_INIT_SQL에 postgres/fixtures/pre_b04_init.sql을 지정해 B-04 이전 스키마를 새 검증 볼륨에 초기화하고, scripts/b06_legacy_row.sql로 migration 전 보존 확인용 기사 한 건을 넣는다. 기존 기본 pgdata는 대상이 아니다.
+
+검증 전용 data/.env를 준비하고 DB 자격 증명은 검증 DB 값으로 설정한다. 다음 명령은 호스트 포트와 초기화 SQL을 지정하고, 실제 컨테이너를 만들기 전에 해석된 DB volume/network 이름을 출력한다. 출력 이름이 news-b06-verify로 시작하는 격리 이름인지 확인한 뒤 진행한다.
+
+    cd data
+    $env:POSTGRES_PORT = '55432'
+    $env:KAFKA_HOST_PORT = '19092'
+    $env:FLINK_UI_PORT = '18081'
+    $env:POSTGRES_HOST = 'localhost'
+    $env:KAFKA_BOOTSTRAP_SERVERS = 'localhost:19092'
+    $env:POSTGRES_INIT_SQL = './postgres/fixtures/pre_b04_init.sql'
+    $compose = @('-p', 'news-b06-verify', '--env-file', '.env', '-f', 'docker-compose.yml', '-f', 'docker-compose-kafka.yml', '-f', 'docker-compose-flink.yml', '-f', 'docker-compose-verify.yml')
+    $resolved = docker compose @compose config --format json | ConvertFrom-Json
+    $resolved.volumes.pgdata.name
+    $resolved.networks.news-pipeline.name
+    docker compose @compose up -d postgres
+    Get-Content -Raw postgres/fixtures/b06_legacy_row.sql | docker compose @compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+    Get-Content -Raw postgres/migrations/002_enrichment.sql | docker compose @compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+    # 멱등성 확인: 같은 migration을 다시 적용한다.
+    Get-Content -Raw postgres/migrations/002_enrichment.sql | docker compose @compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+    docker compose @compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT url, embedding_status, embedding IS NULL AS vector_is_null FROM news_article WHERE url = ''https://pipeline-test.invalid/b06/migration-survivor'';"'
+
+migration 전 스키마로 만들어진 survivor 행이 남고, migration 후 embedding_status=pending, 벡터 NULL이어야 한다. 이는 기존 스키마 migration 확인이다. 신규 DB의 postgres/init.sql 자동 초기화는 별도 빈 볼륨에서 검증해야 하며 두 결과를 구분해 기록한다.
+
+### Flink/Kafka/PostgreSQL 시나리오
+
+migration 후 시드, 전체 검증 스택 시작, Job 제출, RUNNING 확인 순서로 진행한다. Job의 Kafka source가 최초에는 latest부터 읽으므로 RUNNING 전에는 테스트 메시지를 발행하지 않는다.
+
+    python -m storage.seed
+    docker compose @compose up -d --build
+    docker compose @compose exec jobmanager /opt/flink/bin/flink run -d -py /opt/flink/usrlib/consumer/job.py
+    do { $overview = Invoke-RestMethod http://localhost:18081/jobs/overview; Start-Sleep -Seconds 2 } until (($overview.jobs | Where-Object state -eq 'RUNNING').Count -gt 0)
+    $overview.jobs | Select-Object name, state, jid
+    $jobId = ($overview.jobs | Where-Object state -eq 'RUNNING' | Select-Object -First 1).jid
+    do { $checkpoints = Invoke-RestMethod "http://localhost:18081/jobs/$jobId/checkpoints"; if ($checkpoints.counts.completed -lt 1) { Start-Sleep -Seconds 2 } } until ($checkpoints.counts.completed -gt 0)
+    $checkpoints.counts
+    python -m scripts.send_test_messages --b06-phase baseline --run-id verify-001
+    docker compose @compose exec -T kafka kafka-console-consumer --bootstrap-server kafka:29092 --topic news.dlq --from-beginning --timeout-ms 5000 | Select-String 'b06-verify-001'
+    docker compose @compose logs --since 3m taskmanager | Select-String 'pipeline-test.invalid/b06/verify-001|article_id'
+
+baseline은 깨진 JSON, 필수 title 누락, 정상 기사, 같은 URL/내용 반복을 보낸다. DLQ에서 parse/schema 오류 원본이 각각 확인되고 정상 기사는 한 행이어야 한다. scripts/verify.sql에서 baseline embedding_fingerprint를 기록한 다음 기업 추가를 실행한다. 삼성전자·카카오 연결이 각각 한 건이고, 성공한 임베딩 fingerprint는 유지되어야 한다. 유사도 후보 6개도 보낸다.
+
+    python -m scripts.send_test_messages --b06-phase company-add --run-id verify-001
+    python -m scripts.send_test_messages --b06-phase similarity-candidates --run-id verify-001
+
+임베딩 실패 분기는 baseline에 실제 GMS 임베딩이 성공해 벡터가 있는 경우 확인한다. docker-compose-no-gms.yml은 검증 TaskManager만 GMS 키를 비우는 override다. 이를 적용해 TaskManager를 재생성하고 Job 복구 뒤 내용 변경을 보낸다. 기사 내용은 갱신되고 이전 vector/model은 NULL, 상태는 failed여야 한다. 이후 기본 Compose 설정으로 TaskManager를 복구한다.
+
+    $composeNoGms = $compose + @('-f', 'docker-compose-no-gms.yml')
+    docker compose @composeNoGms up -d --force-recreate taskmanager
+    do { $overview = Invoke-RestMethod http://localhost:18081/jobs/overview; Start-Sleep -Seconds 2 } until (($overview.jobs | Where-Object state -eq 'RUNNING').Count -gt 0)
+    python -m scripts.send_test_messages --b06-phase content-update --run-id verify-001
+    docker compose @compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT title, embedding_status, embedding IS NULL AS vector_is_null, embedding_model FROM news_article WHERE url = ''https://pipeline-test.invalid/b06/verify-001/state'';"'
+    docker compose @compose up -d --force-recreate taskmanager
+
+DB 복구 분기는 테스트 URL만 SQLSTATE 40001로 실패시키는 scripts/b06_install_transient_failure.sql을 사용한다. 메시지 전에 Flink REST checkpoint 통계에서 완료 checkpoint를 확인한다. db-recovery 메시지를 보내고 로그의 transient failure/restart를 확인한 즉시 trigger를 제거한다. Job이 RUNNING으로 복귀한 뒤 메시지를 다시 발행하지 않아도 URL 행 하나가 저장됐는지 확인한다.
+
+    Get-Content -Raw scripts/b06_install_transient_failure.sql | docker compose @compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+    python -m scripts.send_test_messages --b06-phase db-recovery --run-id verify-001
+    docker compose @compose logs --since 2m taskmanager | Select-String 'B-06 temporary sink failure|Restarting|checkpoint'
+    Get-Content -Raw scripts/b06_remove_transient_failure.sql | docker compose @compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+    docker compose @compose exec jobmanager sh -c 'curl -fsS http://localhost:8081/jobs/overview'
+
+검증 DB 백필은 전체 실행하지 않는다. dry-run으로 실제 대상 수를 확인하고, GMS가 준비된 경우에만 --limit 5를 실행한다. GMS가 없으면 DB dry-run과 fake-client 단위 테스트를 구분해 기록한다. scripts/verify.sql로 잔여 수를 확인한다. 유사 기사 SQL은 기준 기사를 제외하고 같은 embedding_model이며 embedding_status=done인 기사에서 embedding <=> 기준.embedding 오름차순 상위 5개를 조회한다. 후보가 부족하면 실제 반환 건수를 기록한다.
+
+    python -m scripts.backfill_embeddings --dry-run
+    python -m scripts.backfill_embeddings --limit 5
+    # scripts/verify.sql에서 B-06 run id로 바꿔 잔여 수와 유사 기사 SQL을 실행한다.
+
+### 실행 결과와 F701~F705
+
+2026-11-13 환경 확인: Docker Engine은 npipe:////./pipe/docker_engine 접근 거부로 연결되지 않았다. data/.env가 없고 PostgreSQL 검증 자격 증명과 GMS API key도 설정되지 않은 것을 값 노출 없이 확인했다. 격리 Compose의 실제 DB volume/network를 daemon에서 확인할 수 없어 안전을 위해 서비스 시작, migration, DB 쓰기, Kafka 발행, Flink 제출, GMS 호출을 하지 않았다. 따라서 DLQ/DB/벡터/checkpoint 복구/백필/유사도 반환 건수는 미실행이다.
+
+| 요구사항 | 코드 상태 | 이번 B-06 실제 결과 |
+| --- | --- | --- |
+| F701 Producer 공통 JSON·Kafka 전송 | 공통 스키마/Producer 경로 구현 | 미실행: Kafka 발행·소비 확인 대기 |
+| F702 Flink 수신·오류 DLQ·정상 전달 | news.raw 수신, parse/schema DLQ, Sink 구현 | 미실행: Job/DLQ/DB 확인 대기 |
+| F703 검증·가공·임베딩 | validation/enrich/embed 경로 구현 | 부분 충족: PDF의 본문 필수와 A의 nullable summary 차이 및 임베딩 실패 시 failed/backfill 정책에 대한 요구사항 조정 필요 |
+| F704 PostgreSQL 저장·중복/변경 | pgvector migration, URL UPSERT, 링크 중복 방지 구현 | 미실행: migration 및 실제 쿼리 확인 대기 |
+| F705 실행 환경·통합 검증 | 격리 Compose와 재현 절차 문서화 | 미실행: Docker/GMS 준비 대기 |
+
+로컬에서 실제 실행한 결과:
+
+- 관련 pytest 55개 통과 (backfill, B-04 Sink, embedding, B-02 routing, B-03 state).
+- B-06 baseline/company-add/similarity-candidates/content-update/db-recovery 메시지 생성기를 각각 dry-run으로 실행했고 예상 parse/schema/정상 분류를 확인했다. Kafka에는 발행하지 않았다.
+- 격리 Compose 설정 검사는 exit 0이며, 정적 해석된 named volume은 news-b06-verify_pgdata, network는 news-b06-verify-network였다. Docker daemon에서 컨테이너/볼륨 실체는 확인하지 못했다.
+- Python compile 및 git diff --check 통과. 최초 실행 시점의 미검증 기록이며, 실제 실행 결과는 아래 갱신 기록을 참조한다.
+
+### 2026-11-13 실제 격리 통합 실행 결과
+
+이 기록은 위의 초기 미실행 상태를 갱신한다. Compose 프로젝트는 `news-b06-verify`, 전용 네트워크는 `news-b06-verify-network`, PostgreSQL 호스트 포트는 `55432`, Flink UI는 `18081`, Kafka 호스트 포트는 `19092`였다. Compose 해석 결과 PostgreSQL은 전용 `news-b06-verify_legacy_pgdata` 볼륨을 사용했다. 기존 저장소 `pgdata`는 보존했다. 이전 시도에서 생성된 별도 `news-b06-verify_pgdata` 볼륨도 미사용 상태로 남겨 두고 삭제하지 않았다. 테스트 `.env`의 비밀값은 출력하지 않았다.
+
+이전 스키마 DB에서 migration-survivor fixture 1행을 확인하고 `002_enrichment.sql`을 두 번 적용했다. 두 번 모두 성공했고, 두 번째 실행은 기존 vector 확장·컬럼·인덱스를 건너뛰었다. fixture 행은 계속 존재하고 `embedding_status=pending`, vector NULL이었다. Flink 컨테이너에서 PostgreSQL 인증과 `current_database()`, 사용자, vector 확장 조회도 성공했다. 이는 신규 DB init 성공과 구분되는 기존 스키마 migration 결과다.
+
+Flink 최초 Job 제출은 전용 checkpoint volume의 소유권 문제로 실패했다. 격리 volume의 소유권을 Flink 사용자로 맞춘 뒤 Job `d2cdce86349912bacdba2ed9ecf693f5`를 제출해 `RUNNING`과 첫 완료 checkpoint를 확인했다. B-06 Job은 PyFlink `SinkFunction` 하위 클래스 대신 DB 저장을 실행하는 동기 map 연산자를 사용한다. PostgreSQL 저장 오류는 연산자 밖으로 전파되어 Flink 재시작을 유발한다.
+
+| 단계 | 실제 결과 |
+| --- | --- |
+| baseline, `verify-001` | 깨진 JSON은 `error_type=parse`, title 누락은 `error_type=schema`로 DLQ에 도착했다. 정상 기사는 DB에 저장됐다. PowerShell base64 파이프 시험이 일부 입력을 중복 발행해 DLQ 각 유형은 2개씩 관찰됐지만, 정상 URL은 단일 행이다. |
+| duplicate/company-add | 동일 URL 기사 1행을 유지했고 기업 연결은 삼성전자·카카오 2개였다. 전체 URL 중복 및 기사-기업 중복 연결은 각각 0개였다. GMS가 없어 유효 벡터 지문 보존은 확인하지 못했다. |
+| content-update | 최신 제목·요약이 저장되고 상태는 `failed`, vector는 NULL이었다. 이전에도 vector가 NULL이었으므로 기존 벡터 제거 동작은 미검증이다. |
+| DB 일시 오류 | 완료 checkpoint 이후 테스트 URL만 SQLSTATE `40001`을 발생시키는 trigger를 설치했다. TaskManager에서 DB 재시도 3회와 task 실패/재시작을 확인하고 trigger를 제거했다. 메시지를 다시 발행하지 않았는데 recovery URL 행 1개가 저장됐다. Job은 `RUNNING`; checkpoint API는 `restored=3`, `completed=37`을 보고했다. |
+
+최종 SQL에서 state URL 1행, recovery URL 1행, 전체 중복 URL 0개, 중복 기업 연결 0개를 확인했다. GMS 키가 없어서 두 기사 모두 `failed`와 NULL vector였다. 컨테이너에서 `python -m scripts.backfill_embeddings --dry-run` 결과는 `target_at_start=3`, `scheduled=3`, `remaining=3`이었다. API 호출을 피하려고 `--limit 5`는 실행하지 않았다. 완료 벡터는 0개였고 동일 모델 cosine 거리 쿼리는 기준 vector가 없어 실제 반환 0행이었다. 따라서 실제 임베딩 생성, 기존 vector 유지·초기화, 백필 저장, 유사도 순위는 미검증이다. SQL 재현 파일은 `scripts/b06_actual_results.sql`이다.
+
+재현 메시지는 PowerShell 문자열 파이프의 재인코딩을 피하도록 `scripts/publish_b06_phase.py`가 원시 bytes를 Docker stdin으로 보낸다. 검증 환경을 다시 구성한 뒤 다음 명령을 사용한다.
+
+    python -m scripts.publish_b06_phase --phase baseline --run-id verify-001
+    python -m scripts.publish_b06_phase --phase company-add --run-id verify-001
+    python -m scripts.publish_b06_phase --phase content-update --run-id verify-001
+    python -m scripts.publish_b06_phase --phase db-recovery --run-id verify-001
+    docker cp scripts/b06_actual_results.sql news-b06-verify-postgres-1:/tmp/b06_actual_results.sql
+    docker exec news-b06-verify-postgres-1 psql -U b06_verify -d news_b06_verify -v ON_ERROR_STOP=1 -f /tmp/b06_actual_results.sql
+
+| 요구사항 | 갱신된 상태 |
+| --- | --- |
+| F701 | 충족: 격리 Kafka에 테스트 메시지를 발행하고 DLQ 결과를 확인했다. |
+| F702 | 충족: Flink RUNNING, parse/schema DLQ, 정상 DB 저장, URL UPSERT, 회사 연결, checkpoint 복구를 확인했다. |
+| F703 | 부분 충족: 내용 변경과 임베딩 실패 결과를 확인했다. GMS 부재로 성공 벡터와 기존 벡터 교체는 미실행이다. |
+| F704 | 부분 충족: 기존 스키마 migration 2회, PostgreSQL 인증·쿼리, 기사·연결 중복 방지를 확인했다. 벡터 저장/갱신은 미실행이다. |
+| F705 | 부분 충족: 격리 Docker/Kafka/Flink/PostgreSQL 통합과 DB 오류 후 재처리를 확인했다. GMS 기반 백필·유사도 검증은 미실행이다. |
+
+재현 가능한 런타임 문제도 해결했다. Flink 이미지에 `python-is-python3`를 추가해 `python` 명령을 제공했고, 오래된 pip에서 지원하지 않는 pip 옵션을 제거했다. checkpoint 오류는 검증 volume의 소유권을 Flink UID로 조정해 해결했다. 기존 pgdata와 다른 Compose 프로젝트는 수정하지 않았다.
+
+### 2026-11-13 GMS 임베딩 검증 결과
+
+기존 격리 프로젝트 `news-b06-verify`를 재사용했다. Compose 해석 및 컨테이너 inspect에서 PostgreSQL 대상은 `news_b06_verify`/`b06_verify`, 마운트는 `news-b06-verify_legacy_pgdata -> /var/lib/postgresql/data`, 호스트 포트는 `55432`로 확인했다. 기본 `pgdata`는 사용하거나 초기화하지 않았다. `GMS_API_KEY`, `GMS_BASE_URL` 값은 출력하지 않고 `.env`, Compose 유효 설정, 컨테이너 전달 여부만 확인했다.
+
+먼저 no-GMS override 없이 JobManager와 TaskManager를 재생성했다. 새 Job `88b88fcae0d310c7bcefddcdbb74002f`를 제출해 `RUNNING`과 첫 완료 checkpoint를 확인한 후에만 새 run id `gms-verify-001` 메시지를 보냈다.
+
+| 검증 | 실제 결과 |
+| --- | --- |
+| 최초 정상 기사 | `embedding_status=done`, `vector_dims=1536`, model `text-embedding-3-small`; 지문 `6d35d06a179af7e91dc5564c79c8bf67`. |
+| 기업만 추가 | `삼성전자`, `카카오` 연결 2개. 추가 전후 vector 지문이 모두 `6d35d06a179af7e91dc5564c79c8bf67`로 동일했다. |
+| no-GMS 내용 변경 | TaskManager에만 `docker-compose-no-gms.yml`을 적용. 변경 제목·요약이 저장되고 상태 `failed`, vector NULL, model NULL이었다. 이로써 기존 유효 vector 제거를 실제 확인했다. |
+| GMS 복구 및 backfill | 정상 Compose로 JobManager·TaskManager를 재생성하고 Job을 다시 제출했다. dry-run: 시작 대상 4, 예약 4, 잔여 4. `--limit 5`: 시작 대상 4, 성공 4, 실패 0, 동시 변경 건너뜀 0, 종료 잔여 0. 변경 기사는 `done`, vector 1536차원, model `text-embedding-3-small`로 복구됐다. 최종 지문은 `2a90a936a358e3eb9418571c327c2bd8`이다. |
+| 유사 기사 | 검증용 후보 6건이 같은 model의 완료 vector로 저장됐다. 기준 기사 자신을 제외한 cosine distance 오름차순 상위 5건은 `verify-001/state` 0.0473528358, `verify-001/db-recovery` 0.5077263741, `similarity/6` 0.5134834075, `similarity/1` 0.5174708709, `similarity/2` 0.5322014430이었다. 실제 5행을 반환했다. |
+
+실제 SQL 재현 파일은 `scripts/b06_actual_results.sql`이다. 백필은 시작 시점의 실제 대상 4건만 처리했으며 기존 기사 전체 백필은 실행하지 않았다. 후보 추가 후 전체 완료 vector는 같은 모델 10건, 잔여 대상은 0건이었다.
+
+요약이 없는 기사에 대한 명세 해석은 임베딩 성공 결과와 별도로 둔다. 현재 A 계약에는 별도 본문 필드가 없고 `summary=null`을 허용한다. 따라서 본문이 없는 메시지를 파싱·처리할 수 있으며 `embedding_text(title, summary)`는 제목을 대체 입력으로 사용한다. PDF 텍스트에서 본문/요약 필수 필드 규칙은 명확히 판독되지 않았다는 기존 검토를 유지한다. 이번 GMS 검증 메시지는 요약이 있는 기사였으므로 제목 대체 임베딩 자체를 실측한 것은 아니다.
+
+| 요구사항 | 갱신 판정 |
+| --- | --- |
+| F703 검증·가공·임베딩 | 충족: 성공 vector, 기업 추가 시 지문 유지, no-GMS 변경 실패 시 이전 vector 제거, backfill 복구까지 확인. |
+| F704 PostgreSQL/pgvector 저장 | 충족: 1536차원 vector/model/status 저장, 기사와 기업 연결, 실패 후 backfill 반영을 검증했다. |
+| F705 통합 검증·유사 기사 | 충족: 격리 Kafka/Flink/PostgreSQL, checkpoint 준비, 정상·no-GMS 전환, backfill, 동일 모델 cosine top-5를 확인했다. |
+
+최종 상태: no-GMS override 없이 Compose를 적용했고 Job `88b88fcae0d310c7bcefddcdbb74002f`는 `RUNNING`, 완료 checkpoint 1개 이상이다. 검증용 서비스는 그대로 두었다.

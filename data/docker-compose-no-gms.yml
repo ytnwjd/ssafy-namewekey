@@ -1,0 +1,6 @@
+# Optional B-06 failure-path override. Apply only to the isolated verification
+# project after a baseline article already has a valid embedding.
+services:
+  taskmanager:
+    environment:
+      GMS_API_KEY: ""

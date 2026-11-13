@@ -1,5 +1,76 @@
-# Flink 실행 환경 (담당: 임승화)
-#
-# - JobManager / TaskManager
-# - consumer/Dockerfile 이미지 사용 (PyFlink + Kafka connector)
-# - Kafka·PostgreSQL과 같은 네트워크를 사용한다 (네트워크 이름은 docs/stream-contract.md)
+# Flink session cluster (담당: 임승화)
+# data/에서 Kafka/PostgreSQL compose 파일과 함께 실행한다.
+services:
+  jobmanager:
+    build:
+      context: .
+      dockerfile: consumer/Dockerfile
+    image: news-flink:1.19.3
+    command: jobmanager
+    restart: unless-stopped
+    depends_on:
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${FLINK_UI_PORT:-8081}:8081"
+    environment:
+      FLINK_PROPERTIES: |-
+        jobmanager.rpc.address: jobmanager
+        parallelism.default: 1
+        state.checkpoints.dir: file:///opt/flink/checkpoints
+        restart-strategy.type: fixed-delay
+        restart-strategy.fixed-delay.attempts: 10
+        restart-strategy.fixed-delay.delay: 5 s
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      KAFKA_TOPIC_NEWS: ${KAFKA_TOPIC_NEWS:-news.raw}
+      KAFKA_TOPIC_DLQ: ${KAFKA_TOPIC_DLQ:-news.dlq}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      GMS_API_KEY: ${GMS_API_KEY:-}
+      GMS_BASE_URL: ${GMS_BASE_URL:-https://gms.ssafy.io/gmsapi/api.openai.com/v1}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
+      EMBEDDING_DIM: ${EMBEDDING_DIM:-1536}
+    networks:
+      - news-pipeline
+    volumes:
+      - flink-checkpoints:/opt/flink/checkpoints
+
+  taskmanager:
+    image: news-flink:1.19.3
+    command: taskmanager
+    restart: unless-stopped
+    depends_on:
+      jobmanager:
+        condition: service_started
+    environment:
+      FLINK_PROPERTIES: |-
+        jobmanager.rpc.address: jobmanager
+        taskmanager.numberOfTaskSlots: 1
+        parallelism.default: 1
+        state.checkpoints.dir: file:///opt/flink/checkpoints
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      KAFKA_TOPIC_NEWS: ${KAFKA_TOPIC_NEWS:-news.raw}
+      KAFKA_TOPIC_DLQ: ${KAFKA_TOPIC_DLQ:-news.dlq}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      GMS_API_KEY: ${GMS_API_KEY:-}
+      GMS_BASE_URL: ${GMS_BASE_URL:-https://gms.ssafy.io/gmsapi/api.openai.com/v1}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
+      EMBEDDING_DIM: ${EMBEDDING_DIM:-1536}
+    networks:
+      - news-pipeline
+    volumes:
+      - flink-checkpoints:/opt/flink/checkpoints
+
+volumes:
+  flink-checkpoints:
