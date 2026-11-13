@@ -16,9 +16,6 @@
 import argparse
 import logging
 import os
-import signal
-import threading
-import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,6 +24,7 @@ from collector.collect import collect
 from common.config import load_settings
 from common.logging_setup import setup_logging
 from common.models import CollectStats, SaveResult
+from common.runtime import StopController
 from common.sources import supported_sources
 from storage import seed as seed_module
 from storage.repository import save
@@ -41,40 +39,6 @@ class SourceRunResult:
     source: str
     stats: CollectStats
     result: SaveResult
-
-
-class StopController:
-    """첫 신호는 '이번 수집원 처리 후 종료', 두 번째 신호는 즉시 중단(KeyboardInterrupt)."""
-
-    def __init__(self) -> None:
-        self.event = threading.Event()
-
-    def handle(self, signum, _frame) -> None:
-        if self.event.is_set():
-            logger.warning("second stop signal received, aborting now")
-            raise KeyboardInterrupt
-        logger.info("stop signal (%s) received, finishing current work before exit", signum)
-        self.event.set()
-
-    def install(self) -> None:
-        signal.signal(signal.SIGINT, self.handle)
-        if hasattr(signal, "SIGTERM"):
-            signal.signal(signal.SIGTERM, self.handle)
-
-    @property
-    def stopped(self) -> bool:
-        return self.event.is_set()
-
-    def wait(self, seconds: float) -> bool:
-        """seconds 동안 대기. 중간에 정지 신호가 오면 True를 반환한다.
-
-        Windows에서도 Ctrl+C에 바로 반응하도록 1초 단위로 나눠 기다린다.
-        """
-        deadline = time.monotonic() + seconds
-        while (remaining := deadline - time.monotonic()) > 0:
-            if self.event.wait(min(1.0, remaining)):
-                return True
-        return self.event.is_set()
 
 
 def run_source(source: str) -> SourceRunResult:
