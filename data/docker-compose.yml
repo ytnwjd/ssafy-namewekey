@@ -11,6 +11,13 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - news-pipeline
 
 volumes:
   pgdata:
+
+# Kafka·Flink 컨테이너가 postgres:5432로 접속하는 공용 네트워크
+networks:
+  news-pipeline:
+    name: news-pipeline
