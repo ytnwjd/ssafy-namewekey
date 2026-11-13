@@ -6,10 +6,10 @@ import psycopg
 import pytest
 
 from common.config import Settings
-from common.models import Article, CollectStats
+from common.models import Article, CollectStats, SaveResult
 from storage import db
 from storage.db import is_transient_error
-from storage.repository import _content_hash, save
+from storage.repository import _content_hash, _run_status, save
 
 
 def test_content_hash_is_stable():
@@ -116,3 +116,42 @@ def test_save_logs_failure_when_database_and_failure_log_are_unavailable(monkeyp
     assert len(calls) == 4  # three batch attempts, then one independent log attempt
     assert "batch save failed" in caplog.text
     assert "Could not write collect_log" in caplog.text
+
+
+def _stats(**overrides) -> CollectStats:
+    now = datetime.now(timezone.utc)
+    fields = dict(source="naver_news", started_at=now, finished_at=now, fetched=1, valid=1, skipped=0)
+    fields.update(overrides)
+    return CollectStats(**fields)
+
+
+@pytest.mark.parametrize(
+    ("stats_overrides", "result", "expected"),
+    [
+        ({}, SaveResult(1, 0, 0, 0), "success"),
+        ({}, SaveResult(0, 0, 1, 0), "success"),
+        ({"skipped": 1}, SaveResult(1, 0, 0, 0), "partial"),
+        ({"errors": ["x"]}, SaveResult(1, 0, 0, 0), "partial"),
+        ({"errors": ["x"]}, SaveResult(0, 0, 0, 0), "failed"),
+        ({}, SaveResult(0, 0, 0, 2), "failed"),
+    ],
+)
+def test_run_status(stats_overrides, result, expected):
+    assert _run_status(_stats(**stats_overrides), result) == expected
+
+
+def test_permanent_error_is_not_retried(monkeypatch):
+    calls = []
+
+    def unique_violation():
+        calls.append(None)
+        raise psycopg.errors.UniqueViolation("duplicate")
+
+    monkeypatch.setattr(db, "get_connection", unique_violation)
+    now = datetime.now(timezone.utc)
+    article = Article("https://example.invalid/2", "naver_news", "t", None, None, now, now, [])
+
+    result = save([article], _stats())
+
+    assert result.failed == 1
+    assert len(calls) == 2  # batch 1회 (재시도 없음) + collect_log 1회
