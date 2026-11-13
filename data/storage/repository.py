@@ -1,32 +1,203 @@
 """저장 진입점.
 
 save(articles, stats) -> SaveResult
-  1. content_hash = hash(title + summary) 계산
-  2. INSERT ... ON CONFLICT (url) DO UPDATE ...
-     WHERE content_hash가 다를 때만 갱신(updated_at = now())
-     -> inserted / updated / unchanged 를 psycopg의 반환 행(xmax, RETURNING 등)으로 구분
-  3. 같은 URL이 다른 수집원에서 들어와도 기존 source_id를 유지 (최초 수집원 보존)
-  4. article_company 매핑 저장. company 테이블에 없는 기업명은 건너뛰고 로그만 남김
-  5. 배치 단위 트랜잭션 — 배치 실패 시 롤백 + failed 집계, 다음 배치는 계속 진행
-  6. 성공/실패 관계없이 collect_log에 실행 결과 1행 기록 (CollectStats + SaveResult 병합)
+  1. content_hash = sha256(JSON [title, summary]) 계산 (summary None과 ""를 구분)
+  2. INSERT ... ON CONFLICT (url) DO UPDATE ... WHERE content_hash가 다를 때만 갱신
+     -> RETURNING (xmax = 0)으로 inserted / updated 구분, 반환 행이 없으면 unchanged
+  3. URL 충돌 시 source_id, collected_at, publisher, published_at은 기존 값 유지 (최초 수집 보존)
+  4. article_company 매핑은 ON CONFLICT DO NOTHING으로 추가. company에 없는 기업명은 경고 후 건너뜀
+  5. 배치 전체를 하나의 트랜잭션으로 저장. 실패 시 전부 롤백하고 failed=len(articles)
+  6. 성공/실패와 관계없이 별도 커넥션으로 collect_log에 실행 결과 1행 기록
 
-오류 처리 정책 (F605, 저장 쪽):
-- DB 연결 실패는 storage.db의 재시도 정책을 따른다
-- 배치 내 개별 행 실패는 failed로 집계하고 해당 배치만 롤백, 다른 배치는 계속
+오류 처리 정책 (저장 쪽):
+- DB 연결은 storage.db.get_connection의 재시도 정책을 따른다
+- 배치 트랜잭션은 일시적 오류(is_transient_error)일 때만 최대 3회 다시 시도한다
+- 제약 위반·알 수 없는 수집원 등 영구 오류는 재시도하지 않는다
+- collect_log 기록 자체가 실패하면 애플리케이션 로거에만 남기고 SaveResult는 그대로 반환한다
 """
 
-from common.models import Article, CollectStats, SaveResult  # noqa: F401
+import hashlib
+import json
+import logging
+
+from common.models import Article, CollectStats, SaveResult
+from storage import db
+
+logger = logging.getLogger(__name__)
+
+_UPSERT_ARTICLE_SQL = """
+INSERT INTO news_article (
+    url, source_id, title, summary, publisher,
+    published_at, collected_at, content_hash
+) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+ON CONFLICT (url) DO UPDATE SET
+    title = EXCLUDED.title,
+    summary = EXCLUDED.summary,
+    content_hash = EXCLUDED.content_hash,
+    updated_at = now()
+WHERE news_article.content_hash IS DISTINCT FROM EXCLUDED.content_hash
+RETURNING id, (xmax = 0) AS inserted
+"""
+
+_INSERT_LOG_SQL = """
+INSERT INTO collect_log (
+    source, started_at, finished_at, fetched, valid, skipped,
+    inserted, updated, unchanged, failed, status, error_message
+) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+"""
 
 
 def save(articles: list[Article], stats: CollectStats) -> SaveResult:
-    raise NotImplementedError
+    """기사 배치를 한 트랜잭션으로 upsert하고, 실행 결과를 collect_log에 남긴다."""
+    if articles:
+        result = _save_batch_with_retry(articles)
+    else:
+        result = SaveResult(0, 0, 0, 0)
+
+    logger.info(
+        "save done: source=%s inserted=%d updated=%d unchanged=%d failed=%d",
+        stats.source,
+        result.inserted,
+        result.updated,
+        result.unchanged,
+        result.failed,
+    )
+    _log_collect_run(stats, result)
+    return result
+
+
+def _save_batch_with_retry(articles: list[Article]) -> SaveResult:
+    last_exc: Exception | None = None
+    for attempt in range(db.MAX_ATTEMPTS):
+        try:
+            return _save_batch(articles)
+        except Exception as exc:
+            last_exc = exc
+            if db.is_transient_error(exc) and attempt < db.MAX_ATTEMPTS - 1:
+                logger.warning(
+                    "batch save failed (attempt %d/%d), retrying: %s",
+                    attempt + 1,
+                    db.MAX_ATTEMPTS,
+                    exc,
+                )
+                db.backoff_sleep(attempt)
+                continue
+            break
+
+    logger.error("batch save failed, rolled back %d articles: %s", len(articles), last_exc)
+    return SaveResult(0, 0, 0, len(articles), [f"save failed: {last_exc}"])
+
+
+def _save_batch(articles: list[Article]) -> SaveResult:
+    """한 번의 트랜잭션 시도. 예외가 나면 전부 롤백되고 예외를 그대로 던진다."""
+    inserted = updated = unchanged = 0
+    source_ids: dict[str, int] = {}
+    company_ids: dict[str, int | None] = {}
+
+    conn = db.get_connection()
+    with db.transaction(conn) as cur:
+        for article in articles:
+            source_id = _lookup_source_id(cur, article.source, source_ids)
+
+            cur.execute(
+                _UPSERT_ARTICLE_SQL,
+                (
+                    article.url,
+                    source_id,
+                    article.title,
+                    article.summary,
+                    article.publisher,
+                    article.published_at,
+                    article.collected_at,
+                    _content_hash(article.title, article.summary),
+                ),
+            )
+            row = cur.fetchone()
+            if row is None:
+                # 내용이 같아 UPDATE가 생략됨 -> 기업 연결을 위해 기존 id 조회
+                cur.execute("SELECT id FROM news_article WHERE url = %s", (article.url,))
+                article_id = cur.fetchone()[0]
+                unchanged += 1
+            else:
+                article_id, was_inserted = row
+                if was_inserted:
+                    inserted += 1
+                else:
+                    updated += 1
+
+            for company_name in dict.fromkeys(article.companies):
+                company_id = _lookup_company_id(cur, company_name, company_ids)
+                if company_id is None:
+                    continue
+                cur.execute(
+                    """
+                    INSERT INTO article_company (article_id, company_id)
+                    VALUES (%s, %s)
+                    ON CONFLICT (article_id, company_id) DO NOTHING
+                    """,
+                    (article_id, company_id),
+                )
+
+    return SaveResult(inserted, updated, unchanged, 0)
+
+
+def _lookup_source_id(cur, source_name: str, cache: dict[str, int]) -> int:
+    if source_name not in cache:
+        cur.execute("SELECT id FROM news_source WHERE name = %s", (source_name,))
+        row = cur.fetchone()
+        if row is None:
+            raise ValueError(f"Unknown news source: {source_name!r} (register it in news_source)")
+        cache[source_name] = row[0]
+    return cache[source_name]
+
+
+def _lookup_company_id(cur, company_name: str, cache: dict[str, int | None]) -> int | None:
+    if company_name not in cache:
+        cur.execute("SELECT id FROM company WHERE name = %s", (company_name,))
+        row = cur.fetchone()
+        if row is None:
+            logger.warning("unknown company skipped: %r", company_name)
+        cache[company_name] = row[0] if row else None
+    return cache[company_name]
 
 
 def _content_hash(title: str, summary: str | None) -> str:
-    """TODO: title + summary 기준 해시 (예: sha256)."""
-    raise NotImplementedError
+    """title + summary 기준 SHA-256. summary None과 ""를 다른 값으로 취급한다."""
+    content = json.dumps([title, summary], ensure_ascii=False)
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def _run_status(stats: CollectStats, result: SaveResult) -> str:
+    if result.failed > 0:
+        return "failed"
+    saved = result.inserted + result.updated + result.unchanged
+    if stats.errors and saved == 0:
+        return "failed"
+    if stats.errors or stats.skipped > 0:
+        return "partial"
+    return "success"
 
 
 def _log_collect_run(stats: CollectStats, result: SaveResult) -> None:
-    """TODO: collect_log 테이블에 1행 기록."""
-    raise NotImplementedError
+    """collect_log에 1행 기록. 배치 롤백과 무관하도록 별도 커넥션·트랜잭션을 쓴다."""
+    errors = [*stats.errors, *result.errors]
+    params = (
+        stats.source,
+        stats.started_at,
+        stats.finished_at,
+        stats.fetched,
+        stats.valid,
+        stats.skipped,
+        result.inserted,
+        result.updated,
+        result.unchanged,
+        result.failed,
+        _run_status(stats, result),
+        "; ".join(errors) if errors else None,
+    )
+    try:
+        conn = db.get_connection()
+        with db.transaction(conn) as cur:
+            cur.execute(_INSERT_LOG_SQL, params)
+    except Exception:
+        logger.exception("Could not write collect_log for source=%s", stats.source)
