@@ -133,9 +133,28 @@ def embedding_text(title: str, summary: str | None) -> str
 def embed(texts: list[str]) -> list[list[float]]
 #   len(결과) == len(texts), 각 벡터 EMBEDDING_DIM(1536)차원
 #   timeout, 최대 3회 재시도 후에도 실패하면 EmbeddingError
+def model_name() -> str
+#   embedding_model 컬럼에 저장할 모델명
+```
+
+Flink Job에서 쓰는 예:
+
+```python
+from consumer.enrich import enrich
+from consumer.embedding import EmbeddingError, embed, embedding_text, model_name
+
+result = enrich(msg["title"], msg["summary"], msg["companies"])   # 항상 성공
+try:
+    [vector] = embed([embedding_text(msg["title"], msg["summary"])])
+    embedding_status, embedding_model = "done", model_name()
+except EmbeddingError:
+    vector, embedding_status, embedding_model = None, "failed", None  # backfill 대상
 ```
 
 - 모델: GMS `text-embedding-3-small`, 1536차원 (`.env`의 `EMBEDDING_MODEL`, `EMBEDDING_DIM`).
+- 엔드포인트: `POST {GMS_BASE_URL}/embeddings`, 기본 `GMS_BASE_URL=https://gms.ssafy.io/gmsapi/api.openai.com/v1`, 헤더 `Authorization: Bearer {GMS_API_KEY}`.
+- 재시도 기준: timeout·연결 오류·429·5xx만 1초·2초 대기 후 최대 3회. 400·401·403처럼 요청 자체가 잘못된 경우는 바로 `EmbeddingError`.
+- 카테고리·키워드(`enrich`)는 규칙 기반이라 같은 입력이면 결과가 같으므로 재시도하지 않는다. 실패하면 기본값으로 저장한다.
 - 호출 단위: 처음에는 Flink에서 기사 1건씩 `embed([text])`로 호출하고, 흐름이 확인되면 여러 건을 모아 배치 호출로 바꾼다. 함수는 처음부터 리스트를 받는다.
 - `EmbeddingError`가 나면 기사는 저장하되 `embedding_status='failed'`로 기록하고 `consumer/backfill.py`로 다시 처리한다.
 
