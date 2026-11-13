@@ -21,6 +21,9 @@ class Settings:
     postgres_db: str | None
     postgres_user: str | None
     postgres_password: str | None
+    kafka_bootstrap_servers: str = "localhost:9092"
+    kafka_topic_news: str = "news.raw"
+    kafka_topic_dlq: str = "news.dlq"
 
 
 def load_settings(env_path: str | Path | None = None) -> Settings:
@@ -41,4 +44,7 @@ def load_settings(env_path: str | Path | None = None) -> Settings:
         postgres_db=os.getenv("POSTGRES_DB") or None,
         postgres_user=os.getenv("POSTGRES_USER") or None,
         postgres_password=os.getenv("POSTGRES_PASSWORD") or None,
+        kafka_bootstrap_servers=os.getenv("KAFKA_BOOTSTRAP_SERVERS") or "localhost:9092",
+        kafka_topic_news=os.getenv("KAFKA_TOPIC_NEWS") or "news.raw",
+        kafka_topic_dlq=os.getenv("KAFKA_TOPIC_DLQ") or "news.dlq",
     )
