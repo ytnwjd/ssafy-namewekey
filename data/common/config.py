@@ -21,6 +21,13 @@ class Settings:
     postgres_db: str | None
     postgres_user: str | None
     postgres_password: str | None
+    kafka_bootstrap_servers: str = "localhost:9092"
+    kafka_topic_news: str = "news.raw"
+    kafka_topic_dlq: str = "news.dlq"
+    gms_api_key: str | None = None
+    gms_base_url: str = "https://gms.ssafy.io/gmsapi/api.openai.com/v1"
+    embedding_model: str = "text-embedding-3-small"
+    embedding_dim: int = 1536
 
 
 def load_settings(env_path: str | Path | None = None) -> Settings:
@@ -41,4 +48,11 @@ def load_settings(env_path: str | Path | None = None) -> Settings:
         postgres_db=os.getenv("POSTGRES_DB") or None,
         postgres_user=os.getenv("POSTGRES_USER") or None,
         postgres_password=os.getenv("POSTGRES_PASSWORD") or None,
+        kafka_bootstrap_servers=os.getenv("KAFKA_BOOTSTRAP_SERVERS") or "localhost:9092",
+        kafka_topic_news=os.getenv("KAFKA_TOPIC_NEWS") or "news.raw",
+        kafka_topic_dlq=os.getenv("KAFKA_TOPIC_DLQ") or "news.dlq",
+        gms_api_key=os.getenv("GMS_API_KEY") or None,
+        gms_base_url=os.getenv("GMS_BASE_URL") or "https://gms.ssafy.io/gmsapi/api.openai.com/v1",
+        embedding_model=os.getenv("EMBEDDING_MODEL") or "text-embedding-3-small",
+        embedding_dim=int(os.getenv("EMBEDDING_DIM") or "1536"),
     )
