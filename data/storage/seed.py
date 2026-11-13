@@ -3,7 +3,8 @@
 save()는 news_source / company에 이미 등록된 이름만 저장할 수 있으므로,
 수집 전에 이 모듈로 사전 데이터를 맞춰 둔다. 여러 번 실행해도 결과가 같다.
 
-- news_source: 아래 SOURCES 목록 기준. 없으면 추가, type·base_url이 바뀌었으면 갱신
+- news_source: common.sources.source_definitions() 기준 (naver_news + config/rss_feeds.yaml).
+  없으면 추가, type·base_url이 바뀌었으면 갱신
 - company: config/companies.yaml 기준. 없으면 추가, aliases가 바뀌었으면 갱신
 - yaml에서 빠진 기업은 삭제하지 않는다 (article_company 연결이 함께 지워지므로).
   대신 경고 로그로 알린다.
@@ -20,17 +21,10 @@ import yaml
 
 from common.config import load_settings
 from common.logging_setup import setup_logging
+from common.sources import source_definitions
 from storage import db
 
 logger = logging.getLogger(__name__)
-
-SOURCES: list[dict] = [
-    {
-        "name": "naver_news",
-        "type": "api",
-        "base_url": "https://naverapihub.apigw.ntruss.com/search/v1/news",
-    },
-]
 
 
 @dataclass
@@ -119,7 +113,7 @@ def seed(companies_path: str = "config/companies.yaml") -> tuple[SeedResult, See
     companies = validate_companies(load_companies_yaml(companies_path))
     conn = db.get_connection()
     with db.transaction(conn) as cur:
-        sources_result = seed_sources(cur, SOURCES)
+        sources_result = seed_sources(cur, source_definitions())
         companies_result = seed_companies(cur, companies)
 
     for label, r in (("news_source", sources_result), ("company", companies_result)):

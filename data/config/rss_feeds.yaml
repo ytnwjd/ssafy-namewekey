@@ -1,0 +1,18 @@
+# RSS 수집원 목록
+# name: 수집원 이름 (news_source.name, collect_log.source에 그대로 쓰임. rss_ 로 시작)
+# url: 피드 주소
+# publisher: 언론사명 (news_article.publisher에 저장)
+#
+# 모두 언론사 섹션(카테고리) 피드라 기업명 검색은 지원하지 않는다.
+# 받은 기사 중 관심 기업이 언급된 기사만 저장한다.
+# 피드를 추가·변경한 뒤에는 python -m storage.seed 로 news_source를 갱신한다.
+feeds:
+  - name: rss_etnews
+    url: https://rss.etnews.com/Section901.xml
+    publisher: 전자신문
+  - name: rss_zdnet
+    url: https://feeds.feedburner.com/zdkorea
+    publisher: ZDNet Korea
+  - name: rss_yna_industry
+    url: https://www.yna.co.kr/rss/industry.xml
+    publisher: 연합뉴스

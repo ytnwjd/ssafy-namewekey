@@ -179,7 +179,7 @@ def test_main_defaults_use_all_sources_and_env_interval(isolated_main, monkeypat
     monkeypatch.setenv("COLLECT_INTERVAL_SECONDS", "123")
 
     assert main.main([]) == 0
-    assert isolated_main["sources"] == main.SUPPORTED_SOURCES
+    assert isolated_main["sources"] == main.supported_sources()
     assert isolated_main["interval"] == 123
     assert isolated_main["once"] is False
     assert isolated_main["seed"] == 1

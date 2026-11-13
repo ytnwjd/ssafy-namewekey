@@ -12,9 +12,24 @@ TODO
 | 수집원 | 방식 | 수집 범위 |
 | --- | --- | --- |
 | `naver_news` | NAVER API HUB 뉴스 검색 (`sort=date`) | `config/companies.yaml`의 기업마다 최신 기사 20건 |
+| `rss_etnews` | 전자신문 RSS (`Section901`) | 최신 기사 30건 중 관심 기업이 언급된 기사 |
+| `rss_zdnet` | ZDNet Korea RSS | 최신 기사 30건 중 관심 기업이 언급된 기사 |
+| `rss_yna_industry` | 연합뉴스 산업 RSS | 최신 기사 120건 중 관심 기업이 언급된 기사 |
 
 - 기본 수집 주기: `COLLECT_INTERVAL_SECONDS` (기본 600초). `python main.py --interval N`으로 덮어쓸 수 있다.
 - 여러 기업 검색에 같은 기사가 걸리면 URL 기준으로 1건으로 합치고, 매칭 기업은 모두 연결한다.
+
+### RSS 수집원
+
+- 피드 목록은 `config/rss_feeds.yaml`에서 관리한다. `name`은 `rss_`로 시작해야 하고, 추가·변경 후 `python -m storage.seed`를 실행하면 `news_source`에 반영된다. 코드 수정 없이 `main.py`가 새 피드도 함께 수집한다.
+- 피드 선택 기준: 실제로 호출해 확인했을 때 `link`가 **언론사 원문 URL**(리다이렉트 아님)이고, 발행 시각에 시간대가 포함되어 있으며, 요청이 안정적으로 응답한 피드. 원문 URL이라 네이버 `originallink`와 같은 기사면 URL이 같아져 수집원 사이 중복이 1행으로 저장된다.
+  - 제외한 후보: 한국경제(요약 없음), 매일경제(같은 요청에 빈 응답이 오는 경우가 있음), 구글 뉴스 검색 RSS(링크가 구글 리다이렉트 주소라 원문 URL을 알 수 없음).
+- 한계
+  - 섹션(카테고리) 피드라 기업명 검색이 안 된다. 받은 기사 중 제목·요약에 관심 기업(별칭 포함)이 언급된 기사만 저장하고, 나머지는 저장하지 않는다. 그래서 RSS 수집원의 `collect_log`는 `fetched`가 `valid`보다 훨씬 크다(검증 실패가 아니므로 `skipped`에는 포함하지 않고 로그에 `irrelevant`로 남긴다).
+  - 피드에 실린 최신 기사만 받을 수 있어, 수집 주기가 길면 그 사이 기사는 놓칠 수 있다.
+  - 피드마다 요약 길이·품질이 다르고, 요약이 없으면 `summary`는 NULL이다.
+- 발행 시각은 feedparser가 UTC로 정규화한 값(`published_parsed`)을 우선 사용한다. `+09:00`처럼 표준과 다른 시간대 표기도 처리하기 위해서다.
+- 같은 URL이 여러 수집원에서 들어오면 먼저 저장한 수집원(`source_id`)을 유지한다. `main.py`는 `naver_news`를 먼저 실행한다.
 
 ## 디렉터리 구조
 
@@ -122,7 +137,7 @@ DB를 처음 띄운 뒤, 그리고 `config/companies.yaml`을 수정할 때마�
 python -m storage.seed
 ```
 
-- `news_source`: `storage/seed.py`의 `SOURCES` 목록을 반영한다. 수집원을 추가하면 이 목록에도 추가한다.
+- `news_source`: `naver_news`와 `config/rss_feeds.yaml`의 피드를 반영한다 (`common/sources.py`).
 - `company`: `config/companies.yaml`의 `name`, `aliases`를 반영한다. 없으면 추가하고, 별칭이 바뀌었으면 갱신한다.
 - 여러 번 실행해도 결과가 같다. 실행 결과는 `inserted/updated/unchanged` 건수로 로그에 남는다.
 - yaml에서 빠진 기업은 삭제하지 않는다(기사–기업 연결이 함께 지워지므로). 경고 로그만 남긴다.

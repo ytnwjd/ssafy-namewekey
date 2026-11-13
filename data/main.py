@@ -23,10 +23,11 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from collector.collect import SUPPORTED_SOURCES, collect
+from collector.collect import collect
 from common.config import load_settings
 from common.logging_setup import setup_logging
 from common.models import CollectStats, SaveResult
+from common.sources import supported_sources
 from storage import seed as seed_module
 from storage.repository import save
 
@@ -159,7 +160,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--source",
         action="append",
-        choices=SUPPORTED_SOURCES,
+        choices=supported_sources(),
         help="실행할 수집원 (여러 번 지정 가능). 기본은 전체",
     )
     parser.add_argument("--no-seed", action="store_true", help="시작 시 사전 데이터 동기화 생략")
@@ -176,7 +177,7 @@ def main(argv: list[str] | None = None) -> int:
     settings = load_settings()
     setup_logging(settings.log_level)
 
-    sources = tuple(args.source) if args.source else SUPPORTED_SOURCES
+    sources = tuple(args.source) if args.source else supported_sources()
     interval = args.interval or settings.collect_interval_seconds
 
     stop = StopController()
