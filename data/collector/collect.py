@@ -37,7 +37,7 @@ from common.models import Article, CollectStats
 
 logger = logging.getLogger(__name__)
 
-_SUPPORTED_SOURCES = ("naver_news",)
+SUPPORTED_SOURCES = ("naver_news",)
 
 
 def collect(source_name: str) -> tuple[list[Article], CollectStats]:
@@ -46,8 +46,8 @@ def collect(source_name: str) -> tuple[list[Article], CollectStats]:
     기업 하나의 fetch가 실패해도 다른 기업은 계속 진행하고, 실패 사유는
     CollectStats.errors에 쌓인다. source_name이 지원하지 않는 값이면 ValueError.
     """
-    if source_name not in _SUPPORTED_SOURCES:
-        raise ValueError(f"unknown source: {source_name!r} (supported: {_SUPPORTED_SOURCES})")
+    if source_name not in SUPPORTED_SOURCES:
+        raise ValueError(f"unknown source: {source_name!r} (supported: {SUPPORTED_SOURCES})")
 
     settings = load_settings()
     companies = load_companies()
@@ -133,7 +133,7 @@ def _main() -> None:
     setup_logging()
 
     parser = argparse.ArgumentParser(description="뉴스 수집")
-    parser.add_argument("--source", required=True, choices=_SUPPORTED_SOURCES)
+    parser.add_argument("--source", required=True, choices=SUPPORTED_SOURCES)
     parser.add_argument("--dry-run", action="store_true", help="output/ 에 JSON으로 저장")
     args = parser.parse_args()
 

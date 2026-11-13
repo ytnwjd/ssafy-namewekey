@@ -9,7 +9,12 @@ TODO
 
 ## 수집원 · 주기
 
-TODO: 수집원 목록(네이버 뉴스 검색 API, RSS 등), 기본 수집 주기(COLLECT_INTERVAL_SECONDS)
+| 수집원 | 방식 | 수집 범위 |
+| --- | --- | --- |
+| `naver_news` | NAVER API HUB 뉴스 검색 (`sort=date`) | `config/companies.yaml`의 기업마다 최신 기사 20건 |
+
+- 기본 수집 주기: `COLLECT_INTERVAL_SECONDS` (기본 600초). `python main.py --interval N`으로 덮어쓸 수 있다.
+- 여러 기업 검색에 같은 기사가 걸리면 URL 기준으로 1건으로 합치고, 매칭 기업은 모두 연결한다.
 
 ## 디렉터리 구조
 
@@ -121,6 +126,21 @@ python -m storage.seed
 - `company`: `config/companies.yaml`의 `name`, `aliases`를 반영한다. 없으면 추가하고, 별칭이 바뀌었으면 갱신한다.
 - 여러 번 실행해도 결과가 같다. 실행 결과는 `inserted/updated/unchanged` 건수로 로그에 남는다.
 - yaml에서 빠진 기업은 삭제하지 않는다(기사–기업 연결이 함께 지워지므로). 경고 로그만 남긴다.
+
+### 수집 실행 (`main.py`)
+
+```bash
+python main.py --once        # 한 번 수집·저장하고 종료
+python main.py               # COLLECT_INTERVAL_SECONDS마다 반복
+python main.py --interval 60 # 주기 덮어쓰기
+python main.py --no-seed     # 시작 시 사전 데이터 동기화 생략
+```
+
+- 시작할 때 `storage.seed`를 먼저 실행한다. 실패해도 수집은 계속한다.
+- 수집원마다 `collect()` → `save()`를 실행한다. 한 수집원이 실패해도 다음 수집원은 계속 진행하고, 수집 단계 전체가 실패한 경우도 `collect_log`에 `failed`로 남긴다.
+- Ctrl+C를 누르면 진행 중인 수집원 처리를 마치고 종료한다. 한 번 더 누르면 즉시 중단한다.
+- 실행마다 수집원별 `fetched/valid/skipped`와 `inserted/updated/unchanged/failed`를 로그(`logs/collector.log`)에 남긴다.
+- 어느 위치에서 실행해도 `data/` 기준 경로(`config/`, `logs/`)를 사용한다.
 - yaml의 `name`이 비었거나 중복이면 DB에 쓰기 전에 오류로 중단한다.
 
 ### A → B 입력 예시
