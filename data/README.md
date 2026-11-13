@@ -109,16 +109,19 @@ pip install -r requirements.txt
 
 ### 수집원·기업 사전 준비
 
-`Article.source`는 `news_source.name`에 이미 등록되어 있어야 한다. 현재 A의 Naver 어댑터는 `naver_news`를 전달한다. `Article.companies`의 이름도 `company.name`에 등록되어 있어야 매칭 행을 저장한다. 알 수 없는 수집원은 전체 배치를 롤백하고, 등록되지 않은 기업명은 경고를 남기고 해당 연결만 건너뛴다. 예시 사전 등록 SQL:
+`Article.source`는 `news_source.name`에 이미 등록되어 있어야 한다. 현재 A의 Naver 어댑터는 `naver_news`를 전달한다. `Article.companies`의 이름도 `company.name`에 등록되어 있어야 매칭 행을 저장한다. 알 수 없는 수집원은 전체 배치를 롤백하고, 등록되지 않은 기업명은 경고를 남기고 해당 연결만 건너뛴다.
 
-```sql
-INSERT INTO news_source (name, type, base_url)
-VALUES ('naver_news', 'api', 'https://naverapihub.apigw.ntruss.com/search/v1/news')
-ON CONFLICT (name) DO NOTHING;
+DB를 처음 띄운 뒤, 그리고 `config/companies.yaml`을 수정할 때마다 `data/`에서 다음을 실행한다.
 
-INSERT INTO company (name) VALUES ('네이버')
-ON CONFLICT (name) DO NOTHING;
+```bash
+python -m storage.seed
 ```
+
+- `news_source`: `storage/seed.py`의 `SOURCES` 목록을 반영한다. 수집원을 추가하면 이 목록에도 추가한다.
+- `company`: `config/companies.yaml`의 `name`, `aliases`를 반영한다. 없으면 추가하고, 별칭이 바뀌었으면 갱신한다.
+- 여러 번 실행해도 결과가 같다. 실행 결과는 `inserted/updated/unchanged` 건수로 로그에 남는다.
+- yaml에서 빠진 기업은 삭제하지 않는다(기사–기업 연결이 함께 지워지므로). 경고 로그만 남긴다.
+- yaml의 `name`이 비었거나 중복이면 DB에 쓰기 전에 오류로 중단한다.
 
 ### A → B 입력 예시
 
