@@ -9,3 +9,6 @@ logs/
 .vscode/
 .idea/
 .pytest_cache/
+node_modules/
+dist/
+media/
