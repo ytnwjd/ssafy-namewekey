@@ -1,0 +1,1289 @@
+// 남의 WeKey · 서비스 ERD
+// dbdiagram.io에 그대로 붙여 넣어 사용. 레포 위치: docs/erd/erd.dbml (보기용 docs/erd/erd.html)
+// 규칙 원문: Notion 설계 > ERD > DB 공통 규칙
+
+Project wekey {
+  database_type: 'PostgreSQL'
+  Note: '''
+  # 남의 WeKey 서비스 DB (PostgreSQL 16 + pgvector)
+
+  ## 이름
+  - 테이블 · 컬럼: 소문자 snake_case, 테이블은 단수형
+  - FK: 대상_id (역할이 드러나야 하면 author_id, owner_id 등)
+  - 불리언 is_ / has_, 시각 _at, 날짜 _date, 개수 _count
+  - 연결 테이블: 두 테이블 이름을 이음 (job_posting_skill)
+  - Django Meta.db_table = 이 파일의 테이블 이름
+
+  ## 키 · 공통 컬럼
+  - PK: id bigint (복합 PK 없음, 중복 방지는 unique)
+  - 외부 데이터 원본 id는 별도 컬럼 + unique (source_id, url_hash)
+  - created_at (모든 테이블), updated_at (수정되는 테이블)
+  - 시각은 timestamptz, UTC 저장
+
+  ## 타입
+  - 상태 · 종류: varchar(20) + note에 허용 값 (코드 테이블 없음)
+  - 태그 · 별칭: text[] / 검색 안 하는 구조 데이터: jsonb
+  - 점수: smallint / 숙련도: smallint (0 경험 없음, 1 미숙, 2 숙련)
+  - 임베딩: "vector(1536)" / 파일: varchar(255) 경로만
+
+  ## 규칙 예외 (의도한 것)
+  - FK 이름: 같은 그룹 부모는 접두어를 뺌 (room_id, document_id, draft_id, article_id)
+  - Spark가 통째로 다시 쓰는 테이블은 created_at 대신 computed_at
+    (job_match_score, user_role_recommendation, stats 그룹 5개), job_posting_skill은 시각 컬럼 없음
+  - 다시 쓰지 않는 기록은 updated_at 없음 (wiki_revision, chat_message, collect_log, notification 등)
+  - DBML로 못 그리는 인덱스는 Note에 적고 마이그레이션에서 만듦
+    (GIN: company.aliases · post.tags · chat_message.content(pg_trgm), HNSW: news_article.embedding,
+     NULLS NOT DISTINCT: banned_word · skill_demand_weekly,
+     부분 unique: ml_model_run(model_name) WHERE is_active)
+
+  ## NULL · 삭제
+  - 기본 not null, null 허용 컬럼은 note에 이유
+  - 글자 컬럼의 "값 없음"은 빈 문자열
+  - FK 삭제: 하위 데이터 cascade / 탈퇴 후 남기는 공용 기록 set null / 기준 데이터 restrict(기본)
+  - 삭제 표시가 필요한 것만 deleted_at (위키 문서, 자료 글, 채팅 메시지), 관리자 숨김은 is_hidden
+
+  ## 반(class) 범위
+  - 반마다 나뉘는 데이터에 class_id 직접 둠 (위키 문서, 채팅방, 자료 글, 신고, 공지)
+  - 기업 위키 문서는 모든 반 공용이라 class_id null
+  '''
+}
+
+// ─────────────────────────────────────────────
+// 작성 방법
+// - cascade · set null 관계는 컬럼 옆 [ref]가 아니라 파일 아래쪽 Ref 줄에 적음
+//     Ref: wiki_section.document_id > wiki_document.id [delete: cascade]
+// - Spark · Flink 등 Django가 아닌 쪽이 채우는 테이블은 Note에 표시
+//     Note: 'Spark가 매일 적재'
+// - 테이블을 추가하면 그룹의 TableGroup 목록에도 이름을 넣음
+// ─────────────────────────────────────────────
+
+
+// =============================================
+// 1. accounts · 사용자, 반
+// - 커스텀 User 하나 (AbstractUser 확장, 프로필 정보도 같이)
+// - 한 사람은 한 반에만: user.class_id
+// - 가입 상태 status (pending / approved / rejected) + 거절 사유, 거절돼도 계정 유지
+// - 반장은 user.role로 표시
+// - 메인 위젯 배치 main_layout jsonb, 알림 설정 notification_settings jsonb
+// - 탈퇴 시 계정 행 실제 삭제
+// =============================================
+
+TableGroup accounts [color: #5A6540] {
+  class
+  app_user
+}
+
+Table class [headercolor: #5A6540] {
+  id bigint [pk, increment]
+  name varchar(50) [not null, unique, note: '화면에 보이는 반 이름. 예: 14기 서울 1반']
+  cohort smallint [not null, note: '기수. 예: 14']
+  region varchar(20) [not null, note: '캠퍼스. 예: 서울']
+  class_number smallint [not null, note: '반 번호. 예: 1']
+  is_active boolean [not null, default: true, note: 'false면 가입 화면의 반 선택에서 숨김 (지난 기수)']
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+
+  indexes {
+    (cohort, region, class_number) [unique, name: 'uq_class_cohort_region_number']
+  }
+
+  Note: '''
+  반. 반마다 나뉘는 데이터(위키 문서, 채팅방, 자료 글, 신고, 공지)가 class_id로 가리킴.
+  루트 관리자가 반 관리 화면에서 만듦. 반장은 user.role로 표시하므로 여기에 두지 않음.
+  Django: 테이블 이름은 class지만 class는 파이썬 예약어라 모델은 Classroom,
+  FK 필드는 classroom = ForeignKey(Classroom, db_column='class_id')로 컬럼 이름을 맞춤.
+  '''
+}
+
+Table app_user [headercolor: #5A6540] {
+  id bigint [pk, increment]
+
+  // 로그인 (Django AbstractUser 확장: username · first_name · last_name 제거, USERNAME_FIELD = email)
+  email varchar(254) [not null, unique, note: '로그인 아이디, 비밀번호 재설정 메일 주소']
+  password varchar(128) [not null, note: 'Django 해시 (PBKDF2)']
+  last_login timestamptz [null, note: 'Django 기본. 로그인한 적 없으면 null']
+  is_active boolean [not null, default: true, note: 'Django 기본. 로그인 허용 여부 (가입 승인과는 별개)']
+  is_staff boolean [not null, default: false, note: 'Django 기본. Django admin 접속 (루트 관리자만 true)']
+  is_superuser boolean [not null, default: false, note: 'Django 기본']
+
+  // 반 · 권한 · 가입 상태
+  name varchar(30) [not null, note: '실명. 개인 위키 제목 · 작성자 표시에 사용']
+  class_id bigint [null, ref: > class.id, note: '한 사람은 한 반에만. 루트 관리자는 반이 없어 null. 삭제 규칙 restrict']
+  role varchar(20) [not null, default: 'member', note: 'member / leader(반장, 자기 반 관리) / root(루트 관리자)']
+  status varchar(20) [not null, default: 'pending', note: 'pending / approved / rejected. 승인 전에는 승인 대기 화면 외 모든 API 403']
+  rejected_reason varchar(200) [not null, default: '', note: '거절 사유. 정보를 고쳐 다시 신청하면 status를 pending으로 되돌림']
+  reviewed_at timestamptz [null, note: '승인 · 거절한 시각. 아직 처리 전이면 null']
+  reviewed_by_id bigint [null, note: '승인 · 거절한 관리자 (반장 또는 루트). 아래 Ref에서 set null']
+
+  // 프로필 (보유 기술 · 이력 · 희망 직군 · 관심 기업은 profile 그룹)
+  headline varchar(100) [not null, default: '', note: '한 줄 소개']
+  profile_image varchar(255) [not null, default: '', note: 'media 경로. 없으면 빈 문자열']
+  github_url varchar(200) [not null, default: '']
+
+  // 개인 설정 (테이블 없이 jsonb)
+  main_layout jsonb [not null, default: '{}', note: '메인 위젯 배치. 예: {"widgets": ["skill_gap", "ai_plan", "hot_rooms"]}']
+  notification_settings jsonb [not null, default: '{}', note: '알림 종류별 켜기 · 끄기. 비어 있으면 전부 켜짐. 예: {"news": false}']
+
+  // 동의 (회원가입)
+  terms_agreed_at timestamptz [not null, note: '이용약관 · 개인정보 수집(LLM 처리 고지 포함) 동의 시각. 필수 동의라 가입 때 항상 채워짐']
+  is_demo_consented boolean [not null, default: false, note: '시연 · 발표 데이터 활용 동의 (선택). false면 시연 모드에서 이름 · 사진 · 위키 내용을 가림. 마이페이지에서 변경']
+
+  created_at timestamptz [not null, note: '가입 신청 시각 (AbstractUser의 date_joined 대신 사용)']
+  updated_at timestamptz [not null]
+
+  indexes {
+    (class_id, status) [name: 'ix_app_user_class_status', note: '반장 · 루트의 승인 대기 목록, 반별 사용자 목록']
+  }
+
+  Note: '''
+  사용자. 커스텀 User 하나에 프로필 정보까지 둠.
+  테이블 이름: user는 PostgreSQL 예약어라(따옴표 없이 쓰면 현재 DB 사용자를 돌려줌) app_user로 씀.
+  다른 테이블의 FK 컬럼 이름은 그대로 user_id (author_id 등 역할 이름도 그대로).
+  가입 거절돼도 계정은 남기고, 탈퇴하면 행을 실제로 삭제
+  (개인 데이터는 cascade, 위키 편집 이력 · 채팅 메시지 · 자료 글 작성자는 set null).
+  JWT 토큰 폐기 목록(SimpleJWT blacklist)과 Django 권한 · 그룹 연결 테이블은 라이브러리가 만들어서 ERD에 그리지 않음.
+  비밀번호 재설정은 Django 기본 토큰(서명 링크)을 써서 테이블 없음.
+  '''
+}
+
+
+// =============================================
+// 2. master · 스킬 사전, 직군, 기업
+// - 스킬: PK id bigint + slug(spring-boot) unique, aliases text[], parent
+// - 기업: 테이블 하나로 통합 (뉴스 · 기업 위키 · 공고가 모두 가리킴)
+//   name_key unique(공백 · 대소문자 정리), aliases text[], created_by_id(추가한 사람)
+//   시드는 companies.yaml 31곳, 승인된 사용자 누구나 추가 · 바로 공개
+// =============================================
+
+TableGroup master [color: #F8910C] {
+  skill
+  job_role
+  company
+}
+
+Table skill [headercolor: #F8910C] {
+  id bigint [pk, increment]
+  slug varchar(50) [not null, unique, note: '스킬 사전 id. 예: spring-boot. skills.yaml · ES · Spark · Flink는 이 값을 씀. 한 번 정하면 바꾸지 않음']
+  name varchar(50) [not null, note: '화면 표시 이름. 예: Spring Boot']
+  category varchar(20) [not null, note: 'language / backend / frontend / mobile / database / messaging / data / ai / infra / devops / tool / concept']
+  roles "text[]" [not null, default: '{}', note: '이 기술을 주로 요구하는 직군 slug 목록. 예: {backend}. job_role.slug와 같은 값']
+  parent_id bigint [null, ref: > skill.id, note: '상위 기술. 예: spring-boot → spring. 없으면 null. 삭제 규칙 restrict']
+  aliases "text[]" [not null, default: '{}', note: '한글 표기 · 약칭. 예: {스프링부트, springboot}. 검색 동의어 · 공고 추출에 사용']
+  is_strict boolean [not null, default: false, note: 'true면 단어 단위로만 인식 (Go, C, Swift처럼 일반 단어와 겹치는 이름)']
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+
+  Note: '''
+  스킬 사전 (약 110개). 원본은 config/skills.yaml이고, 서버 시작 시 이 테이블로 동기화.
+  관리자 화면에서 직접 고치지 않음 (yaml 수정 → 재배포).
+  category = concept(REST API 등)은 공고 매칭에만 쓰고 프로필 자동완성에는 숨김.
+  '''
+}
+
+Table job_role [headercolor: #F8910C] {
+  id bigint [pk, increment]
+  slug varchar(30) [not null, unique, note: 'backend / frontend / mobile / data / ai / devops. 공고 job_roles · 스킬 roles 배열에 들어가는 값']
+  name varchar(30) [not null, note: '화면 표시 이름. 예: 백엔드']
+  saramin_codes "text[]" [not null, default: '{}', note: '이 직군에 해당하는 사람인 직무 코드. Spark가 공고 직군을 정하고 직군 분류 모델의 정답 라벨을 만들 때 사용']
+  sort_order smallint [not null, default: 0, note: '화면 표시 순서']
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+
+  Note: '''
+  직군 (6개). 희망 직군 · 추천 직군 · 공고 필터 · 기술 갭 화면의 기준.
+  시드 데이터로 넣고 관리자 화면에서 고치지 않음.
+  '''
+}
+
+Table company [headercolor: #F8910C] {
+  id bigint [pk, increment]
+  name varchar(100) [not null, unique, note: '화면 표시 이름. 예: 비바리퍼블리카(토스)']
+  name_key varchar(100) [not null, unique, note: '중복 검사용. name에서 공백 제거 + 소문자. 예: LG CNS → lgcns, 엔씨 소프트 → 엔씨소프트']
+  aliases "text[]" [not null, default: '{}', note: '약칭 · 영문명 · 옛 이름. 예: {토스, Toss}. 뉴스 · 공고 기업 매칭, 기업 추가 시 중복 안내에 사용']
+  industry varchar(30) [not null, default: '', note: '업종. 예: 금융 IT, 게임. 기업 위키 목록 필터. 모르면 빈 문자열']
+  logo_image varchar(255) [not null, default: '', note: 'media 경로. 없으면 빈 문자열']
+  homepage_url varchar(200) [not null, default: '']
+  is_featured boolean [not null, default: false, note: '시드로 넣은 유명 기업 (companies.yaml 31곳). 뉴스 수집 대상이고 기업 위키 목록 위쪽에 표시']
+  is_hidden boolean [not null, default: false, note: '관리자가 숨긴 기업 (잘못 추가 · 장난). 목록 · 검색 · 매칭에서 제외']
+  created_by_id bigint [null, note: '추가한 사용자. 시드 기업은 null. 아래 Ref에서 set null']
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+
+  Note: '''
+  기업. 뉴스 · 기업 위키 · 채용 공고가 모두 이 테이블을 가리킴.
+  인덱스: aliases에 GIN 인덱스 ix_company_aliases (별칭으로 기업 찾기). DBML 인덱스 타입이 GIN을 지원하지 않아 마이그레이션에서 만듦.
+  기존 뉴스 DB의 company(id, name unique, aliases)를 확장한 것이라 테이블 이름 · 컬럼 이름을 그대로 유지.
+  (기존 id는 SERIAL(integer) → 서비스 DB에서 bigint로 만들고 뉴스 파이프라인 쪽 FK 타입도 맞춤)
+  승인된 사용자 누구나 추가 · 바로 공개. 관리자는 숨기기(is_hidden) · 합치기.
+  합치기 = 남길 기업으로 FK를 모두 옮기고, 지울 기업의 이름 · 별칭을 남길 기업 aliases에 더한 뒤 지울 기업 행 삭제.
+  사람인 공고의 기업이 여기 없으면 공고에 company_name_raw만 저장했다가, 기업이 추가되면 다음 배치 때 연결.
+  '''
+}
+
+
+// =============================================
+// 3. profile · 보유 기술, 이력, 희망 직군, 관심 기업
+// - 보유 기술 unique(user_id, skill_id), 숙련도 smallint
+// - 이력은 테이블 하나, kind (project / award / certificate / experience) + 공개 범위
+// =============================================
+
+TableGroup profile [color: #7A9A3A] {
+  user_skill
+  career_item
+  user_desired_role
+  user_interest_company
+}
+
+Table user_skill [headercolor: #7A9A3A] {
+  id bigint [pk, increment]
+  user_id bigint [not null, note: '아래 Ref에서 cascade (탈퇴하면 같이 삭제)']
+  skill_id bigint [not null, ref: > skill.id, note: '삭제 규칙 restrict']
+  level smallint [not null, note: '0 경험 없음 / 1 미숙 / 2 숙련. 0은 "관심은 있지만 아직 안 써 봄"으로 저장해 두고, 기술 갭 계산에서는 미보유로 셈']
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+
+  indexes {
+    (user_id, skill_id) [unique, name: 'uq_user_skill_user_skill']
+  }
+
+  Note: '''
+  보유 기술. 가입 신청 때 처음 입력하고 마이페이지에서 고침.
+  쓰는 곳: 매칭 점수 · 기술 갭 · 반 보유 기술 집계(Spark) · 직군 분류 모델 입력 · AI 자소서 재료.
+  저장 API는 목록 전체를 한 번에 교체 (보유 기술 저장 API).
+  '''
+}
+
+Table career_item [headercolor: #7A9A3A] {
+  id bigint [pk, increment]
+  user_id bigint [not null, note: '아래 Ref에서 cascade']
+  kind varchar(20) [not null, note: 'project / award / certificate / experience (프로젝트 · 수상 · 자격증 · 경험)']
+  title varchar(100) [not null, note: '예: 우리반 위키 (SSAFY 1학기 최종 관통 PJT), 정보처리기사']
+  start_date date [null, note: '시작일 (일은 1일로 저장, 화면은 2026.11처럼 월까지). 날짜를 모르면 null']
+  end_date date [null, note: '종료일. 진행 중이거나 수상 · 자격증처럼 날짜가 하나면 null']
+  description text [not null, default: '', note: '맡은 역할 · 내용 · 사용 기술']
+  skill_slugs "text[]" [not null, default: '{}', note: '설명에서 자동 인식한 스킬 slug 목록. 예: {django, vue, kafka}. 추천 직군 계산에 사용']
+  visibility varchar(20) [not null, default: 'private', note: 'class(반 공개) / private(비공개). 항목마다 사용자가 정함']
+  sort_order smallint [not null, default: 0, note: '같은 종류 안에서 표시 순서']
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+
+  Note: '''
+  이력. 프로젝트 · 수상 · 자격증 · 경험을 테이블 하나에 두고 kind로 구분 (11/26 결정).
+  쓰는 곳: 마이페이지 이력 화면, 추천 직군 계산(직군 분류 모델 입력), AI 자소서 재료.
+  비공개 항목도 본인의 AI 자소서 재료 · 추천 직군 계산에는 쓰임 (다른 사람에게만 안 보임).
+  '''
+}
+
+Table user_desired_role [headercolor: #7A9A3A] {
+  id bigint [pk, increment]
+  user_id bigint [not null, note: '아래 Ref에서 cascade']
+  job_role_id bigint [not null, ref: > job_role.id, note: '삭제 규칙 restrict']
+  priority smallint [not null, default: 1, note: '1지망부터. 화면에서 최대 3개 (서버에서 검사)']
+  created_at timestamptz [not null]
+
+  indexes {
+    (user_id, job_role_id) [unique, name: 'uq_user_desired_role_user_role']
+  }
+
+  Note: '''
+  희망 직군. 가입 신청의 "관심 분야"와 같은 값.
+  쓰는 곳: 매칭 점수(희망 직군 일치), 기술 갭 위젯 기준 직군, 공고 목록 기본 필터.
+  (모델이 계산한 추천 직군은 ai 그룹에 따로 저장)
+  '''
+}
+
+Table user_interest_company [headercolor: #7A9A3A] {
+  id bigint [pk, increment]
+  user_id bigint [not null, note: '아래 Ref에서 cascade']
+  company_id bigint [not null, ref: > company.id, note: '삭제 규칙 restrict (기업 합치기 때는 남길 기업으로 옮김)']
+  created_at timestamptz [not null]
+
+  indexes {
+    (user_id, company_id) [unique, name: 'uq_user_interest_company_user_company']
+    company_id [name: 'ix_user_interest_company_company', note: '뉴스 알림 때 "이 기업을 관심 등록한 사람" 찾기']
+  }
+
+  Note: '''
+  관심 기업. 관심 기업 뉴스 알림(Flink)의 대상, 마이페이지 관심 기업 목록, 메인 기업 뉴스.
+  공고 스크랩과는 별개 (스크랩은 공고 단위, jobs 그룹).
+  '''
+}
+
+
+
+// =============================================
+// 4. wiki · 문서(개인 · 기업 공용), 섹션, 편집 이력, 금칙어
+// - 문서 doc_type (personal / company), 기업 위키는 class_id null
+// - 섹션 edit_scope (owner / class / all)
+// - 편집 이력은 섹션 전체를 매번 저장
+// - view_count 컬럼, deleted_at, is_hidden
+// =============================================
+
+TableGroup wiki [color: #2E86AB] {
+  wiki_document
+  wiki_section
+  wiki_revision
+  banned_word
+}
+
+Table wiki_document [headercolor: #2E86AB] {
+  id bigint [pk, increment]
+  doc_type varchar(20) [not null, note: 'personal(개인 위키) / company(기업 위키)']
+  title varchar(100) [not null, note: '개인 위키는 주인 실명, 기업 위키는 기업 이름 (만들 때 복사, 이름이 바뀌면 같이 갱신)']
+  owner_id bigint [null, note: '개인 위키 주인. 기업 위키는 null. 한 사람당 개인 위키 1개 (unique). 아래 Ref에서 cascade']
+  company_id bigint [null, unique, ref: > company.id, note: '기업 위키의 기업. 개인 위키는 null. 기업당 기업 위키 1개. 삭제 규칙 restrict']
+  class_id bigint [null, ref: > class.id, note: '개인 위키는 주인의 반. 기업 위키는 모든 반 공용이라 null. 삭제 규칙 restrict']
+  view_count integer [not null, default: 0, note: '조회 수 (인기 문서). DB 카운터']
+  edit_count integer [not null, default: 0, note: '편집 수 (인기 문서). 섹션을 저장할 때마다 +1']
+  is_hidden boolean [not null, default: false, note: '관리자가 신고 처리로 숨김. 숨기면 ES에서도 삭제']
+  deleted_at timestamptz [null, note: '삭제 표시. 삭제되면 ES에서도 삭제']
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null, note: '어느 섹션이든 마지막으로 바뀐 시각 (최근 수정순 정렬)']
+
+  indexes {
+    owner_id [unique, name: 'uq_wiki_document_owner']
+    (class_id, updated_at) [name: 'ix_wiki_document_class_updated', note: '반 위키 목록 · 최근 수정순']
+  }
+
+  Note: '''
+  위키 문서. 개인 위키와 기업 위키를 한 테이블에 두고 doc_type으로 구분 (11/26 결정).
+  개인 위키는 가입 승인 때 자동 생성, 기업 위키는 기업을 처음 열거나 추가할 때 생성.
+  저장 · 숨김 · 삭제 시 ES wiki 인덱스에 비동기 반영.
+  '''
+}
+
+Table wiki_section [headercolor: #2E86AB] {
+  id bigint [pk, increment]
+  document_id bigint [not null, note: '아래 Ref에서 cascade']
+  heading varchar(100) [not null, note: '섹션 제목. 예: 소개, 보유 기술, 면접 후기']
+  body text [not null, default: '', note: '마크다운 본문']
+  sort_order smallint [not null, default: 0, note: '문서 안 표시 순서']
+  edit_scope varchar(20) [not null, note: 'owner(주인만) / class(같은 반 누구나) / all(승인된 사용자 누구나). 개인 위키 기본 class (취준 현황처럼 본인만 쓰는 섹션은 owner, 주인이 섹션마다 바꿀 수 있음), 기업 위키는 all. 서버에서 검사']
+  version integer [not null, default: 1, note: '저장할 때마다 +1. 동시에 고치면 늦게 저장한 쪽에 충돌 안내 (화면이 가진 version과 다르면 거절)']
+  last_edited_by_id bigint [null, note: '마지막으로 고친 사람. 아래 Ref에서 set null']
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+
+  indexes {
+    (document_id, sort_order) [name: 'ix_wiki_section_document_order']
+  }
+
+  Note: '''
+  위키 섹션. 편집 단위이자 권한 단위.
+  개인 위키를 만들 때 기본 섹션(소개 · 보유 기술 등)을 몇 개 넣어 줌 (템플릿 테이블 없음).
+  저장 전에 금칙어 필터를 통과해야 함.
+  '''
+}
+
+Table wiki_revision [headercolor: #2E86AB] {
+  id bigint [pk, increment]
+  section_id bigint [not null, note: '아래 Ref에서 cascade']
+  document_id bigint [not null, note: '문서 전체 편집 이력을 섹션을 거치지 않고 조회하려고 같이 저장. 아래 Ref에서 cascade']
+  version integer [not null, note: '이 편집으로 만들어진 섹션 version']
+  heading varchar(100) [not null, note: '저장 당시 섹션 제목 (전체 스냅샷)']
+  body text [not null, note: '저장 당시 섹션 본문 (전체 스냅샷). 버전 비교 diff는 화면에서 계산']
+  editor_id bigint [null, note: '고친 사람. 탈퇴하면 null → "탈퇴한 사용자". 아래 Ref에서 set null']
+  summary varchar(200) [not null, default: '', note: '편집 요약 (선택 입력)']
+  is_hidden boolean [not null, default: false, note: '숨긴 버전. 본문 대신 "숨긴 버전" 표시. 개인 위키는 주인, 기업 위키는 루트가 숨김. 가장 최신 버전은 숨길 수 없음']
+  hidden_by_id bigint [null, note: '숨긴 사람. 숨기지 않았으면 null. 아래 Ref에서 set null']
+  created_at timestamptz [not null, note: '편집 시각']
+
+  indexes {
+    (section_id, version) [unique, name: 'uq_wiki_revision_section_version']
+    (document_id, created_at) [name: 'ix_wiki_revision_document_created', note: '문서 편집 이력 목록']
+  }
+
+  Note: '''
+  섹션 편집 이력. 바뀐 부분이 아니라 섹션 전체를 매번 저장 (11/26 결정).
+  섹션을 처음 만들 때도 version 1로 한 줄 저장. 본문은 고칠 수 없고 숨김 표시(is_hidden)만 바뀜 (그래서 updated_at 없음).
+  '''
+}
+
+Table banned_word [headercolor: #2E86AB] {
+  id bigint [pk, increment]
+  word varchar(50) [not null, note: '소문자 · 공백 정리해서 저장']
+  class_id bigint [null, ref: > class.id, note: 'null이면 모든 반에 적용 (루트 관리자), 값이 있으면 그 반만 (반장). 삭제 규칙 restrict']
+  is_active boolean [not null, default: true, note: '지우지 않고 잠시 끌 때']
+  created_by_id bigint [null, note: '등록한 관리자. 아래 Ref에서 set null']
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+
+  indexes {
+    (word, class_id) [unique, name: 'uq_banned_word_word_class', note: 'NULLS NOT DISTINCT로 만들어 전체 적용 단어도 중복 방지 (PostgreSQL 15+)']
+  }
+
+  Note: '''
+  금칙어. 위키 그룹에 두지만 위키 · 자료 글 · 채팅 메시지 저장에 모두 적용 (apps/common 금칙어 필터).
+  저장할 때 검사해서 걸리면 저장을 막으므로 걸린 기록은 남기지 않음.
+  '''
+}
+
+
+
+
+// =============================================
+// 5. chat · 채팅방, 참여자, 메시지
+// - 채팅방은 반별 (기업방 · 주제방 포함), class_id
+// - 핫한 채팅방: hot_until timestamptz (Flink가 갱신)
+// - 참여자 unique(room_id, user_id), last_read_message_id
+// - 메시지 index(room_id, created_at), 보낸 사람 set null, deleted_at
+// =============================================
+
+TableGroup chat [color: #8E44AD] {
+  chat_room
+  chat_room_member
+  chat_message
+}
+
+Table chat_room [headercolor: #8E44AD] {
+  id bigint [pk, increment]
+  class_id bigint [not null, ref: > class.id, note: '채팅방은 반별 (기업방 · 주제방 포함). 삭제 규칙 restrict']
+  room_type varchar(20) [not null, note: 'all(반 전체방) / company(기업방) / topic(주제방)']
+  name varchar(50) [not null, note: '예: 14기 서울 1반 전체, 카카오, 코테 스터디']
+  description varchar(200) [not null, default: '']
+  company_id bigint [null, ref: > company.id, note: '기업방일 때만. 반마다 기업방 1개. 삭제 규칙 restrict']
+  is_default boolean [not null, default: false, note: 'true면 가입 승인 때 자동 참여 (반 전체방)']
+  is_archived boolean [not null, default: false, note: '관리자가 닫은 방. 목록에서 빠지고 메시지는 읽기만 가능']
+  hot_until timestamptz [null, note: '핫한 채팅방 표시 종료 시각. Flink가 급증을 감지하면 갱신, 지나면 HOT 표시 사라짐. 이력은 ES chat-activity']
+  last_message_at timestamptz [null, note: '마지막 메시지 시각. 내 채팅방 목록 정렬용. 메시지가 없으면 null']
+  created_by_id bigint [null, note: '방을 만든 관리자. 아래 Ref에서 set null']
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+
+  indexes {
+    (class_id, name) [unique, name: 'uq_chat_room_class_name']
+    (class_id, company_id) [unique, name: 'uq_chat_room_class_company', note: '반마다 같은 기업방 1개. company_id가 null인 방(전체 · 주제방)끼리는 막지 않음']
+  }
+
+  Note: '''
+  채팅방. 초기 채팅방(반 전체방 · 주제방 · 기업방)은 관리자 화면(금칙어 · 공지 · 채팅방)에서 만듦.
+  보통은 지우지 않고 is_archived로 닫음 (지우면 참여자 · 메시지 cascade).
+  '''
+}
+
+Table chat_room_member [headercolor: #8E44AD] {
+  id bigint [pk, increment]
+  room_id bigint [not null, note: '아래 Ref에서 cascade']
+  user_id bigint [not null, note: '탈퇴하면 참여 기록 삭제. 아래 Ref에서 cascade']
+  last_read_message_id bigint [null, note: '마지막으로 읽은 메시지. 안 읽은 수 = 이 id보다 큰 남의 메시지 수. 아직 안 읽었으면 null. 아래 Ref에서 set null']
+  created_at timestamptz [not null, note: '참여한 시각']
+
+  indexes {
+    (room_id, user_id) [unique, name: 'uq_chat_room_member_room_user']
+  }
+
+  Note: '''
+  채팅방 참여자. 내 채팅방 목록 · 안 읽은 수 · 메시지 권한 검사(방 참여자만)의 기준.
+  읽음 처리는 방을 열거나 새 메시지를 받을 때 last_read_message_id만 갱신.
+  '''
+}
+
+Table chat_message [headercolor: #8E44AD] {
+  id bigint [pk, increment]
+  room_id bigint [not null, note: '아래 Ref에서 cascade']
+  sender_id bigint [null, note: '보낸 사람. 탈퇴하면 null → "탈퇴한 사용자". system 메시지도 null. 아래 Ref에서 set null']
+  message_type varchar(20) [not null, default: 'text', note: 'text(일반) / system(입장 안내 등 서버가 만든 메시지)']
+  content text [not null, note: '본문. 저장 전에 금칙어 필터 통과']
+  deleted_at timestamptz [null, note: '보낸 사람이 지우면 시각만 기록하고 화면에 "삭제된 메시지"로 표시']
+  created_at timestamptz [not null]
+
+  indexes {
+    (room_id, created_at) [name: 'ix_chat_message_room_created', note: '이전 메시지 불러오기 (최근순 페이지)']
+  }
+
+  Note: '''
+  채팅 메시지. WebSocket(Channels)으로 받고 PostgreSQL에 저장한 뒤 Kafka chat.message에 방 id · 시각만 발행 (본문은 보내지 않음).
+  고치기 기능이 없어서 updated_at 없음.
+  채팅 검색(선택 기능): content에 pg_trgm GIN 인덱스 ix_chat_message_content_trgm을 마이그레이션에서 만들고,
+  참여 중인 방 안에서만 부분 일치로 찾음 (ES에 넣지 않음, 11/26 결정).
+  '''
+}
+
+
+
+
+// =============================================
+// 6. posts · 자료 글, 첨부 파일
+// - status (draft / published), tags text[], class_id, deleted_at
+// - 첨부 파일은 글 cascade
+// =============================================
+
+TableGroup posts [color: #D35480] {
+  post
+  post_attachment
+  post_like
+}
+
+Table post [headercolor: #D35480] {
+  id bigint [pk, increment]
+  class_id bigint [not null, ref: > class.id, note: '반. 같은 반에서만 보임. 삭제 규칙 restrict']
+  author_id bigint [null, note: '작성자. 탈퇴하면 null → "탈퇴한 사용자" (게시한 글만 남고 임시 저장 글은 탈퇴 때 서비스 코드에서 삭제). 아래 Ref에서 set null']
+  status varchar(20) [not null, default: 'published', note: 'draft(임시 저장, 작성자만 보임) / published(게시). 자료 작성 API에 status=draft를 보내면 임시 저장']
+  category varchar(20) [not null, note: 'coding_test(코테) / interview(면접) / cover_letter(자소서) / tech(기술) / etc(기타). 기능 명세 "게시글 목록"과 같은 5개']
+  title varchar(150) [not null, note: '게시 · 임시 저장 모두 필수']
+  body text [not null, default: '', note: '마크다운 본문. 저장 전에 금칙어 필터 통과']
+  tags "text[]" [not null, default: '{}', note: 'AI 자동 태그(3~5개 제안) + 사용자가 고친 태그. 예: {DP, 그리디}']
+  skill_slugs "text[]" [not null, default: '{}', note: '본문에서 인식한 스킬 slug. 예: {java, spring}. 검색 · 추천에 사용']
+  company_id bigint [null, ref: > company.id, note: '관련 기업 (면접 · 코테 후기). 없으면 null. 삭제 규칙 restrict']
+  source_text text [not null, default: '', note: 'AI 초안의 재료: 직접 입력한 글 + 업로드 파일에서 뽑은 글. 화면에는 안 보이고 "AI 다시 작성"에 다시 씀']
+  is_ai_drafted boolean [not null, default: false, note: 'AI 초안으로 시작한 글인지 (AI 사용 현황 · 발표 지표)']
+  like_count integer [not null, default: 0, note: '좋아요 수. post_like와 같은 트랜잭션에서 +1 · -1 (목록 표시 · 좋아요순 정렬용)']
+  view_count integer [not null, default: 0]
+  is_hidden boolean [not null, default: false, note: '관리자가 신고 처리로 숨김. 숨기면 ES에서도 삭제']
+  published_at timestamptz [null, note: '게시한 시각. 임시 저장이면 null. 최신순 정렬 기준']
+  deleted_at timestamptz [null, note: '삭제 표시. 삭제되면 ES에서도 삭제']
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+
+  indexes {
+    (class_id, status, published_at) [name: 'ix_post_class_status_published', note: '반 자료 목록 · 최신순']
+    (class_id, status, like_count) [name: 'ix_post_class_status_likes', note: '반 자료 목록 · 좋아요순']
+  }
+
+  Note: '''
+  자료 공유 글. 작성 흐름 (API 명세 기준):
+  ① 파일 업로드 API → post_attachment 행만 생김 (post_id 비어 있음)
+  ② AI 초안 생성 API → 제목 · 본문 · 추천 태그를 돌려줌 (DB 저장 안 함)
+  ③ 자료 작성 API → post 행을 만들고, 첨부하기로 고른 파일의 post_id를 채움
+  게시 · 수정 · 숨김 · 삭제 시 ES posts 인덱스에 비동기 반영 (draft는 색인하지 않음).
+  tags 검색용 GIN 인덱스 ix_post_tags는 마이그레이션에서 만듦.
+  '''
+}
+
+Table post_attachment [headercolor: #D35480] {
+  id bigint [pk, increment]
+  post_id bigint [null, note: '업로드 직후에는 null, 글을 게시할 때 채움. 아래 Ref에서 cascade']
+  uploaded_by_id bigint [null, note: '올린 사람. 다른 사람이 올린 파일을 자기 글에 붙이지 못하게 검사. 탈퇴해도 게시된 글의 첨부는 남김 (null). 아래 Ref에서 set null']
+  file_path varchar(255) [not null, note: 'media 경로. 저장 파일명은 서버가 UUID로 만듦']
+  original_name varchar(255) [not null, note: '사용자가 올린 원래 파일 이름 (다운로드 · 화면 표시용)']
+  content_type varchar(100) [not null, note: 'md · txt · pdf · 이미지만 허용']
+  size_bytes integer [not null, note: '10MB 이하 (서버 검사)']
+  extracted_text text [not null, default: '', note: '파일에서 뽑은 글 (업로드 API 응답의 추출 텍스트). AI 초안 재료']
+  sort_order smallint [not null, default: 0]
+  created_at timestamptz [not null]
+
+  Note: '''
+  자료 글 첨부 파일. 기능 명세 "원본 파일 첨부 선택": 업로드한 파일 중 게시할 때 고른 것만 post_id가 채워짐.
+  24시간 넘게 post_id가 비어 있는 파일은 정리 작업으로 행 · 파일 삭제.
+  파일 내용은 ES에 넣지 않고 이름만 attachment_names로 색인.
+  '''
+}
+
+Table post_like [headercolor: #D35480] {
+  id bigint [pk, increment]
+  post_id bigint [not null, note: '아래 Ref에서 cascade']
+  user_id bigint [not null, note: '누른 사람. 탈퇴하면 삭제 (탈퇴 처리 코드에서 해당 글들의 like_count도 다시 계산). 아래 Ref에서 cascade']
+  created_at timestamptz [not null]
+
+  indexes {
+    (post_id, user_id) [unique, name: 'uq_post_like_post_user', note: '한 사람이 한 글에 1번']
+  }
+
+  Note: '''
+  자료 글 좋아요 (11/26 추가). 누르기 POST · 취소 DELETE /api/v1/posts/{id}/like/.
+  게시된 같은 반 글만 가능 (서버 검사). 상세 API는 liked(내가 눌렀는지)를 이 테이블로 확인.
+  '''
+}
+
+
+
+// =============================================
+// 7. jobs · 공고, 공고 요구 스킬, 스크랩, 매칭 점수  (Spark 적재, 승화 님과 컬럼 맞추기)
+// - 공고 source_id unique, company_id null 허용 + company_name_raw
+// - 공고 직군 job_roles text[]
+// - 요구 스킬 is_required (필수 / 우대)
+// - 스크랩 unique(user_id, job_posting_id)
+// - 매칭 점수: 모든 사용자 × 마감 안 된 공고, smallint 0~100
+// =============================================
+
+TableGroup jobs [color: #C0392B] {
+  job_posting
+  job_posting_skill
+  job_scrap
+  job_match_score
+}
+
+Table job_posting [headercolor: #C0392B] {
+  id bigint [pk, increment]
+  source varchar(20) [not null, default: 'saramin', note: '공고 출처. 지금은 saramin만 (나중에 다른 API를 붙일 때 대비)']
+  source_id varchar(50) [not null, note: '출처의 공고 id. (source, source_id)로 중복 적재 방지']
+  url varchar(500) [not null, note: '원본 공고 링크']
+  company_id bigint [null, ref: > company.id, note: '기업 테이블에 있으면 연결, 없으면 null (11/26 결정). 삭제 규칙 restrict']
+  company_name_raw varchar(100) [not null, note: '공고에 적힌 기업명 그대로. 기업이 나중에 추가되면 다음 배치 때 이름 · 별칭으로 company_id 연결']
+  title varchar(200) [not null]
+  description text [not null, default: '', note: '주요 업무 · 자격 요건 · 우대 사항 (출처가 주는 만큼). ES body']
+  keywords "text[]" [not null, default: '{}', note: '출처가 붙인 키워드. 요구 스킬 추출 입력']
+  source_job_codes "text[]" [not null, default: '{}', note: '사람인 직무 코드 원본. job_roles를 정하고 직군 분류 모델의 정답 라벨로 사용']
+  job_roles "text[]" [not null, default: '{}', note: '우리 직군 slug. 예: {backend}. source_job_codes를 job_role.saramin_codes로 바꾼 값']
+  location varchar(30) [not null, default: '', note: '시 · 도 단위. 예: 서울, 경기. 필터용']
+  career_type varchar(20) [not null, note: 'new(신입) / experienced(경력) / any(무관)']
+  career_min smallint [null, note: '경력 최소 연차. 신입 · 무관이면 null']
+  career_max smallint [null, note: '경력 최대 연차. 없으면 null']
+  employment_type varchar(30) [not null, default: '', note: '정규직 · 인턴 · 계약직 등 출처 표기 그대로']
+  education varchar(30) [not null, default: '', note: '학력 조건 출처 표기 그대로']
+  salary_text varchar(100) [not null, default: '', note: '연봉 출처 표기 그대로 (숫자로 바꾸지 않음)']
+  posted_at timestamptz [not null, note: '출처의 공고 등록 시각']
+  deadline_at timestamptz [null, note: '마감 시각. 상시 채용이면 null. "마감 안 된 공고"는 조회할 때 deadline_at >= now로 계산 (is_open 컬럼 없음)']
+  is_always_open boolean [not null, default: false, note: '상시 채용']
+  created_at timestamptz [not null, note: '처음 적재한 시각']
+  updated_at timestamptz [not null, note: '마지막으로 다시 적재한 시각']
+
+  indexes {
+    (source, source_id) [unique, name: 'uq_job_posting_source']
+    deadline_at [name: 'ix_job_posting_deadline', note: '마감 임박순 · 마감 지난 공고 정리']
+  }
+
+  Note: '''
+  채용 공고. Spark가 매일 적재 (HDFS 원본 → 정제 → JDBC upsert). 담당 임승화, 컬럼은 Spark 결과와 같은 이름 · 타입.
+  마감이 지나도 지우지 않음 (스크랩 · 자소서 초안이 가리킴). 매칭 점수만 정리.
+  적재 후 ES jobs 인덱스에도 같은 내용 저장.
+  '''
+}
+
+Table job_posting_skill [headercolor: #C0392B] {
+  id bigint [pk, increment]
+  job_posting_id bigint [not null, note: '아래 Ref에서 cascade']
+  skill_id bigint [not null, ref: > skill.id, note: '삭제 규칙 restrict']
+  is_required boolean [not null, default: true, note: 'true 필수 / false 우대. 매칭 점수에서 필수에 가중치 (11/26 결정)']
+
+  indexes {
+    (job_posting_id, skill_id) [unique, name: 'uq_job_posting_skill_posting_skill']
+    skill_id [name: 'ix_job_posting_skill_skill', note: '시장 요구 스킬 집계 · 스킬별 공고 찾기']
+  }
+
+  Note: '''
+  공고 요구 스킬. Spark가 공고 본문 · 키워드에서 스킬 사전(slug · aliases)으로 뽑아 공고마다 통째로 다시 씀.
+  공고가 바뀌면 다시 쓰므로 created_at · updated_at 없음.
+  '''
+}
+
+Table job_scrap [headercolor: #C0392B] {
+  id bigint [pk, increment]
+  user_id bigint [not null, note: '아래 Ref에서 cascade']
+  job_posting_id bigint [not null, note: '아래 Ref에서 cascade']
+  memo text [not null, default: '', note: '스크랩 메모 (선택 기능, 본인만 보임). 없으면 빈 문자열']
+  created_at timestamptz [not null, note: '스크랩한 시각']
+  updated_at timestamptz [not null, note: '메모를 고친 시각']
+
+  indexes {
+    (user_id, job_posting_id) [unique, name: 'uq_job_scrap_user_posting']
+  }
+
+  Note: '''
+  공고 스크랩. 내 스크랩 목록 · 기술 갭 분석 · AI 준비 플랜의 기준.
+  우리 반 인기 스크랩 = 같은 반 사용자의 스크랩을 공고 · 기업별로 셈 (app_user.class_id 조인).
+  스크랩 마감 알림(Airflow 매일): 마감 D-3 · D-1인 스크랩 공고에 알림 (중복 알림은 알림 테이블로 막음).
+  '''
+}
+
+Table job_match_score [headercolor: #C0392B] {
+  id bigint [pk, increment]
+  user_id bigint [not null, note: '아래 Ref에서 cascade']
+  job_posting_id bigint [not null, note: '아래 Ref에서 cascade']
+  score smallint [not null, note: '0~100. 요구 스킬 일치율(필수 가중 · 숙련도 반영) + 희망 직군 일치']
+  matched_skill_slugs "text[]" [not null, default: '{}', note: '가진 요구 스킬. 공고 상세 "매칭 이유"']
+  missing_skill_slugs "text[]" [not null, default: '{}', note: '부족한 요구 스킬. 매칭 이유 · 기술 갭 · AI 준비 플랜 재료']
+  is_role_matched boolean [not null, default: false, note: '공고 직군이 희망 직군과 겹치는지']
+  computed_at timestamptz [not null, note: 'Spark가 계산한 시각']
+
+  indexes {
+    (user_id, job_posting_id) [unique, name: 'uq_job_match_score_user_posting']
+    (user_id, score) [name: 'ix_job_match_score_user_score', note: '추천 공고 (점수 높은 순)']
+  }
+
+  Note: '''
+  매칭 점수. Spark가 매일 모든 사용자 × 마감 안 된 공고를 계산해 덮어씀, 마감 지난 공고 점수는 삭제 (11/26 결정).
+  신규 공고 중 점수가 기준 이상이면 알림 생성 (기준값은 정해야 할 것).
+  보유 기술 · 희망 직군을 바꾼 사용자는 다음 배치 때 반영 (실시간 재계산 없음).
+  '''
+}
+
+
+
+// =============================================
+// 8. news · 수집처, 기사, 기사-기업, 수집 기록  (기존 6회차 테이블에 공통 규칙 적용)
+// - bigint PK · url_hash unique · created_at / updated_at · 상태값 varchar + note
+// - 기사-기업은 통합 company를 가리킴 (restrict)
+// - 임베딩 "vector(1536)"
+// =============================================
+
+TableGroup news [color: #16A085] {
+  news_source
+  news_article
+  article_company
+  collect_log
+}
+
+Table news_source [headercolor: #16A085] {
+  id bigint [pk, increment]
+  name varchar(50) [not null, unique, note: '예: naver_news, rss_hankyung']
+  source_type varchar(20) [not null, note: 'api / rss']
+  base_url varchar(500) [not null, default: '', note: '참고용 기본 URL. 없으면 빈 문자열']
+  is_active boolean [not null, default: true, note: 'false면 수집 대상에서 뺌 (지우지 않고 끔)']
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+
+  Note: '''
+  뉴스 수집처. 시드 데이터로 넣음 (config/rss_feeds.yaml + 네이버 API).
+  '''
+}
+
+Table news_article [headercolor: #16A085] {
+  id bigint [pk, increment]
+  source_id bigint [not null, ref: > news_source.id, note: '수집처. 삭제 규칙 restrict']
+  url text [not null, note: '정규화된 원문 URL (길이 제한 없음)']
+  url_hash varchar(64) [not null, unique, note: 'url의 SHA-256. 중복 판별 기준 (긴 url에 바로 unique를 걸지 않음)']
+  title varchar(300) [not null]
+  summary text [not null, default: '', note: '요약. 없으면 빈 문자열']
+  publisher varchar(100) [not null, default: '', note: '언론사. 없으면 빈 문자열']
+  published_at timestamptz [not null, note: '원문 발행 시각 (UTC). 원문에 없으면 수집 시각으로 대체']
+  content_hash varchar(64) [not null, note: 'title + summary의 SHA-256. 다시 수집했을 때 내용 변경 감지']
+  category varchar(20) [not null, default: '기타', note: '규제·소송 / 투자·M&A / 실적 / 채용 / 인사·조직 / 신사업·기술 / 기타. 값은 config/categories.yaml의 name 그대로']
+  keywords "text[]" [not null, default: '{}', note: '매칭된 기업 + 카테고리 키워드 + 제목 주요 단어 (최대 8개)']
+  embedding "vector(1536)" [null, note: '제목 · 요약 임베딩. 아직 만들기 전이거나 실패하면 null (embedding_status로 구분)']
+  embedding_model varchar(100) [not null, default: '', note: '임베딩에 쓴 모델 이름. 아직 없으면 빈 문자열']
+  embedding_status varchar(20) [not null, default: 'pending', note: 'pending / done / failed']
+  created_at timestamptz [not null, note: '처음 수집한 시각 (기존 collected_at)']
+  updated_at timestamptz [not null, note: '마지막으로 바뀐 시각. 처음엔 created_at과 같음 (content_hash가 바뀔 때 갱신)']
+
+  indexes {
+    published_at [name: 'ix_news_article_published']
+  }
+
+  Note: '''
+  기업 뉴스 기사. 수집기 → Kafka news.raw → Flink(검증 · 분류 · 임베딩) → 이 테이블. 담당 임승화.
+  임베딩 유사도 검색용 HNSW 인덱스 ix_news_article_embedding_hnsw (vector_cosine_ops)는 마이그레이션에서 만듦.
+  쓰는 곳: 기업 위키 상세 뉴스, 메인 관심 기업 뉴스, 관심 기업 뉴스 알림, AI 자소서 재료(기업 뉴스).
+  '''
+}
+
+Table article_company [headercolor: #16A085] {
+  id bigint [pk, increment]
+  article_id bigint [not null, note: '아래 Ref에서 cascade']
+  company_id bigint [not null, ref: > company.id, note: '삭제 규칙 restrict (기업 합치기 때는 남길 기업으로 먼저 옮김)']
+  created_at timestamptz [not null]
+
+  indexes {
+    (article_id, company_id) [unique, name: 'uq_article_company_article_company']
+    company_id [name: 'ix_article_company_company', note: '기업별 최신 뉴스 (기업 위키 상세 · 관심 기업 뉴스)']
+  }
+
+  Note: '''
+  기사 ↔ 기업 연결. Flink가 기사 제목 · 요약에서 company.name · aliases로 찾아 연결.
+  기업 합치기 때는 남길 기업으로 옮김 (같은 기사가 이미 있으면 겹치는 행은 삭제).
+  '''
+}
+
+Table collect_log [headercolor: #16A085] {
+  id bigint [pk, increment]
+  source_id bigint [not null, ref: > news_source.id, note: '어느 수집처를 돌렸는지 (기존 source 글자 → FK). 삭제 규칙 restrict']
+  status varchar(20) [not null, note: 'success / partial / failed']
+  fetched_count integer [not null, default: 0, note: '수집처에서 받은 원본 건수']
+  valid_count integer [not null, default: 0, note: '정제 · 검증 통과 건수']
+  skipped_count integer [not null, default: 0, note: '검증 실패로 건너뛴 건수']
+  inserted_count integer [not null, default: 0]
+  updated_count integer [not null, default: 0]
+  unchanged_count integer [not null, default: 0]
+  failed_count integer [not null, default: 0]
+  error_message text [not null, default: '', note: '실패 사유 요약. 실패가 없으면 빈 문자열']
+  started_at timestamptz [not null]
+  finished_at timestamptz [not null]
+  created_at timestamptz [not null]
+
+  indexes {
+    (source_id, started_at) [name: 'ix_collect_log_source_started', note: '수집처별 최근 실행']
+  }
+
+  Note: '''
+  뉴스 수집 실행 기록. 한 번 쓰면 고치지 않아서 updated_at 없음.
+  같은 내용을 ES pipeline-log에도 보냄 (Kibana 수집 모니터링은 ES 기준, 이 테이블은 DB에서 바로 확인 · 테스트용).
+  '''
+}
+
+
+
+// =============================================
+// 9. ai · 자소서 초안 · 문항, 준비 플랜, LLM 사용 기록, 추천 직군, 모델 기록
+// - 자소서 문항은 초안 cascade, 문항별 마지막 초안만 저장
+// - 고른 재료 등 조건 검색에 안 쓰는 값은 jsonb
+// =============================================
+
+TableGroup ai [color: #34495E] {
+  cover_letter_draft
+  cover_letter_question
+  ai_prep_plan
+  ai_gap_comment
+  user_role_recommendation
+  ml_model_run
+  llm_usage_log
+}
+
+Table cover_letter_draft [headercolor: #34495E] {
+  id bigint [pk, increment]
+  user_id bigint [not null, note: '본인만 조회 (다른 사람 요청은 404). 아래 Ref에서 cascade']
+  company_id bigint [not null, ref: > company.id, note: '어느 기업 자소서인지. 삭제 규칙 restrict']
+  job_posting_id bigint [null, note: '지원 공고 (선택). 공고 없이 쓰면 null. 아래 Ref에서 set null']
+  title varchar(100) [not null, note: '예: A사 백엔드 개발자 (신입). 저장할 때 기본값은 기업 + 공고 제목']
+  materials jsonb [not null, default: '{}', note: '고른 재료. 예: {"career_item_ids": [3, 5], "skill_slugs": ["django"], "company_wiki": true, "news_article_ids": [120], "posting_skills": true}. 초안을 다시 열면 그대로 채움']
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null, note: '문항 · 답변을 고친 시각도 반영 (내 자소서 목록 최근 수정순)']
+
+  indexes {
+    (user_id, updated_at) [name: 'ix_cover_letter_draft_user_updated', note: '내 자소서 목록 · 기업 상세 "저장한 초안"']
+  }
+
+  Note: '''
+  AI 자소서 초안. 저장은 필수 기능, 상세는 AI 자소서 화면을 ?draft={id}로 엶.
+  목록 API의 question_count · preview(첫 답변 80자)는 문항 테이블에서 계산.
+  '''
+}
+
+Table cover_letter_question [headercolor: #34495E] {
+  id bigint [pk, increment]
+  draft_id bigint [not null, note: '아래 Ref에서 cascade']
+  sort_order smallint [not null, default: 0, note: '문항 순서']
+  question text [not null, note: '자소서 문항 (사용자가 입력)']
+  char_limit smallint [null, note: '글자 수 제한. 없으면 null']
+  answer text [not null, default: '', note: '마지막 초안 (AI가 쓴 것 또는 직접 수정한 것). 다시 쓰기 이력은 남기지 않음 (11/26 결정)']
+  tone varchar(20) [not null, default: 'default', note: 'default / concise(간결하게) / specific(구체적으로). 문항 다시 쓰기 API의 tone']
+  evidence jsonb [not null, default: '[]', note: '답변에 쓴 근거. 예: [{"type": "career_item", "id": 3, "label": "우리반 위키"}]. "사용한 근거" 태그 표시']
+  is_edited boolean [not null, default: false, note: '사용자가 직접 수정했는지']
+  generated_at timestamptz [null, note: '마지막으로 AI가 쓴 시각. 아직 생성 전이면 null']
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+
+  indexes {
+    (draft_id, sort_order) [name: 'ix_cover_letter_question_draft_order']
+  }
+
+  Note: '''
+  자소서 문항과 답변. 문항별로 다시 쓰기 · 직접 수정 · 복사.
+  '''
+}
+
+Table ai_prep_plan [headercolor: #34495E] {
+  id bigint [pk, increment]
+  user_id bigint [not null, note: '아래 Ref에서 cascade']
+  job_posting_id bigint [not null, note: '스크랩한 공고. 아래 Ref에서 cascade']
+  missing_skill_slugs "text[]" [not null, default: '{}', note: '플랜을 만들 때의 부족 스킬 (job_match_score에서 복사)']
+  input_hash varchar(64) [not null, note: '입력(부족 스킬 + 보유 기술)의 해시. 같으면 다시 만들지 않고 이 결과를 씀 (크레딧 절약)']
+  content jsonb [not null, note: '추천 학습 순서. 예: [{"skill": "kafka", "why": "...", "resources": ["..."]}]']
+  generated_at timestamptz [not null]
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+
+  indexes {
+    (user_id, job_posting_id) [unique, name: 'uq_ai_prep_plan_user_posting']
+  }
+
+  Note: '''
+  AI 준비 플랜 (메인 위젯). 스크랩 공고별 부족 기술 → 추천 학습 순서.
+  '''
+}
+
+Table ai_gap_comment [headercolor: #34495E] {
+  id bigint [pk, increment]
+  user_id bigint [not null, note: '아래 Ref에서 cascade']
+  job_role_id bigint [not null, ref: > job_role.id, note: '기술 갭을 본 기준 직군 (희망 직군). 삭제 규칙 restrict']
+  input_hash varchar(64) [not null, note: '입력(보유 기술 + 시장 요구 스킬 주간 값)의 해시. 같으면 다시 만들지 않음']
+  content text [not null, note: 'AI 코멘트 2~3문장']
+  generated_at timestamptz [not null]
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+
+  indexes {
+    (user_id, job_role_id) [unique, name: 'uq_ai_gap_comment_user_role']
+  }
+
+  Note: '''
+  나의 기술 갭 위젯의 AI 코멘트 캐시. 메인을 열 때마다 LLM을 부르지 않으려고 저장.
+  '''
+}
+
+Table user_role_recommendation [headercolor: #34495E] {
+  id bigint [pk, increment]
+  user_id bigint [not null, note: '아래 Ref에서 cascade']
+  job_role_id bigint [not null, ref: > job_role.id, note: '삭제 규칙 restrict']
+  rank smallint [not null, note: '1~3위']
+  score numeric(5,2) [not null, note: '모델이 준 확률을 백분율로. 예: 72.50']
+  model_run_id bigint [null, note: '계산에 쓴 모델. 아래 Ref에서 set null']
+  computed_at timestamptz [not null]
+
+  indexes {
+    (user_id, rank) [unique, name: 'uq_user_role_recommendation_user_rank']
+    (user_id, job_role_id) [unique, name: 'uq_user_role_recommendation_user_role']
+  }
+
+  Note: '''
+  추천 직군 (마이페이지). 직군 분류 모델(TF-IDF + 로지스틱 회귀)을 사용자 보유 기술 · 이력에 적용한 Top 3.
+  Spark가 배치마다 사용자별로 통째로 다시 씀. 희망 직군(user_desired_role)과는 별개.
+  '''
+}
+
+Table ml_model_run [headercolor: #34495E] {
+  id bigint [pk, increment]
+  model_name varchar(50) [not null, note: '예: job_role_classifier']
+  status varchar(20) [not null, note: 'running / success / failed']
+  train_count integer [not null, default: 0, note: '학습에 쓴 공고 수']
+  test_count integer [not null, default: 0, note: '평가에 쓴 공고 수']
+  accuracy numeric(5,2) [null, note: '정확도 (%). 실패하면 null']
+  f1_score numeric(5,2) [null, note: 'F1 (%, macro). 실패하면 null']
+  params jsonb [not null, default: '{}', note: '하이퍼파라미터 등']
+  model_path varchar(255) [not null, default: '', note: 'HDFS 모델 파일 경로']
+  is_active boolean [not null, default: false, note: '지금 추천에 쓰는 모델. model_name마다 1개만 true']
+  started_at timestamptz [not null]
+  finished_at timestamptz [null, note: '아직 학습 중이면 null']
+  created_at timestamptz [not null]
+
+  indexes {
+    (model_name, started_at) [name: 'ix_ml_model_run_name_started']
+  }
+
+  Note: '''
+  모델 학습 기록. Airflow가 주 1회 재학습, Spark MLlib. 정확도 · F1 기록 (LLM 외 AI 요건 · 발표 지표).
+  '''
+}
+
+Table llm_usage_log [headercolor: #34495E] {
+  id bigint [pk, increment]
+  user_id bigint [null, note: '요청한 사용자. 탈퇴해도 사용량 통계는 남김 (null). 아래 Ref에서 set null']
+  feature varchar(30) [not null, note: 'post_draft / post_rewrite / post_tags / gap_comment / prep_plan / cover_letter']
+  model varchar(50) [not null, note: '호출한 모델 이름']
+  status varchar(20) [not null, note: 'success / failed / timeout']
+  prompt_tokens integer [not null, default: 0]
+  completion_tokens integer [not null, default: 0]
+  latency_ms integer [not null, default: 0]
+  error_code varchar(50) [not null, default: '', note: '실패할 때. 예: LLM_UNAVAILABLE']
+  created_at timestamptz [not null]
+
+  indexes {
+    (user_id, feature, created_at) [name: 'ix_llm_usage_log_user_feature_created', note: '1인당 하루 호출 제한 검사']
+  }
+
+  Note: '''
+  LLM 호출 기록. 기능별 · 사용자별 하루 호출 수 제한과 크레딧 관리 (비기능 요구사항 NFR-L3).
+  개인정보 규칙: 프롬프트 · 응답 본문은 남기지 않고 숫자만 (NFR-D5).
+  '''
+}
+
+
+
+// =============================================
+// 10. stats · 시장 요구 스킬, 반 보유 기술, GitHub 활동, 트렌딩 레포  (Spark 적재)
+// - 기간 키 week_start_date, 같은 주는 덮어쓰고 지난 주는 남김
+// =============================================
+
+TableGroup stats [color: #B8860B] {
+  skill_demand_weekly
+  class_skill_weekly
+  github_language_weekly
+  github_trending_repo_weekly
+  skill_compare_weekly
+}
+
+Table skill_demand_weekly [headercolor: #B8860B] {
+  id bigint [pk, increment]
+  week_start_date date [not null, note: '집계 주의 월요일 (KST 기준 날짜)']
+  job_role_id bigint [null, ref: > job_role.id, note: '직군별 값. null이면 전체 직군 합계. 삭제 규칙 restrict']
+  skill_id bigint [not null, ref: > skill.id, note: '삭제 규칙 restrict']
+  posting_count integer [not null, note: '이 스킬을 요구한 공고 수 (그 주 기준 마감 안 된 공고)']
+  required_count integer [not null, note: '그중 필수로 요구한 공고 수']
+  total_posting_count integer [not null, note: '그 주 그 직군의 전체 공고 수 (비율의 분모)']
+  demand_ratio numeric(5,2) [not null, note: 'posting_count / total_posting_count (%)']
+  rank smallint [not null, note: '그 주 그 직군 안에서 순위']
+  computed_at timestamptz [not null, note: 'Spark가 계산한 시각 (같은 주를 다시 계산하면 바뀜)']
+
+  indexes {
+    (week_start_date, job_role_id, skill_id) [unique, name: 'uq_skill_demand_weekly_week_role_skill', note: 'NULLS NOT DISTINCT로 만들어 전체 합계 행도 중복 방지']
+    (skill_id, week_start_date) [name: 'ix_skill_demand_weekly_skill_week', note: '스킬 수요 주간 추이']
+  }
+
+  Note: '''
+  시장 요구 스킬 (주간). Spark가 job_posting_skill에서 집계.
+  쓰는 곳: 나의 기술 갭 위젯 · 트렌드 페이지 · 스킬 수요 주간 추이 · AI 기술 갭 코멘트 입력.
+  '''
+}
+
+Table class_skill_weekly [headercolor: #B8860B] {
+  id bigint [pk, increment]
+  week_start_date date [not null]
+  class_id bigint [not null, ref: > class.id, note: '삭제 규칙 restrict']
+  skill_id bigint [not null, ref: > skill.id, note: '삭제 규칙 restrict']
+  holder_count integer [not null, note: '이 스킬을 가진 사람 수 (숙련도 1 미숙 이상)']
+  skilled_count integer [not null, note: '그중 숙련(2)인 사람 수']
+  member_count integer [not null, note: '그 주 반의 승인된 인원 (비율의 분모)']
+  holder_ratio numeric(5,2) [not null, note: 'holder_count / member_count (%)']
+  computed_at timestamptz [not null]
+
+  indexes {
+    (week_start_date, class_id, skill_id) [unique, name: 'uq_class_skill_weekly_week_class_skill']
+  }
+
+  Note: '''
+  반 보유 기술 (주간). Spark가 user_skill + app_user.class_id에서 집계.
+  개인을 알 수 없는 숫자만 저장 (누가 가졌는지는 남기지 않음).
+  '''
+}
+
+Table github_language_weekly [headercolor: #B8860B] {
+  id bigint [pk, increment]
+  week_start_date date [not null]
+  language varchar(50) [not null, note: 'GitHub 언어 이름 그대로. 예: Python']
+  skill_id bigint [null, ref: > skill.id, note: '스킬 사전에 대응되는 스킬 (python 등). 사전에 없는 언어면 null. 삭제 규칙 restrict']
+  event_count integer [not null, note: '그 주 이벤트 수 (Push · PR · Issue 등)']
+  repo_count integer [not null, note: '활동이 있었던 저장소 수']
+  actor_count integer [not null, note: '활동한 개발자 수']
+  rank smallint [not null, note: 'event_count 순위']
+  computed_at timestamptz [not null]
+
+  indexes {
+    (week_start_date, language) [unique, name: 'uq_github_language_weekly_week_language']
+  }
+
+  Note: '''
+  언어별 GitHub 활동 (주간). Spark가 HDFS의 GH Archive 원본에서 집계.
+  쓰는 곳: 트렌드 페이지 언어별 활동.
+  '''
+}
+
+Table github_trending_repo_weekly [headercolor: #B8860B] {
+  id bigint [pk, increment]
+  week_start_date date [not null]
+  repo_name varchar(200) [not null, note: 'owner/name. 링크는 https://github.com/ + repo_name']
+  language varchar(50) [not null, default: '', note: '모르면 빈 문자열']
+  skill_id bigint [null, ref: > skill.id, note: '언어에 대응되는 스킬. 없으면 null. 삭제 규칙 restrict']
+  star_count integer [not null, note: '그 주 받은 별 수 (WatchEvent)']
+  event_count integer [not null, note: '그 주 전체 이벤트 수']
+  rank smallint [not null, note: 'star_count 순위. 주마다 상위 50개만 저장']
+  computed_at timestamptz [not null]
+
+  indexes {
+    (week_start_date, repo_name) [unique, name: 'uq_github_trending_repo_weekly_week_repo']
+  }
+
+  Note: '''
+  트렌딩 레포 (주간). Spark가 GH Archive에서 집계. 쓰는 곳: 트렌드 페이지.
+  '''
+}
+
+Table skill_compare_weekly [headercolor: #B8860B] {
+  id bigint [pk, increment]
+  week_start_date date [not null]
+  class_id bigint [not null, ref: > class.id, note: '삭제 규칙 restrict']
+  skill_id bigint [not null, ref: > skill.id, note: '삭제 규칙 restrict']
+  market_ratio numeric(5,2) [not null, note: '시장: 전체 공고 중 요구 비율 (%) ← skill_demand_weekly']
+  developer_ratio numeric(5,2) [not null, note: '개발자: GitHub 활동 중 비중 (%) ← github_language_weekly. 언어가 아닌 스킬은 0']
+  class_ratio numeric(5,2) [not null, note: '우리 반: 보유 비율 (%) ← class_skill_weekly']
+  computed_at timestamptz [not null]
+
+  indexes {
+    (week_start_date, class_id, skill_id) [unique, name: 'uq_skill_compare_weekly_week_class_skill']
+  }
+
+  Note: '''
+  시장 × 개발자 × 우리 반 비교 (주간). 위 세 테이블을 Spark가 한 번 더 합친 결과.
+  화면에서 세 테이블을 매번 조인하지 않으려고 저장 (트렌드 비교 차트).
+  '''
+}
+
+
+// =============================================
+// 11. ops · 알림, 신고, 공지, 피드백
+// - 알림 · 신고 대상: target_type + target_id
+// - 신고 · 공지는 class_id
+// =============================================
+
+TableGroup ops [color: #7F8C8D] {
+  notification
+  report
+  notice
+  feedback
+  user_daily_visit
+}
+
+Table notification [headercolor: #7F8C8D] {
+  id bigint [pk, increment]
+  user_id bigint [not null, note: '받는 사람. 아래 Ref에서 cascade']
+  kind varchar(30) [not null, note: 'news(관심 기업 뉴스) / job_match(신규 공고 매칭) / scrap_deadline(스크랩 마감) / wiki_edit(내 위키 편집) / chat_mention(채팅 멘션) / signup(가입 승인 · 거절) / report(신고 처리 결과) / post_like(내 자료 좋아요)']
+  title varchar(100) [not null, note: '벨 목록에 보이는 한 줄']
+  body varchar(300) [not null, default: '']
+  target_type varchar(30) [not null, default: '', note: 'news_article / job_posting / post / wiki_document 등. 대상이 없으면 빈 문자열']
+  target_id bigint [null, note: '대상 id. 대상이 없으면 null (11/26 결정: target_type + target_id)']
+  link_url varchar(300) [not null, default: '', note: '누르면 이동할 화면 경로. 예: /jobs/123']
+  dedupe_key varchar(100) [null, note: '같은 알림을 두 번 만들지 않기 위한 키. 예: scrap_deadline:123:D-1. 막을 필요가 없는 알림은 null']
+  read_at timestamptz [null, note: '읽은 시각. 안 읽었으면 null']
+  created_at timestamptz [not null]
+
+  indexes {
+    (user_id, created_at) [name: 'ix_notification_user_created', note: '알림 벨 목록 (최근순)']
+    (user_id, dedupe_key) [unique, name: 'uq_notification_user_dedupe', note: 'dedupe_key가 null인 행끼리는 막지 않음']
+  }
+
+  Note: '''
+  알림. 만드는 쪽: Flink(관심 기업 뉴스), Spark · Airflow(신규 공고 매칭 · 스크랩 마감), Django(가입 · 신고 · 좋아요).
+  저장 후 Channels로 실시간 푸시. 사용자의 notification_settings에서 끈 종류는 만들지 않음.
+  안 읽은 수 = read_at이 null인 행 수.
+  '''
+}
+
+Table report [headercolor: #7F8C8D] {
+  id bigint [pk, increment]
+  class_id bigint [null, ref: > class.id, note: '신고 대상이 속한 반 (반장이 자기 반 신고 처리). 기업 위키처럼 반이 없는 대상은 null → 루트 관리자가 처리. 삭제 규칙 restrict']
+  reporter_id bigint [null, note: '신고한 사람. 탈퇴해도 신고 기록은 남김. 아래 Ref에서 set null']
+  target_type varchar(30) [not null, note: 'wiki_section / post / chat_message / company']
+  target_id bigint [not null]
+  reason varchar(20) [not null, note: 'spam(도배 · 광고) / abuse(욕설 · 비방) / privacy(개인정보) / false_info(잘못된 정보) / etc(기타)']
+  detail varchar(500) [not null, default: '', note: '신고자가 쓴 설명 (선택)']
+  status varchar(20) [not null, default: 'pending', note: 'pending(검토 대기) / resolved(조치함) / dismissed(문제없음)']
+  action varchar(20) [not null, default: '', note: '조치 내용: hidden(숨김) / deleted(삭제) / 빈 문자열(조치 없음)']
+  admin_memo varchar(500) [not null, default: '']
+  handled_by_id bigint [null, note: '처리한 관리자. 아직이면 null. 아래 Ref에서 set null']
+  handled_at timestamptz [null, note: '처리 시각. 아직이면 null']
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+
+  indexes {
+    (class_id, status, created_at) [name: 'ix_report_class_status_created', note: '신고 처리 화면 (검토 대기 · 최근순)']
+    (reporter_id, target_type, target_id) [unique, name: 'uq_report_reporter_target', note: '같은 사람이 같은 대상을 두 번 신고하지 못함']
+  }
+
+  Note: '''
+  신고. 조치(숨김)는 대상 테이블의 is_hidden을 true로 바꾸고 ES에서도 삭제.
+  처리 결과는 신고자에게 알림 (notification kind = report).
+  '''
+}
+
+Table notice [headercolor: #7F8C8D] {
+  id bigint [pk, increment]
+  class_id bigint [null, ref: > class.id, note: 'null이면 모든 반 공지 (루트 관리자), 값이 있으면 그 반만 (반장). 삭제 규칙 restrict']
+  author_id bigint [null, note: '작성한 관리자. 아래 Ref에서 set null']
+  title varchar(150) [not null]
+  body text [not null, default: '', note: '마크다운']
+  is_pinned boolean [not null, default: false, note: '목록 · 메인 맨 위 고정']
+  is_active boolean [not null, default: true, note: 'false면 내린 공지 (지우지 않고 숨김)']
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+
+  indexes {
+    (class_id, is_active, created_at) [name: 'ix_notice_class_active_created']
+  }
+
+  Note: '''
+  공지. 관리자 화면(금칙어 · 공지 · 채팅방)에서 작성. 사용자는 모든 반 공지 + 자기 반 공지를 봄.
+  '''
+}
+
+Table feedback [headercolor: #7F8C8D] {
+  id bigint [pk, increment]
+  user_id bigint [null, note: '보낸 사람. 탈퇴해도 남김. 아래 Ref에서 set null']
+  class_id bigint [null, ref: > class.id, note: '보낸 사람의 반 (반별 비교). 루트 관리자가 보내면 null. 삭제 규칙 restrict']
+  category varchar(20) [not null, note: 'bug(버그) / inconvenience(불편) / idea(제안). 기능 명세 "피드백 보내기"와 같은 3개']
+  page_path varchar(200) [not null, default: '', note: '피드백을 보낸 화면 경로. 예: /wiki/12']
+  content text [not null]
+  screenshot varchar(255) [not null, default: '', note: '첨부 이미지 media 경로. 없으면 빈 문자열']
+  status varchar(20) [not null, default: 'new', note: 'new(새로 옴) / checked(확인함) / done(반영함)']
+  admin_memo varchar(500) [not null, default: '']
+  handled_by_id bigint [null, note: '확인한 관리자. 아직이면 null. 아래 Ref에서 set null']
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+
+  indexes {
+    (status, created_at) [name: 'ix_feedback_status_created', note: '피드백 화면 (새로 온 것 먼저)']
+  }
+
+  Note: '''
+  베타 피드백 (12/14~12/22). 관리자는 매일 확인 (비기능 요구사항 NFR-O4).
+  '''
+}
+
+Table user_daily_visit [headercolor: #7F8C8D] {
+  id bigint [pk, increment]
+  user_id bigint [not null, note: '아래 Ref에서 cascade']
+  visit_date date [not null, note: 'KST 기준 날짜']
+  created_at timestamptz [not null, note: '그날 처음 들어온 시각']
+
+  indexes {
+    (user_id, visit_date) [unique, name: 'uq_user_daily_visit_user_date']
+    visit_date [name: 'ix_user_daily_visit_date', note: '일별 접속자 수 (DAU)']
+  }
+
+  Note: '''
+  일별 접속 기록. 베타 사용 현황의 접속자 수(DAU)용.
+  로그인한 사용자의 첫 API 요청 때 하루 한 번만 저장 (이미 있으면 무시).
+  last_login만으로는 지난 날짜의 접속자 수를 셀 수 없어서 따로 둠.
+  '''
+}
+
+
+
+
+// =============================================
+// 관계 (cascade · set null)
+// =============================================
+
+// accounts
+Ref: app_user.reviewed_by_id > app_user.id [delete: set null]
+
+// master
+Ref: company.created_by_id > app_user.id [delete: set null]
+
+// profile
+Ref: user_skill.user_id > app_user.id [delete: cascade]
+Ref: career_item.user_id > app_user.id [delete: cascade]
+Ref: user_desired_role.user_id > app_user.id [delete: cascade]
+Ref: user_interest_company.user_id > app_user.id [delete: cascade]
+
+// wiki
+Ref: wiki_document.owner_id > app_user.id [delete: cascade]
+Ref: wiki_section.document_id > wiki_document.id [delete: cascade]
+Ref: wiki_section.last_edited_by_id > app_user.id [delete: set null]
+Ref: wiki_revision.section_id > wiki_section.id [delete: cascade]
+Ref: wiki_revision.document_id > wiki_document.id [delete: cascade]
+Ref: wiki_revision.editor_id > app_user.id [delete: set null]
+Ref: wiki_revision.hidden_by_id > app_user.id [delete: set null]
+Ref: banned_word.created_by_id > app_user.id [delete: set null]
+
+// chat
+Ref: chat_room.created_by_id > app_user.id [delete: set null]
+Ref: chat_room_member.room_id > chat_room.id [delete: cascade]
+Ref: chat_room_member.user_id > app_user.id [delete: cascade]
+Ref: chat_room_member.last_read_message_id > chat_message.id [delete: set null]
+Ref: chat_message.room_id > chat_room.id [delete: cascade]
+Ref: chat_message.sender_id > app_user.id [delete: set null]
+
+// posts
+Ref: post.author_id > app_user.id [delete: set null]
+Ref: post_attachment.post_id > post.id [delete: cascade]
+Ref: post_attachment.uploaded_by_id > app_user.id [delete: set null]
+Ref: post_like.post_id > post.id [delete: cascade]
+Ref: post_like.user_id > app_user.id [delete: cascade]
+
+// jobs
+Ref: job_posting_skill.job_posting_id > job_posting.id [delete: cascade]
+Ref: job_scrap.user_id > app_user.id [delete: cascade]
+Ref: job_scrap.job_posting_id > job_posting.id [delete: cascade]
+Ref: job_match_score.user_id > app_user.id [delete: cascade]
+Ref: job_match_score.job_posting_id > job_posting.id [delete: cascade]
+
+// news
+Ref: article_company.article_id > news_article.id [delete: cascade]
+
+// ai
+Ref: cover_letter_draft.user_id > app_user.id [delete: cascade]
+Ref: cover_letter_draft.job_posting_id > job_posting.id [delete: set null]
+Ref: cover_letter_question.draft_id > cover_letter_draft.id [delete: cascade]
+Ref: ai_prep_plan.user_id > app_user.id [delete: cascade]
+Ref: ai_prep_plan.job_posting_id > job_posting.id [delete: cascade]
+Ref: ai_gap_comment.user_id > app_user.id [delete: cascade]
+Ref: user_role_recommendation.user_id > app_user.id [delete: cascade]
+Ref: user_role_recommendation.model_run_id > ml_model_run.id [delete: set null]
+Ref: llm_usage_log.user_id > app_user.id [delete: set null]
+
+// ops
+Ref: notification.user_id > app_user.id [delete: cascade]
+Ref: report.reporter_id > app_user.id [delete: set null]
+Ref: report.handled_by_id > app_user.id [delete: set null]
+Ref: notice.author_id > app_user.id [delete: set null]
+Ref: feedback.user_id > app_user.id [delete: set null]
+Ref: feedback.handled_by_id > app_user.id [delete: set null]
+Ref: user_daily_visit.user_id > app_user.id [delete: cascade]
