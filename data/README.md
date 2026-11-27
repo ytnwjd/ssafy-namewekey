@@ -2,10 +2,11 @@
 
 > SSAFY 관통 프로젝트 6회차. 관심 기업의 기업 뉴스를 주기적으로 수집·정제해 PostgreSQL에 저장한다.
 > 다음 회차에서 Kafka Producer / Flink 연동으로 확장될 예정이라 수집(collector)과 저장(storage)을 분리된 모듈로 구성한다.
+> 8회차 일별 배치(Airflow + Spark → `news_stat_daily` → PDF 리포트)는 아래 [8회차 일별 뉴스 배치](#8회차-일별-뉴스-배치-airflow-spark)에 정리했다.
 
 ## 활용 목적
 
-이 모듈은 취업 준비 서비스 "나만의 자소설닷컴"의 **기업 뉴스** 데이터를 만든다. 지원자가 관심 기업의 최근 행보를 빠르게 파악해 지원 동기·기업 분석·면접 준비에 쓸 수 있도록, 기업별 최신 뉴스를 한곳에 모아 둔다.
+이 모듈은 취업 준비 서비스 "남의 WeKey"의 **기업 뉴스** 데이터를 만든다. 지원자가 관심 기업의 최근 행보를 빠르게 파악해 지원 동기·기업 분석·면접 준비에 쓸 수 있도록, 기업별 최신 뉴스를 한곳에 모아 둔다.
 
 - **서비스에서의 쓰임:** 사용자가 채용 공고나 관심 기업을 열면 그 기업에 연결된 최근 기사(`article_company`)를 조회해 요약·정리해 보여준다.
 - **관심 기업 범위:** `config/companies.yaml`의 IT 서비스·플랫폼, 금융 IT, 대기업 IT·SI, 모빌리티·제조 IT, 방산, 게임 기업 31곳. 별칭(영문명, 옛 사명 등)까지 매칭한다.
@@ -42,16 +43,31 @@
 data/
 ├── main.py                      # 진입점: seed → 수집원마다 collect() → save(), 주기 반복
 ├── docker-compose.yml           # pgvector/PostgreSQL 16 + init.sql 자동 실행
+├── docker-compose-batch.yml     # 8회차: Airflow(webserver·scheduler·metadata DB) + Spark master·worker
 ├── .env.example                 # 환경 변수 예시
 ├── requirements.txt
 ├── config/
 │   ├── companies.yaml           # 관심 기업과 별칭
-│   └── rss_feeds.yaml           # RSS 피드 목록
+│   ├── rss_feeds.yaml           # RSS 피드 목록
+│   ├── categories.yaml          # 카테고리 키워드 규칙 (7회차 enrich, 8회차 Spark · 리포트 순서)
+│   └── skills.yaml              # 8회차: 스킬 언급 사전 (Spark). 현재 비어 있음
 ├── common/                      # 수집·저장 공통
 │   ├── models.py                # Article / CollectStats / SaveResult 데이터 계약
 │   ├── sources.py               # 수집원 목록 (naver_news + RSS 피드)
 │   ├── config.py                # .env 로딩
+│   ├── batch_window.py          # 8회차: 처리일 → KST 하루 범위(UTC) 계산
 │   └── logging_setup.py         # 콘솔 + 파일 로그
+├── airflow/                     # 8회차
+│   ├── Dockerfile               # Airflow 2.10.5 + Java 17 + JDBC + fonts-nanum
+│   ├── requirements.txt
+│   └── dags/news_stat_daily.py  # check_input → aggregate_and_save → report
+├── spark/jobs/                  # 8회차
+│   ├── news_daily.py            # JDBC로 하루치 읽기 → 집계 → news_stat_daily 교체
+│   └── news_daily_db.py         # 처리 기간 · 입력 건수 조회 · 날짜 단위 트랜잭션
+├── report/                      # 8회차
+│   ├── daily_report.py          # news_stat_daily → PDF (CLI 진입점)
+│   ├── period_compare.py        # 전날 · 전주 비교, 14일 추이 (F806)
+│   └── commentary.py            # GMS Responses API AI 해설 (F806)
 ├── collector/                   # 수집·정제
 │   ├── sources/
 │   │   ├── naver_news.py        # NAVER API HUB 뉴스 검색
@@ -64,13 +80,18 @@ data/
 │   ├── repository.py            # save(): upsert, 기업 연결, collect_log 기록
 │   └── seed.py                  # news_source / company 사전 데이터 동기화
 ├── postgres/
-│   └── init.sql                 # 스키마
+│   ├── init.sql                 # 스키마
+│   ├── migrations/              # 기존 DB용 (002 enrichment, 003 news_stat_daily)
+│   └── fixtures/                # 검증 · 개발용 샘플 (news_stat_daily_*.sql 포함)
 ├── scripts/
 │   ├── verify.sql               # 제출용 검증 쿼리
 │   └── verify_storage.py        # 저장 모듈 통합 검증 스크립트
 ├── tests/                       # pytest (DB 통합 테스트는 RUN_DB_TESTS=1일 때만)
+│   └── batch/                   # 8회차: 컨테이너 안 통합 검증 스크립트 · 인수 기준 · 결과
 └── docs/
-    └── verification.md          # 검증 시나리오 기록
+    ├── verification.md          # 검증 시나리오 기록
+    ├── stream-contract.md       # 7회차 스트림 메시지 계약
+    └── batch-contract.md        # 8회차 배치 입출력 계약
 ```
 
 ## 테이블 정의
@@ -631,3 +652,194 @@ Flink 최초 Job 제출은 전용 checkpoint volume의 소유권 문제로 실�
 | F705 통합 검증·유사 기사 | 충족: 격리 Kafka/Flink/PostgreSQL, checkpoint 준비, 정상·no-GMS 전환, backfill, 동일 모델 cosine top-5를 확인했다. |
 
 최종 상태: no-GMS override 없이 Compose를 적용했고 Job `88b88fcae0d310c7bcefddcdbb74002f`는 `RUNNING`, 완료 checkpoint 1개 이상이다. 검증용 서비스는 그대로 두었다.
+
+## 8회차 일별 뉴스 배치 (Airflow + Spark)
+
+입출력 형식, 집계 규칙, 재실행 정책은 [`docs/batch-contract.md`](docs/batch-contract.md)를 기준으로 한다. 이 절은 기획, 실행 방법, 검증 결과만 정리한다.
+
+### 기획
+
+6·7회차 파이프라인은 기사를 실시간으로 쌓기만 하므로, 하루 동안 어떤 기업이 어떤 주제로 뉴스에 많이 나왔는지는 한눈에 보이지 않는다. 8회차 배치는 이 데이터를 **하루 단위로 집계해 결과 테이블과 PDF 리포트**로 남긴다.
+
+- **서비스에서의 쓰임:** 기업 페이지에 보여 줄 "최근 뉴스 동향"(기사 수, 카테고리 비중, 자주 나온 키워드)의 원천 데이터다. 지원자는 관심 기업이 요즘 실적·채용·투자 중 어떤 이유로 기사에 나오는지를 숫자로 확인할 수 있다.
+- **집계 결과:** `news_stat_daily` 한 테이블. 날짜마다 전체 합계 1행(`company_id` NULL)과 기사가 있는 기업마다 1행을 저장한다. 값은 기사 수, 카테고리별 기사 수, 반복 키워드 상위 10개, 스킬 언급 상위 10개다.
+- **리포트:** 날짜별 PDF 한 개. 1쪽은 그날 집계(표 + 차트)와 입력·결과 대조이고, 2쪽은 전날·전주 비교와 GMS AI 해설이다(F806).
+- **범위:** 입력 테이블(`news_article`, `article_company`, `company`)은 읽기만 한다. 배치는 기사 데이터를 고치거나 지우지 않는다.
+
+### 처리 흐름
+
+```txt
+Airflow DAG news_stat_daily (매일 01:00 KST, 전날 하루 처리)
+  1. check_input          처리일 → KST 00:00~24:00(UTC 범위) 계산, 입력 건수 로그
+  2. aggregate_and_save   spark-submit news_daily.py → news_stat_daily 날짜 단위 교체 (한 트랜잭션)
+  3. report               python -m report.daily_report --run-date <처리일> → PDF
+```
+
+| 작업 | 실패하면 | 재시도 |
+| --- | --- | --- |
+| `check_input` | 날짜 형식 오류는 바로 실패, DB 접속 오류는 재시도 | 5분 간격 2번 (총 3번 시도) |
+| `aggregate_and_save` | 트랜잭션 rollback으로 이전 결과가 그대로 남음 | 같음 |
+| `report` | 합계 행이 없으면 exit 1. 이전 PDF는 교체 전이라 그대로 남음 | 같음. DB 결과는 다시 계산하지 않음 |
+
+- 스케줄 실행은 `data_interval_end`(KST) 전날을 처리하므로, 재시도하거나 늦게 시작해도 처리일이 바뀌지 않는다. `catchup=False`, `max_active_runs=1`, 실행 시간 상한은 60분이다.
+- 수동 실행은 `--conf '{"stat_date": "YYYY-MM-DD"}'`가 필수다.
+- 같은 날짜를 다시 실행하면 그 날짜 행을 지우고 다시 넣는다(DELETE + INSERT, 한 트랜잭션). PDF는 `.tmp`에 쓴 뒤 교체한다.
+
+### 폴더 구성
+
+과제 예시는 배치 코드를 `batch/` 폴더 하나에 모으지만, 이 레포는 기존 `data/` 모듈 구조에 맞춰 역할별로 나눴다.
+
+| 역할 | 위치 |
+| --- | --- |
+| 실행 환경 (compose · 이미지) | `docker-compose-batch.yml`, `airflow/Dockerfile`, `airflow/requirements.txt` |
+| DAG | `airflow/dags/news_stat_daily.py` |
+| Spark Job | `spark/jobs/news_daily.py`, `spark/jobs/news_daily_db.py` |
+| 결과 테이블 DDL | `postgres/init.sql`(새 DB), `postgres/migrations/003_news_stat_daily.sql`(기존 DB) |
+| 리포트 · 기간 비교 · AI 해설 | `report/` |
+| 계약 문서 | `docs/batch-contract.md` |
+| 통합 검증 | `tests/batch/` (인수 기준, 결과, 컨테이너 안 검증 스크립트, 격리 fixture compose) |
+
+컨테이너에서는 `report/`, `common/`, `storage/`, `config/categories.yaml`을 `/opt/news-batch/data` 아래에 읽기 전용으로 마운트한다. PDF는 named volume `batch-reports`(`/opt/airflow/reports`)에 저장한다.
+
+### 실행 순서
+
+`data/`에서 실행한다. 아래 명령은 Git Bash 기준이다.
+
+**1. `.env` 준비.** `.env.example`의 `batch (8회차)` 항목을 참고한다. 뉴스 DB 접속값(`POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`)과 `NEWS_BATCH_METADATA_PASSWORD`, `NEWS_BATCH_WEBSERVER_SECRET_KEY`는 필수이고, 비어 있으면 compose가 시작 전에 중단한다. 컨테이너는 뉴스 DB에 `postgres:5432`로 접속하며, `.env`의 `POSTGRES_HOST`(호스트용 `localhost`)는 쓰지 않는다.
+
+**2. 뉴스 DB와 결과 테이블.** 새 DB는 `init.sql`이 `news_stat_daily`까지 만든다. 이미 데이터가 있는 DB에는 migration 003을 한 번 적용한다(여러 번 실행해도 안전).
+
+```bash
+docker compose up -d postgres
+docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+  < postgres/migrations/003_news_stat_daily.sql
+```
+
+**3. 네트워크.** 배치 compose는 외부 네트워크 두 개를 쓴다. `news-pipeline`은 기본 `docker-compose.yml`이 만들고, Spark 통신용 `wekey-net`은 없으면 한 번 만든다.
+
+```bash
+docker network inspect wekey-net >/dev/null 2>&1 || docker network create wekey-net
+```
+
+**4. Airflow · Spark 시작.**
+
+```bash
+docker compose -f docker-compose-batch.yml up -d --build
+docker compose -f docker-compose-batch.yml ps     # webserver · scheduler · spark-master · spark-worker가 healthy
+```
+
+| 화면 | 주소 |
+| --- | --- |
+| Airflow | http://localhost:8080 (`NEWS_BATCH_AIRFLOW_PORT`) |
+| Spark master | http://localhost:8082 (`NEWS_BATCH_SPARK_MASTER_PORT`) |
+| Spark worker | http://localhost:8083 (`NEWS_BATCH_SPARK_WORKER_PORT`) |
+
+Airflow 화면에 로그인하려면 계정을 한 번 만든다(`airflow users create --role Admin ...`). 아래 CLI 실행에는 계정이 필요 없다.
+
+**5. 실행.** DAG는 일시정지 상태로 등록된다. unpause하면 01:00 KST 스케줄로 돌고, 특정 날짜는 수동으로 실행한다.
+
+```bash
+B="docker compose -f docker-compose-batch.yml exec airflow-scheduler"
+$B airflow dags unpause news_stat_daily
+$B airflow dags trigger news_stat_daily --conf '{"stat_date": "2026-11-26"}'
+$B airflow dags list-runs -d news_stat_daily       # state가 success인지 확인
+```
+
+**6. PDF 꺼내기.**
+
+```bash
+mkdir -p output/reports
+docker compose -f docker-compose-batch.yml cp \
+  airflow-scheduler:/opt/airflow/reports/daily_report_20261126.pdf output/reports/
+```
+
+중지할 때는 `docker compose -f docker-compose-batch.yml down`을 쓴다. `-v`를 붙이면 Airflow 실행 기록과 PDF volume이 지워진다.
+
+### 리포트 단독 실행
+
+Airflow 없이 호스트에서 `news_stat_daily`만으로 PDF를 만들 수 있다. 리포트 코드를 고치거나 기간 비교를 확인할 때 쓴다.
+
+```bash
+pip install -r requirements.txt
+python -m report.daily_report --run-date 2026-11-20   # 빼면 전날(KST)
+# → output/reports/daily_report_20261120.pdf
+```
+
+배치를 돌리지 않고 확인하려면 개발용 샘플 행을 넣는다. 두 파일 모두 날짜 단위로 지우고 다시 넣으므로 여러 번 실행해도 된다. `python -m storage.seed`로 기업 시드를 먼저 넣어야 기업별 행이 들어간다.
+
+```bash
+for f in news_stat_daily_sample news_stat_daily_period_sample; do
+  docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+    < postgres/fixtures/$f.sql
+done
+```
+
+| 샘플 | 날짜 | 확인할 것 |
+| --- | --- | --- |
+| `news_stat_daily_sample.sql` | 11/20 정상, 11/21 빈 입력 | 1쪽 표 · 차트, "수집된 기사가 없습니다" |
+| `news_stat_daily_period_sample.sql` | 11/07~11/19, 11/12 없음 | 2쪽 전날 · 전주 비교, 11/12가 "데이터 없는 날"로 빠지는지 |
+
+### 리포트 구성
+
+| 쪽 | 내용 |
+| --- | --- |
+| 1 | 처리 기간, 요약, 입력·결과 대조(일치/불일치), 카테고리별 기사 수, 기업별 상위 10곳, 반복 키워드, 스킬 언급 |
+| 2 | 14일 기사 수 추이, 전날 대비(전체 · 카테고리), 전주 대비 하루 평균(전체 · 카테고리 · 변화 큰 기업 5곳), 키워드 순위 진입 · 이탈, AI 해설 |
+
+- 배치가 돌지 않은 날(합계 행 없음)은 0으로 치지 않고 평균에서 뺀다. 기사가 0건인 날은 0으로 센다.
+- 대조가 맞지 않으면 PDF에 빨간색 "불일치"로 표시하고 경고 로그를 남긴다. 작업 자체는 성공으로 끝난다.
+
+### AI 해설 설정 (F806)
+
+| 변수 | 기본값 | 설명 |
+| --- | --- | --- |
+| `GMS_API_KEY` | 없음 | 임베딩과 같은 키. 없으면 해설 없이 PDF만 만든다 |
+| `GMS_BASE_URL` | `https://gms.ssafy.io/gmsapi/api.openai.com/v1` | `/responses`는 코드가 붙인다. 끝에 `/responses`를 넣지 않는다 |
+| `GMS_CHAT_MODEL` | `gpt-6-luna` | Responses API 모델 |
+| `REPORT_COMMENTARY` | `on` | `off`면 GMS를 호출하지 않는다 |
+| `REPORT_DIR` | `output/reports` | PDF 폴더. 컨테이너에서는 `/opt/airflow/reports` |
+| `REPORT_FONT_PATH` | 자동 탐색 | 한글 TTF. 비우면 NanumGothic(Linux) → Windows 나눔고딕 · 맑은고딕 순. 컨테이너는 `fonts-nanum`을 쓰므로 `.env`에 Windows 경로를 넣지 않는다 |
+
+- 모델에는 비교 결과 숫자만 JSON으로 넘긴다(기사 원문 없음). 리포트 1번에 GMS 1번 호출, 출력 상한 1,200토큰이다.
+- 키 없음, 꺼짐, timeout, API 오류, 잘린 응답이면 2쪽에 이유만 적고 리포트는 성공한다. timeout · 429 · 5xx만 한 번 더 시도한다.
+- Airflow 실행에서는 `docker-compose-batch.yml`이 `.env`의 `GMS_*`, `REPORT_COMMENTARY`를 컨테이너로 넘긴다. `.env`를 바꾼 뒤에는 `docker compose -f docker-compose-batch.yml up -d`로 컨테이너를 다시 만들어야 반영된다.
+
+### 검증 방법과 결과
+
+**단위 테스트** (DB · GMS 불필요. GMS 호출은 가짜 응답으로 대신한다)
+
+```bash
+python -m pytest -q tests/test_batch_window.py tests/test_daily_report.py tests/test_period_compare.py tests/test_commentary.py
+```
+
+| 실행 | 결과 (2026-11-27) |
+| --- | --- |
+| 위 4개 파일 | 46 passed |
+
+**컨테이너 통합 검증** (격리 compose 프로젝트와 fixture DB 사용. 기본 `pgdata`는 건드리지 않음)
+
+```bash
+docker exec wekey-batch-integration-airflow-scheduler-1 python /opt/news-batch/tests/verify_news_daily.py
+docker exec -e NEWS_BATCH_INTEGRATION_VERIFY=1 wekey-batch-integration-airflow-scheduler-1 \
+  python /opt/news-batch/tests/verify_pdf_integration.py
+```
+
+| 영역 | 확인 내용 | 결과 |
+| --- | --- | --- |
+| F801 실행 | DAG import, 스케줄 · timezone, 처리일 계산, 수동 실행, 인자 오류, DB 접속 재시도 | 13/13 PASS |
+| F803 집계 | 하루 경계(시작 포함 · 끝 제외), 다중 기업 연결, 카테고리 7개 고정, 키워드 정규화 · 동률 정렬, 스킬 오탐 방지(Java/JavaScript, C++ · C#), 설정 파일 누락 · 손상, 빈 입력 | 32/32 PASS |
+| F804 저장 | 합계 행 중복 방지, 같은 날짜 재실행 결과 동일, DELETE · INSERT 중 오류 rollback, 같은 날짜 동시 저장 직렬화, 다른 날짜 결과 보존 | 15/15 PASS |
+| F805 통합 | 정상 · 빈 입력 끝까지(DAG → Spark → DB → PDF), DB 오류 재시도 · rollback, 재실행, DB와 PDF 수치 일치, PDF 실패 시 DB · 기존 PDF 보존, PDF 작업만 재시도, 늦게 들어온 데이터 재실행 | 10/10 PASS |
+
+항목별 기대값 · 실제값 · 실행 ID는 [`tests/batch/acceptance-results.md`](tests/batch/acceptance-results.md), 인수 기준은 [`tests/batch/acceptance-criteria.md`](tests/batch/acceptance-criteria.md)에 있다.
+
+**기간 비교 · AI 해설 실제 실행** (2026-11-27, 로컬 DB에 두 샘플을 넣고 `--run-date 2026-11-20`)
+
+- PDF 3쪽 생성, 11/12가 데이터 없는 날로 표시되고 전주 평균에서 빠졌다.
+- GMS `gpt-6-luna` 호출 1번: 입력 718토큰, 출력 451토큰(약 3 크레딧). 해설에 인용된 숫자가 2쪽 표의 값과 모두 일치했고, 표에 없는 원인 · 전망은 없었다.
+
+### 한계
+
+- `config/skills.yaml`이 아직 비어 있어 실제 실행의 `top_skills`는 빈 배열이다(오류는 아님). 통합 검증은 `tests/batch/skills.fixture.yaml`을 마운트해 확인했다.
+- 키워드는 날마다 상위 10개만 저장하므로, 순위 밖 건수를 몰라 기간 비교에서는 순위 진입 · 이탈만 보여 준다.
+- 실제 뉴스 DB와 GMS를 함께 쓰는 Airflow 실행(DAG가 만든 PDF에 해설이 들어가는지)은 아직 확인하지 않았다.

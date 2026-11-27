@@ -2,7 +2,7 @@
 
 바꿀 때는 먼저 합의하고 이 문서와 결과 테이블 DDL을 같이 수정한다.
 
-작성일: 2026-11-27 · 상태: **초안** (합의 후 확정일 기록)
+작성일: 2026-11-27 · 상태: **확정** (2026-11-27, F805 통합 검증 후)
 
 ## 처리 흐름
 
@@ -41,6 +41,7 @@ news_stat_daily  (stat_date 단위로 교체)
   - `run-date` = `data_interval_end`를 KST로 바꾼 날짜 − 1일
   - `start` / `end` = `run-date`의 KST 00:00 / 다음 날 KST 00:00을 UTC로 변환
 - 과거 날짜를 다시 처리할 때(backfill · 수동 재실행)는 `--run-date`만 바꾸면 된다. `start` / `end`는 항상 `run-date`에서 계산한다.
+  - Airflow 수동 실행은 `airflow dags trigger news_stat_daily --conf '{"stat_date": "2026-11-26"}'`처럼 `stat_date`를 넘긴다. 없거나 날짜 형식이 아니면 재시도 없이 실패한다.
 - 01:00에 실행하는 이유: 수집기 → Kafka → Flink → DB까지 늦게 저장되는 기사를 기다리는 여유 시간. `collected_at`은 수집기가 기사를 받은 시각이라 Flink 처리가 늦어도 날짜가 바뀌지 않는다.
 
 ## 입력
@@ -252,11 +253,20 @@ AI 해설
 
 | 항목 | 값 |
 | --- | --- |
-| PostgreSQL (컨테이너 안에서) | `postgres:5432` |
+| Compose 파일 | `docker-compose-batch.yml` (뉴스 DB는 기존 `docker-compose.yml`) |
+| 서비스 | `airflow-db`(메타데이터 PostgreSQL 16), `airflow-init`, `airflow-webserver`, `airflow-scheduler`, `spark-master`, `spark-worker` |
+| 이미지 | Airflow `apache/airflow:2.10.5-python3.10` 기반 `wekey-airflow-batch:2.10.5` (`airflow/Dockerfile`: Java 17, JDBC, `fonts-nanum`), Spark `apache/spark:3.5.4-scala2.12-java17-python3-ubuntu` |
+| 네트워크 | `wekey-net` (Spark 통신, 외부 네트워크라 미리 만든다), `news-pipeline` (뉴스 DB, 기본 compose가 만든다). 이름은 `NEWS_BATCH_SPARK_NETWORK` · `NEWS_BATCH_DB_NETWORK`로 바꿀 수 있다 |
+| 호스트 포트 | Airflow `8080`, Spark master UI `8082`, Spark worker UI `8083` (모두 `127.0.0.1`에만 연다) |
+| Spark 자원 | worker 1개, 2 core, 2 GiB. 작업당 `spark.cores.max=2`, `spark.sql.shuffle.partitions=8` |
+| Spark 제출 | scheduler 컨테이너에서 `spark-submit --master spark://spark-master:7077 --deploy-mode client` |
+| PostgreSQL (컨테이너 안에서) | `postgres:5432` (`NEWS_BATCH_POSTGRES_HOST` · `NEWS_BATCH_POSTGRES_PORT`) |
 | PostgreSQL (호스트에서) | `localhost:5432` |
-| JDBC 드라이버 | `org.postgresql:postgresql:42.7.15` (`spark/requirements.txt` 주석) |
-| 설정 파일 | `config/categories.yaml` (Spark Job, 리포트는 카테고리 순서로 읽기), `config/skills.yaml` (Spark Job) |
-| DB 접속 정보 | `.env`의 `POSTGRES_*` |
+| JDBC 드라이버 | `org.postgresql:postgresql:42.7.15` (이미지의 `/opt/airflow/jdbc/postgresql.jar`, `--jars`로 전달) |
+| 설정 파일 | `config/categories.yaml` (Spark Job, 리포트는 카테고리 순서로 읽기), `config/skills.yaml` (Spark Job, `NEWS_BATCH_SKILLS_FILE`로 바꿀 수 있다) |
+| 리포트 저장 | 컨테이너 `/opt/airflow/reports` (named volume `batch-reports`), 호스트 단독 실행은 `REPORT_DIR` (기본 `output/reports`) |
+| 환경 변수 | 뉴스 DB `POSTGRES_*`, Airflow 필수 `NEWS_BATCH_METADATA_PASSWORD` · `NEWS_BATCH_WEBSERVER_SECRET_KEY`, AI 해설 `GMS_*` · `REPORT_COMMENTARY`. 모두 `data/.env`에서 읽는다 (`.env.example` 참고) |
 
-- Airflow · Spark compose 파일과 네트워크 이름은 compose 작업에서 정하고 이 표에 추가한다.
+- 컨테이너 안 코드 위치: DAG `/opt/airflow/dags`, Spark Job `/opt/news-batch/jobs`, 리포트와 공통 코드 `/opt/news-batch/data` (`report/`, `common/`, `storage/`, `config/categories.yaml`). 모두 읽기 전용 마운트라 코드를 고치면 이미지를 다시 빌드하지 않아도 다음 실행에 반영된다.
+- 실행 순서와 명령은 `README.md`의 "8회차 일별 뉴스 배치"를 따른다.
 
