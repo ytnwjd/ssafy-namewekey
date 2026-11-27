@@ -1,0 +1,121 @@
+x-airflow: &airflow
+  image: wekey-airflow-batch:2.10.5
+  build: ./airflow
+  environment:
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN_CMD: >-
+      python -c 'import os, urllib.parse; print("postgresql+psycopg2://airflow:"
+      + urllib.parse.quote(os.environ["NEWS_BATCH_METADATA_PASSWORD"], safe="")
+      + "@airflow-db:5432/airflow", end="")'
+    AIRFLOW__WEBSERVER__SECRET_KEY: ${NEWS_BATCH_WEBSERVER_SECRET_KEY:?Set Airflow webserver secret}
+    AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+    NEWS_BATCH_METADATA_PASSWORD: ${NEWS_BATCH_METADATA_PASSWORD:?Set metadata DB password}
+    NEWS_BATCH_SPARK_MASTER: spark://spark-master:7077
+    NEWS_BATCH_SKILLS_PATH: /opt/news-batch/config/skills.yaml
+    NEWS_BATCH_CATEGORIES_PATH: /opt/news-batch/config/categories.yaml
+    PYTHONPATH: /opt/news-batch/jobs
+    POSTGRES_HOST: ${NEWS_BATCH_POSTGRES_HOST:-postgres}
+    POSTGRES_PORT: ${NEWS_BATCH_POSTGRES_PORT:-5432}
+    POSTGRES_DB: ${POSTGRES_DB:?Set news database name}
+    POSTGRES_USER: ${POSTGRES_USER:?Set news database user}
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set news database password}
+  volumes:
+    - ./airflow/dags:/opt/airflow/dags:ro
+    - ./spark/jobs:/opt/news-batch/jobs:ro
+    - ${NEWS_BATCH_SKILLS_FILE:-./config/skills.yaml}:/opt/news-batch/config/skills.yaml:ro
+    - ./config/categories.yaml:/opt/news-batch/config/categories.yaml:ro
+    - batch-logs:/opt/airflow/logs
+
+services:
+  airflow-db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: airflow
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: ${NEWS_BATCH_METADATA_PASSWORD:?Set metadata DB password}
+    volumes:
+      - batch-metadata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "localhost", "-U", "airflow", "-d", "airflow"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  airflow-init:
+    <<: *airflow
+    command: db migrate
+    depends_on:
+      airflow-db:
+        condition: service_healthy
+
+  airflow-webserver:
+    <<: *airflow
+    command: webserver
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${NEWS_BATCH_AIRFLOW_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  airflow-scheduler:
+    <<: *airflow
+    command: scheduler
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+      spark-worker:
+        condition: service_healthy
+    networks:
+      - default
+      - wekey-net
+      - news-db
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8974/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  spark-master:
+    image: apache/spark:3.5.4-scala2.12-java17-python3-ubuntu
+    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.master.Master", "--host", "spark-master"]
+    networks: [wekey-net]
+    ports:
+      - "127.0.0.1:${NEWS_BATCH_SPARK_MASTER_PORT:-8082}:8080"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('spark-master', 7077), 3).close()"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  spark-worker:
+    image: apache/spark:3.5.4-scala2.12-java17-python3-ubuntu
+    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.worker.Worker", "--cores", "2", "--memory", "2g", "--webui-port", "8081", "spark://spark-master:7077"]
+    depends_on:
+      spark-master:
+        condition: service_healthy
+    networks: [wekey-net, news-db]
+    ports:
+      - "127.0.0.1:${NEWS_BATCH_SPARK_WORKER_PORT:-8083}:8081"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8081/', timeout=3).close()"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  batch-logs:
+  batch-metadata:
+
+networks:
+  wekey-net:
+    external: true
+    name: ${NEWS_BATCH_SPARK_NETWORK:-wekey-net}
+  news-db:
+    external: true
+    name: ${NEWS_BATCH_DB_NETWORK:-news-pipeline}

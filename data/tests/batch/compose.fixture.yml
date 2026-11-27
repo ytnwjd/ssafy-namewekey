@@ -1,0 +1,43 @@
+# Always combine with docker-compose-batch.yml, using a separate Compose project.
+services:
+  postgres-fixture:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: batch_fixture
+      POSTGRES_USER: batch_fixture
+      POSTGRES_PASSWORD: fixture
+    networks: [news-db]
+    volumes:
+      - fixture-pg:/var/lib/postgresql/data
+      - ./tests/batch/fixture.sql:/docker-entrypoint-initdb.d/fixture.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h localhost -U batch_fixture -d batch_fixture"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  airflow-scheduler:
+    environment:
+      POSTGRES_HOST: postgres-fixture
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: batch_fixture
+      POSTGRES_USER: batch_fixture
+      POSTGRES_PASSWORD: fixture
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+    volumes:
+      - ./tests/batch/skills.fixture.yaml:/opt/news-batch/config/skills.yaml:ro
+      - ./tests/batch:/opt/news-batch/tests:ro
+    depends_on:
+      postgres-fixture:
+        condition: service_healthy
+
+networks:
+  wekey-net:
+    external: false
+    name: ${COMPOSE_PROJECT_NAME}-spark
+  news-db:
+    external: false
+    name: ${COMPOSE_PROJECT_NAME}-news
+
+volumes:
+  fixture-pg:
