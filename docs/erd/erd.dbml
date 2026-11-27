@@ -969,8 +969,9 @@ Table llm_usage_log [headercolor: #34495E] {
 
 
 // =============================================
-// 10. stats · 시장 요구 스킬, 반 보유 기술, GitHub 활동, 트렌딩 레포  (Spark 적재)
+// 10. stats · 시장 요구 스킬, 반 보유 기술, GitHub 활동, 트렌딩 레포, 기업 뉴스 일별 통계  (Spark 적재)
 // - 기간 키 week_start_date, 같은 주는 덮어쓰고 지난 주는 남김
+// - 뉴스 통계만 일 단위 stat_date (8회차 배치), 같은 날짜는 덮어씀
 // =============================================
 
 TableGroup stats [color: #B8860B] {
@@ -979,6 +980,7 @@ TableGroup stats [color: #B8860B] {
   github_language_weekly
   github_trending_repo_weekly
   skill_compare_weekly
+  news_stat_daily
 }
 
 Table skill_demand_weekly [headercolor: #B8860B] {
@@ -1083,6 +1085,29 @@ Table skill_compare_weekly [headercolor: #B8860B] {
   Note: '''
   시장 × 개발자 × 우리 반 비교 (주간). 위 세 테이블을 Spark가 한 번 더 합친 결과.
   화면에서 세 테이블을 매번 조인하지 않으려고 저장 (트렌드 비교 차트).
+  '''
+}
+
+Table news_stat_daily [headercolor: #B8860B] {
+  id bigint [pk, increment]
+  stat_date date [not null, note: '집계 날짜 (KST). news_article.created_at(수집 시각)이 stat_date 00:00 ~ 다음 날 00:00 KST인 기사 (끝 제외)']
+  company_id bigint [null, ref: > company.id, note: '기업별 값 (article_company 기준). null이면 그날 전체 합계 행. 삭제 규칙 restrict']
+  article_count integer [not null, note: '그날 수집된 기사 수. 기사가 없어도 0으로 행을 남김 (빈 입력 정책)']
+  category_counts jsonb [not null, default: '{}', note: '카테고리별 기사 수. 예: {"채용": 3, "실적": 1}']
+  top_keywords jsonb [not null, default: '[]', note: '반복 키워드 상위 10개 (news_article.keywords). [{"keyword": "...", "count": 5}]']
+  top_skills jsonb [not null, default: '[]', note: '기사 제목 · 요약에 언급된 스킬 상위 10개 (skills.yaml 별칭 매칭). [{"skill_id": 1, "slug": "python", "count": 3}]']
+  computed_at timestamptz [not null, note: 'Spark가 계산한 시각 (같은 날짜를 다시 계산하면 바뀜)']
+
+  indexes {
+    (stat_date, company_id) [unique, name: 'uq_news_stat_daily_date_company', note: 'NULLS NOT DISTINCT로 만들어 전체 합계 행도 중복 방지']
+    (company_id, stat_date) [name: 'ix_news_stat_daily_company_date', note: '기업별 뉴스 추이']
+  }
+
+  Note: '''
+  기업 뉴스 일별 통계. Airflow가 매일 01:00 KST에 전날 수집분을 Spark로 집계 (8회차 배치).
+  날짜 기준은 수집 시각(created_at): 지난 날짜를 다시 실행해도 같은 결과가 나오게 하려고 (발행 시각 기준이면 늦게 수집된 옛 기사로 결과가 바뀜).
+  같은 날짜를 다시 실행하면 덮어씀 (upsert). 전체 합계 행의 article_count = 입력 조회 건수로 대조.
+  쓰는 곳: 8회차 일별 리포트, 트렌드 페이지 기업 뉴스 추이, 기업 위키 상세.
   '''
 }
 
