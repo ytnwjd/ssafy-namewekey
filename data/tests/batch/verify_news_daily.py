@@ -16,7 +16,7 @@ from unittest.mock import Mock, patch
 import pendulum
 import psycopg
 import yaml
-from airflow.models import DagBag
+from airflow.models import DagBag, DagModel
 from airflow.exceptions import AirflowFailException
 from airflow.jobs.job import Job
 from airflow.jobs.scheduler_job_runner import SchedulerJobRunner
@@ -56,7 +56,7 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(dag.dagrun_timeout.total_seconds(), 3600)
         self.assertEqual(
             {task.task_id: task.downstream_task_ids for task in dag.tasks},
-            {"check_input": {"aggregate_and_save"}, "aggregate_and_save": {"report"}, "report": set()},
+            {"check_input": {"aggregate_and_save", "report"}, "aggregate_and_save": {"report"}, "report": set()},
         )
         for task in dag.tasks:
             self.assertEqual(task.retries, 2)
@@ -94,9 +94,12 @@ class BatchTests(unittest.TestCase):
         dag.dagrun_timeout = timedelta(seconds=1)
         runner = SchedulerJobRunner(job=Job())
         now = pendulum.now("UTC")
+        dag.dag_id = f"fixture-policy-{now.int_timestamp}"
 
         with create_session() as session:
             try:
+                session.add(DagModel(dag_id=dag.dag_id, fileloc=dag.fileloc, is_paused=True))
+                session.flush()
                 runs = []
                 for offset, run_type in enumerate((DagRunType.SCHEDULED, DagRunType.MANUAL), 1):
                     start = now.subtract(minutes=offset)
