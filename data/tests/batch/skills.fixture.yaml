@@ -1,0 +1,15 @@
+skills:
+  - slug: python
+    aliases: [Python, Python3]
+  - slug: cpp
+    aliases: [C++]
+  - slug: spark
+    aliases: [Apache Spark, Spark]
+  - slug: csharp
+    aliases: ['C#']
+  - slug: dotnet
+    aliases: ['.NET']
+  - slug: java
+    aliases: [Java]
+  - slug: javascript
+    aliases: [JavaScript]
