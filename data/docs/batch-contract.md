@@ -199,15 +199,54 @@ python -m report.daily_report --run-date 2026-11-26   # --run-date를 빼면 전
 | 항목 | 규칙 |
 | --- | --- |
 | 파일 | `{REPORT_DIR}/daily_report_YYYYMMDD.pdf` (기본 `output/reports`, git 제외) |
-| 내용 | 처리 기간 · 요약 · 입력과 결과 대조 · 카테고리별 기사 수(차트 + 표) · 기업별 상위 10곳(차트 + 표) · 반복 키워드 · 스킬 언급 |
+| 내용 | 처리 기간 · 요약 · 입력과 결과 대조 · 카테고리별 기사 수(차트 + 표) · 기업별 상위 10곳(차트 + 표) · 반복 키워드 · 스킬 언급, 다음 쪽에 기간 비교 · AI 해설 (아래 "기간 비교") |
 | 저장 | 같은 폴더의 `.tmp`에 쓴 뒤 `os.replace`로 교체. 중간에 실패하면 기존 파일이 그대로 남는다 |
-| 재실행 | 같은 날짜는 같은 파일을 교체한다. 같은 결과면 생성 시각만 다르다 |
+| 재실행 | 같은 날짜는 같은 파일을 교체한다. 같은 결과면 생성 시각과 AI 해설 문장만 다르다 |
 | 빈 입력 | PDF를 만들고 "수집된 기사가 없습니다"로 표시. 값은 모두 0 |
 | 합계 행 없음 | 배치가 안 돈 날이라 PDF를 만들지 않고 **exit 1** (Airflow 작업 실패) |
 | 대조 불일치 | PDF에 "불일치"(빨간색)로 표시하고 경고 로그. 작업은 성공(exit 0)으로 끝낸다 |
 | 한글 글꼴 | `REPORT_FONT_PATH`. 비우면 `/usr/share/fonts/truetype/nanum/NanumGothic.ttf`(Linux `fonts-nanum`) → Windows 나눔고딕 → 맑은고딕 순으로 찾는다. Airflow 이미지에는 `fonts-nanum`을 설치한다 |
 
 - 개발용 샘플 행: `postgres/fixtures/news_stat_daily_sample.sql` (2026-11-20 정상, 2026-11-21 빈 입력)
+
+## 기간 비교 (F806, `report/period_compare.py` · `report/commentary.py`)
+
+리포트 PDF의 다음 쪽에 붙는다. 별도 테이블 없이 리포트를 만들 때마다 `news_stat_daily`에서 계산한다.
+
+```sql
+-- 기준일 D까지 14일치를 한 번에 읽는다
+SELECT s.stat_date, s.company_id, c.name, s.article_count, s.category_counts, s.top_keywords
+FROM news_stat_daily s LEFT JOIN company c ON c.id = s.company_id
+WHERE s.stat_date BETWEEN D - 13 AND D;
+```
+
+| 비교 | 기준 | 비교 대상 | 값 |
+| --- | --- | --- | --- |
+| 전날 대비 | D | D-1 | 하루 기사 수 (전체 · 카테고리) |
+| 전주 대비 | D-6 ~ D | D-13 ~ D-7 | **하루 평균** 기사 수 (전체 · 카테고리 · 기업) |
+| 키워드 | D 상위 10개 | D-1 상위 10개 | 새로 진입 · 빠진 키워드 (순위 진입 여부만) |
+| 추이 | D-13 ~ D | | 일별 기사 수 막대 차트 |
+
+| 경우 | 처리 |
+| --- | --- |
+| 합계 행이 없는 날 (배치 미실행) | 0으로 치지 않는다. 평균에서 빼고 "데이터 N일", 차트에서는 막대 없음으로 표시 |
+| 기사 0건인 날 (빈 입력) | 0으로 센다 |
+| 비교 대상이 0 | 증감률 대신 "신규" (둘 다 0이면 "-") |
+| 전날 · 이전 7일에 데이터가 없음 | "비교 불가"로 표시하고 해당 표는 그리지 않는다 |
+| 키워드 건수 | 날마다 상위 10개만 저장되어 순위 밖 건수를 모르므로 건수 증감은 계산하지 않는다 |
+| 기업 변화 | 하루 평균 증감 절댓값이 큰 순서로 5곳 |
+
+AI 해설
+
+| 항목 | 규칙 |
+| --- | --- |
+| 호출 | GMS Responses API `POST {GMS_BASE_URL}/responses`, 모델 `GMS_CHAT_MODEL` (기본 `gpt-6-luna`), 리포트 1회당 1번 |
+| 입력 | 위 비교 결과의 숫자만 JSON으로 넘긴다 (원본 기사 없음). 출력 상한 1,200토큰 |
+| 지시 | 한국어 한 단락, 주어진 숫자 밖의 원인 · 전망은 쓰지 않음 |
+| 실패 | 키 없음 · `REPORT_COMMENTARY=off` · timeout · API 오류 · 잘린 응답이면 PDF에 이유만 적고 리포트는 성공 (exit 0). timeout · 429 · 5xx만 1번 재시도 |
+| 비용 | 토큰 단위 차감 (입력 0.001 · 출력 0.005 크레딧/토큰). 1회 약 3~6 크레딧 |
+
+- 개발용 샘플: `postgres/fixtures/news_stat_daily_period_sample.sql` (2026-11-07 ~ 11-19, 11/12는 일부러 비움). `news_stat_daily_sample.sql`과 함께 넣고 `--run-date 2026-11-20`으로 확인한다.
 
 ## 실행 환경
 

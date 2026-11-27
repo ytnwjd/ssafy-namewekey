@@ -3,24 +3,29 @@
 news_stat_daily(Spark 결과) 조회 → 입력 건수 대조 → PDF 생성 → 임시 파일에 쓴 뒤 최종 경로로 교체.
 계약: data/docs/batch-contract.md
 
+F806 기간 비교 · AI 해설: report/period_compare.py, report/commentary.py
+
 실행: python -m report.daily_report --run-date 2026-11-26
   - --run-date를 빼면 전날(KST)을 처리한다.
   - 그 날짜의 합계 행이 없으면(배치 미실행) PDF를 만들지 않고 exit 1.
   - 대조가 어긋나면 PDF에 "불일치"로 표시하고 경고 로그를 남긴다 (exit 0).
+  - AI 해설을 만들지 못해도 PDF는 만든다 (exit 0).
 """
 
 import argparse
+import functools
 import logging
 import math
 import os
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 import yaml
-from reportlab.graphics.charts.barcharts import HorizontalBarChart
+from reportlab.graphics.charts.barcharts import HorizontalBarChart, VerticalBarChart
 from reportlab.graphics.shapes import Drawing
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -28,9 +33,18 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from common.batch_window import KST, BatchWindow, default_run_date, format_utc, window_for
+from report.commentary import Commentary, generate_commentary
+from report.period_compare import (
+    DAYS_PER_PERIOD,
+    TREND_DAYS,
+    Change,
+    Comparison,
+    Period,
+    load_comparison,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -244,6 +258,15 @@ def _styles() -> dict[str, ParagraphStyle]:
             keepWithNext=1,  # 제목만 쪽 끝에 남지 않게
         ),
         "body": base,
+        "h3": ParagraphStyle(
+            "h3",
+            parent=base,
+            fontSize=10.5,
+            leading=15,
+            spaceBefore=8,
+            spaceAfter=4,
+            keepWithNext=1,
+        ),
         "note": ParagraphStyle("note", parent=base, fontSize=8, leading=11, textColor=MUTED),
     }
 
@@ -313,6 +336,152 @@ def _bar_chart(items: list[tuple[str, int]], width: float = 160 * mm) -> Drawing
     return drawing
 
 
+def _trend_chart(trend: list[tuple[date, int | None]], width: float = 170 * mm) -> Drawing:
+    """일별 기사 수 세로 막대. 데이터가 없는 날은 막대를 그리지 않는다."""
+    values = [count for _, count in trend]
+    peak = max((value for value in values if value is not None), default=0)
+    step = max(1, math.ceil(peak / 5))
+
+    chart = VerticalBarChart()
+    chart.x, chart.y = 12 * mm, 16
+    chart.width, chart.height = width - 16 * mm, 45 * mm
+    chart.data = [values]
+    chart.bars[0].fillColor = ACCENT
+    chart.bars[0].strokeColor = None
+    chart.categoryAxis.categoryNames = [f"{day:%m/%d}" for day, _ in trend]
+    chart.categoryAxis.labels.fontName = FONT_NAME
+    chart.categoryAxis.labels.fontSize = 7
+    chart.categoryAxis.strokeColor = LINE
+    chart.valueAxis.valueMin = 0
+    chart.valueAxis.valueMax = step * max(1, math.ceil(peak / step))
+    chart.valueAxis.valueStep = step
+    chart.valueAxis.labels.fontName = FONT_NAME
+    chart.valueAxis.labels.fontSize = 7
+    chart.valueAxis.labelTextFormat = "%d"
+    chart.valueAxis.strokeColor = LINE
+    chart.barLabelFormat = "%d"
+    chart.barLabels.fontName = FONT_NAME
+    chart.barLabels.fontSize = 6.5
+    chart.barLabels.dy = 4
+
+    drawing = Drawing(width, chart.height + 28)
+    drawing.add(chart)
+    return drawing
+
+
+def _num(value: float | None, digits: int) -> str:
+    """표 숫자. None이면 '-'."""
+    return "-" if value is None else f"{value:.{digits}f}"
+
+
+def _signed(value: float | None, digits: int) -> str:
+    """증감 숫자. 부호를 붙이고 None이면 '-'."""
+    return "-" if value is None else f"{value:+.{digits}f}"
+
+
+def _change_rows(changes: list[Change], header: list[str], digits: int) -> list[list]:
+    """Change 목록을 항목 · 비교 대상 · 현재 · 증감 · 증감률 표 행으로 바꾼다.
+
+    첫 행(전체)은 항상 넣고, 나머지는 양쪽 다 0인 항목을 뺀다.
+    """
+    rows = [header]
+    for index, change in enumerate(changes):
+        if index and not change.current and not change.previous:
+            continue
+        rows.append(
+            [
+                change.label,
+                _num(change.previous, digits),
+                _num(change.current, digits),
+                _signed(change.delta, digits),
+                change.rate_text,
+            ]
+        )
+    return rows
+
+
+def _period_label(period: Period) -> str:
+    """기간 표시: 11/14 ~ 11/20 (데이터 7일)."""
+    return f"{period.start:%m/%d} ~ {period.end:%m/%d} (데이터 {period.days}일)"
+
+
+CHANGE_WIDTHS = [45 * mm, 25 * mm, 25 * mm, 25 * mm, 30 * mm]
+
+
+def build_comparison_story(comparison: Comparison, commentary: Commentary, s: dict) -> list:
+    """F806 "기간 비교" · "AI 해설" 섹션. 비교 기간과 계산 기준을 섹션 첫머리에 적는다."""
+    recent, prior = comparison.recent, comparison.prior
+    run_date = comparison.run_date
+    story: list = [
+        PageBreak(),
+        Paragraph("기간 비교", s["h2"]),
+        Paragraph(
+            f"전날 대비: {run_date:%m/%d} vs {run_date - timedelta(days=1):%m/%d} 하루씩. "
+            f"전주 대비: 최근 {DAYS_PER_PERIOD}일 {_period_label(recent)} vs "
+            f"그 전 {DAYS_PER_PERIOD}일 {_period_label(prior)}의 <b>하루 평균</b>. "
+            "합계 행이 없는 날(배치 미실행)은 평균에서 빼고, 기사 0건인 날은 0으로 셉니다. "
+            "비교 대상이 0이면 증감률 대신 '신규'로 표시하고, 양쪽 다 0인 카테고리는 표에서 뺍니다.",
+            s["note"],
+        ),
+        Spacer(1, 2 * mm),
+        Paragraph(f"최근 {TREND_DAYS}일 기사 수", s["h3"]),
+        _trend_chart(comparison.trend),
+    ]
+    missing = [day for day, count in comparison.trend if count is None]
+    if missing:
+        story.append(
+            Paragraph(
+                "데이터 없는 날(막대 없음): " + ", ".join(f"{day:%m/%d}" for day in missing),
+                s["note"],
+            )
+        )
+
+    story.append(Paragraph("전날 대비", s["h3"]))
+    if comparison.yesterday is None:
+        story.append(Paragraph("전날 데이터가 없어 비교하지 못했습니다 (배치 미실행).", s["body"]))
+    else:
+        rows = _change_rows(comparison.day_changes, ["항목", "전날", "오늘", "증감", "증감률"], 0)
+        story.append(_table(rows, CHANGE_WIDTHS))
+
+    story.append(Paragraph("전주 대비 (하루 평균)", s["h3"]))
+    if not prior.days:
+        story.append(Paragraph("이전 7일에 데이터가 없어 비교하지 못했습니다.", s["body"]))
+    else:
+        header = ["항목", "이전 7일", "최근 7일", "증감", "증감률"]
+        story.append(_table(_change_rows(comparison.week_changes, header, 1), CHANGE_WIDTHS))
+        if comparison.company_movers:
+            story.append(Spacer(1, 3 * mm))
+            header = ["변화가 큰 기업", "이전 7일", "최근 7일", "증감", "증감률"]
+            story.append(_table(_change_rows(comparison.company_movers, header, 1), CHANGE_WIDTHS))
+
+    shift = comparison.keyword_shift
+    if shift is not None:
+        story.append(Paragraph("키워드 순위 변화 (전날 대비)", s["h3"]))
+        entered = ", ".join(escape(k) for k in shift.entered) or "없음"
+        dropped = ", ".join(escape(k) for k in shift.dropped) or "없음"
+        story.append(Paragraph(f"새로 진입: {entered}<br/>순위에서 빠짐: {dropped}", s["body"]))
+        story.append(
+            Paragraph(
+                f"날마다 상위 {TOP_N}개만 저장하므로 건수가 아니라 순위 진입 여부로 비교합니다.",
+                s["note"],
+            )
+        )
+
+    story.append(Paragraph("AI 해설", s["h2"]))
+    if commentary.text:
+        story.append(Paragraph(escape(commentary.text), s["body"]))
+        story.append(
+            Paragraph(
+                f"GMS {escape(commentary.model)}가 위 표의 숫자만 보고 쓴 문장입니다. "
+                "다시 실행하면 문장이 달라질 수 있습니다.",
+                s["note"],
+            )
+        )
+    else:
+        story.append(Paragraph(escape(commentary.reason or "해설이 없습니다."), s["body"]))
+    return story
+
+
 def _ranked_rows(items: list[dict], key: str, header: list[str]) -> list[list]:
     """[{key, count}] 목록을 순위 · 이름 · 건수 표 행으로 바꾼다. 상위 TOP_N개만."""
     rows = [header]
@@ -321,8 +490,15 @@ def _ranked_rows(items: list[dict], key: str, header: list[str]) -> list[list]:
     return rows
 
 
-def build_story(data: ReportData, checks: list[Check], generated_at: datetime) -> list:
-    """PDF 본문 요소 목록. 순서: 처리 기간 · 요약 · 대조 · 카테고리 · 기업 · 키워드 · 스킬.
+def build_story(
+    data: ReportData,
+    checks: list[Check],
+    generated_at: datetime,
+    comparison: Comparison | None = None,
+    commentary: Commentary | None = None,
+) -> list:
+    """PDF 본문 요소 목록. 순서: 처리 기간 · 요약 · 대조 · 카테고리 · 기업 · 키워드 · 스킬,
+    comparison이 있으면 다음 쪽에 기간 비교 · AI 해설.
 
     빈 입력이면 차트는 그리지 않고 "수집된 기사가 없습니다"로 표시한다.
     """
@@ -462,6 +638,9 @@ def build_story(data: ReportData, checks: list[Check], generated_at: datetime) -
     else:
         story.append(Paragraph("언급된 스킬이 없습니다.", s["body"]))
 
+    if comparison is not None:
+        commentary = commentary or Commentary(None, "해설이 없습니다.")
+        story.extend(build_comparison_story(comparison, commentary, s))
     return story
 
 
@@ -476,7 +655,13 @@ def _draw_footer(canvas, doc) -> None:
 
 
 def render_pdf(
-    data: ReportData, checks: list[Check], out_path: Path, generated_at: datetime, font_path: str
+    data: ReportData,
+    checks: list[Check],
+    out_path: Path,
+    generated_at: datetime,
+    font_path: str,
+    comparison: Comparison | None = None,
+    commentary: Commentary | None = None,
 ) -> None:
     """A4 PDF를 out_path에 쓴다. 최종 경로 교체는 write_atomic이 맡는다."""
     register_font(font_path)
@@ -491,7 +676,9 @@ def render_pdf(
         author="nameWekey batch",
     )
     doc.build(
-        build_story(data, checks, generated_at), onFirstPage=_draw_footer, onLaterPages=_draw_footer
+        build_story(data, checks, generated_at, comparison, commentary),
+        onFirstPage=_draw_footer,
+        onLaterPages=_draw_footer,
     )
 
 
@@ -521,14 +708,21 @@ def generate_report(
     report_dir: str | Path,
     font_path: str,
     now: datetime | None = None,
+    explain: Callable[[Comparison], Commentary] | None = None,
 ) -> Path:
-    """조회 → 대조 → PDF 저장까지 한 번에 실행하고 저장한 경로를 돌려준다.
+    """조회 → 대조 → 기간 비교 → 해설 → PDF 저장까지 한 번에 실행하고 저장한 경로를 돌려준다.
 
     대조 불일치는 경고 로그만 남기고 PDF는 만든다. 합계 행이 없으면 ReportDataMissing.
-    now는 테스트에서 생성 시각을 고정할 때 쓴다.
+    explain이 None이면 해설 없이 만든다. now는 테스트에서 생성 시각을 고정할 때 쓴다.
     """
-    data = load_report_data(conn, run_date)
+    order = load_category_order()
+    data = load_report_data(conn, run_date, category_order=order)
     checks = build_checks(data)
+    comparison = load_comparison(conn, run_date, order)
+    if explain is None:
+        commentary = Commentary(None, "해설을 요청하지 않았습니다.")
+    else:
+        commentary = explain(comparison)
     generated_at = now or datetime.now(timezone.utc)
 
     logger.info(
@@ -547,8 +741,19 @@ def generate_report(
                 check.actual,
             )
 
+    logger.info(
+        "comparison: yesterday=%s recent_days=%d prior_days=%d commentary=%s",
+        "yes" if comparison.yesterday else "missing",
+        comparison.recent.days,
+        comparison.prior.days,
+        "ok" if commentary.text else commentary.reason,
+    )
+
     path = report_path(report_dir, run_date)
-    write_atomic(path, lambda tmp: render_pdf(data, checks, tmp, generated_at, font_path))
+    write_atomic(
+        path,
+        lambda tmp: render_pdf(data, checks, tmp, generated_at, font_path, comparison, commentary),
+    )
     logger.info("report saved: %s", path)
     return path
 
@@ -580,9 +785,16 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         font_path = resolve_font_path(settings.report_font_path)
+        explain = functools.partial(
+            generate_commentary,
+            api_key=settings.gms_api_key,
+            base_url=settings.gms_base_url,
+            model=settings.gms_chat_model,
+            enabled=settings.report_commentary,
+        )
         conn = get_connection()
         try:
-            generate_report(conn, run_date, report_dir, font_path)
+            generate_report(conn, run_date, report_dir, font_path, explain=explain)
         finally:
             conn.close()
     except ReportDataMissing as exc:
