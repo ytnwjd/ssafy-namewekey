@@ -1,18 +1,31 @@
 # 8회차 배치 수용 기준 검증 결과
 
-2026-11-27 · 격리 프로젝트 `wekey-batch-contract` · Airflow 2.10.5, Spark 3.5.4, PostgreSQL 16.16.
+2026-11-27 · 격리 프로젝트 `wekey-batch-integration` · Airflow 2.10.5, Spark 3.5.4, PostgreSQL 16.16.
 
-[수용 기준 원문](acceptance-criteria.md) · [테스트 코드](verify_news_daily.py)
+검증 대상은 `feature/data-news-daily-integration` 통합 Working Tree다. HEAD `2effb5c6113028e740ef1604a77a691fed2afc8a`; 직전 develop HEAD `ebd243a66ee9016bd0d1eeca4596b358fd93d421`보다 5개 커밋 뒤다. 테스트 컨테이너는 호스트 Working Tree를 마운트했다. 이 결과를 develop HEAD 자체의 검증으로 해석하지 않는다.
 
-스케줄러 timeout 검증은 실제 Airflow 스케줄러 메서드에 테스트용 1초와 트랜잭션 내 DAG Run을 사용했다. 배포 설정은 60분이다. 기존 운영 뉴스 DB와 팀 배포 DDL 검증은 별도 차단 상태다.
+브랜치 이동 후 `verify_news_daily.py` 5개 테스트와 `verify_pdf_integration.py` 전체 시나리오를 재실행했다. 테스트 콘솔 출력은 별도 파일로 저장하지 않았다. Airflow 메타 DB, 격리 Fixture DB, 생성 PDF와 콘솔 실행 결과를 확인했다. `acceptance-criteria.md`의 ID와 항목명은 바꾸지 않았다.
 
 | 범위 | PASS | FAIL | BLOCKED | NOT RUN | 합계 |
 |---|---:|---:|---:|---:|---:|
 | F801 — 실행 검증 | 13 | 0 | 0 | 0 | 13 |
 | F803 — 집계 검증 | 32 | 0 | 0 | 0 | 32 |
 | F804 — 저장 검증 | 15 | 0 | 0 | 0 | 15 |
-| F805 — 통합 검증 | 4 | 0 | 6 | 0 | 10 |
-| 전체 | 64 | 0 | 6 | 0 | 70 |
+| F805 — 통합 검증 | 10 | 0 | 0 | 0 | 10 |
+| 전체 | 70 | 0 | 0 | 0 | 70 |
+
+**별도 제한:** 운영 뉴스 DB와 운영 네트워크 검증 BLOCKED, F806 GMS 실제 호출 BLOCKED, F806 pytest NOT RUN, Retry 5분 실시간 대기 미수행, develop 병합 대기. 이 제한은 70개 격리 수용 기준 판정과 분리한다.
+
+[수용 기준 원문](acceptance-criteria.md) · [회귀 테스트](verify_news_daily.py) · [F805 통합 테스트](verify_pdf_integration.py)
+
+DAG Timeout은 운영 설정 3600초를 확인하고 Airflow scheduler 테스트에서만 1초를 적용해 예정·수동 Run의 timed_out 전이를 확인했다. DB/PDF 장애 테스트는 격리 메타 DB의 retry 시각을 앞당겨 Scheduler가 재시도하게 했다. 운영상 5분 Retry 대기 시간을 직접 측정한 시험은 아니다.
+
+최신 회귀 명령은 아래와 같다. 두 실행의 출력은 파일로 저장되지 않았다.
+
+```bash
+docker exec wekey-batch-integration-airflow-scheduler-1 python /opt/news-batch/tests/verify_news_daily.py
+docker exec -e NEWS_BATCH_INTEGRATION_VERIFY=1 wekey-batch-integration-airflow-scheduler-1 python /opt/news-batch/tests/verify_pdf_integration.py
+```
 
 ## F801 — 실행 검증
 
@@ -93,16 +106,16 @@
 
 | ID | 검증 항목 | 기대값 | 실제값 | 대응 테스트 | 증거 및 로그 | 상태 |
 |---|---|---|---|---|---|---|
-| I01 | 정상 입력 → DAG → Spark → DB → PDF | 정상 DB 및 PDF 생성 | DAG→Spark→DB 성공. PDF 구현 대기 | 수동 실행 | [이번 지연·수동 실행][L] | BLOCKED |
-| I02 | 빈 입력 → DB → PDF | 0건 DB 행 및 PDF 생성 | 0건 DB 행 확인. PDF 구현 대기 | `test_spark_and_postgres` + 빈 입력 DAG | [이번 스위트][N] · [직전 Spark 실행][Pspark] | BLOCKED |
-| I03 | DB 접속 실패 및 Retry | 5분 간격 총 3회 및 후속 미실행 | 직전 3회 실패와 upstream_failed. 이번 접속 오류 및 설정 회귀 통과 | `test_connection_failure` + `test_dag_contract` + 실제 재시도 | [이번 스위트][N] · [직전 재시도][Pretry] | PASS |
-| I04 | DB 저장 실패 및 Rollback | Spark/Airflow 종료 1, 기존 DB 보존 | 직전 실제 저장 장애 종료 1. 이번 첫·중간 INSERT 오류 롤백 회귀 통과 | `test_spark_and_postgres` + 저장 장애 | [이번 스위트][N] · [직전 롤백][Prollback] | PASS |
-| I05 | 동일 날짜 재실행 | 수동 재실행 DB 성공 및 동일 입력 결과 유지 | 직전 실제 DAG 해시 동일. 이번 기존 fixture 재실행 및 수동 원복 실행 성공 | `test_spark_and_postgres` + 수동 재실행 | [이번 스위트][N] · [직전 Spark 실행][Pspark] · [이번 지연·수동 실행][L] | PASS |
-| I06 | DB 결과와 PDF 수치 대조 | 동일 날짜 DB·PDF 수치 일치 | PDF 생성 코드와 출력 부재 | PDF 통합 대기 | 팀원 PDF 코드 미확인 | BLOCKED |
-| I07 | PDF 생성 실패 시 DB 유지 | 실제 생성기 오류 뒤 DB 유지 | PDF 대기 실패 후 DB 행은 확인. 실제 생성기 오류 주입은 차단 | PDF 통합 대기 | 팀원 PDF 코드 미확인 · [이번 지연·수동 실행][L] · [이번 수동 상태][M] | BLOCKED |
-| I08 | PDF 실패 시 기존 PDF 보존 | 기존 출력 파일 유지 | PDF 생성 코드와 출력 부재 | PDF 통합 대기 | 팀원 PDF 코드 미확인 | BLOCKED |
-| I09 | PDF Task 단독 Retry | PDF만 재시도하고 결과 DB 보존 | 실제 PDF 태스크 구현 대기 | PDF 통합 대기 | 팀원 PDF 코드 미확인 | BLOCKED |
-| I10 | 지연 데이터 수동 재실행 | 과거 수집일 지연 기사 추가 후 새 집계 반영 | 동일 처리일 수동 실행에서 전체 5→6, 기업 22 1→2, 채용 1→2, Beta·python 2→3. 타 날짜 유지 및 fixture 원복 | 지연 기사 수동 DAG | [이번 지연·수동 실행][L] | PASS |
+| I01 | 정상 입력 → DAG → Spark → DB → PDF | 정상 DB 집계와 daily_report PDF, 전체 DAG success | Run `pdf-integration-d0fa9d625c` Success. 2026-11-26 입력 5건, 전체 5·기업 11=2/22=1·3행. `daily_report_20261126.pdf` 생성. | `verify_pdf_integration.main` | Airflow Run 메타 DB, PDF 볼륨, 이번 콘솔(별도 저장 없음) | PASS |
+| I02 | 빈 입력 → DB → PDF | 빈 날짜 0건 전체 행 및 PDF, 전체 DAG success | Run `pdf-integration-38c64bcc53` Success. NULL 기업 합계 1행·0건, 카테고리 7개 0, 키워드·스킬 빈 배열. PDF 생성. | `verify_pdf_integration.main` | Airflow Run 메타 DB, 격리 PostgreSQL, PDF 볼륨 | PASS |
+| I03 | DB 접속 실패 및 Retry | DB 접속 오류 후 총 3회 시도, 최종 실패와 후속 미실행 | Run `pdf-integration-a31af61e35`: `check_input` try 3 failed, `aggregate_and_save`·`report` upstream_failed. role LOGIN 복구, 기존 결과 보존. | `verify_pdf_integration.replay_regressions` | Airflow 메타 DB Run/Task 상태; retry 시간 가속, 실제 5분 대기 아님 | PASS |
+| I04 | DB 저장 실패 및 Rollback | DB 저장 오류 후 트랜잭션 Rollback 및 기존 결과 보존 | Run `pdf-integration-479e0dc069`: `aggregate_and_save` try 3 failed. 날짜 결과와 computed_at 보존. 회귀 테스트에서 DELETE 후 첫 INSERT/중간 INSERT 실패도 전체 롤백. | `verify_pdf_integration.replay_regressions` + `test_spark_and_postgres` | Airflow 메타 DB, 격리 DB before/after; 제약 원복 확인 | PASS |
+| I05 | 동일 날짜 재실행 | 동일 날짜 재실행에서 중복 없이 집계 값 유지 | Run `pdf-integration-7e478902e0` Success, id/computed_at 제외 값 동일. 사용자 직접 검증 해시 `e97056f9ad4ecfc6a7799374f72bbf99`, 행 3개 유지, ID·computed_at 갱신 및 PDF 재생성. | `verify_pdf_integration.replay_regressions` + 사용자 직접 검증 | Airflow Run 메타 DB, 격리 DB, 사용자 제공 결과 | PASS |
+| I06 | DB 결과와 PDF 수치 대조 | DB·PDF 날짜·총계·기업·카테고리·키워드·스킬 값 일치 | 2026-11-26 전체 5, 기업 11=2/22=1, 카테고리 7개 합 5, Beta 2·gamma 2·alpha 1, python 2 및 다른 6개 slug 각 1. PDF 표시와 DB 대조. | 사용자 직접 값 검증 + 생성 PDF 대조 | `/opt/airflow/reports/daily_report_20261126.pdf`, 격리 DB; 추출 시 한글 글리프 일부 깨짐 | PASS |
+| I07 | PDF 생성 실패 시 DB 유지 | PDF 생성 실패 후 DB 행·ID·computed_at 유지 | Run `pdf-integration-10b3061bf0`: report try 3 후 failed. 선행 task 각 1회, DB snapshot 전후 동일. | `verify_pdf_integration.main` PDF fault 주입 | Airflow TaskInstance, DB snapshot, 이번 콘솔(파일 미저장) | PASS |
+| I08 | PDF 실패 시 기존 PDF 보존 | PDF 실패 뒤 기존 PDF SHA-256 유지 | 실패 전후 `e8dcf2d1fe4ed65abadcb41d4feed3c8139cfdca42fd9c13143a33643167dcbc` 동일. fault 임시 디렉터리 제거. | `verify_pdf_integration.main` PDF fault 주입 | 격리 report 볼륨 SHA-256 비교; console 미저장 | PASS |
+| I09 | PDF Task 단독 Retry | report Task만 Retry 후 복구, 집계 Task와 DB 미변경 | Run `pdf-integration-bbde6f5e3a`: report try 2 Success. check_input·aggregate_and_save 각 try 1, DB snapshot 동일. | `verify_pdf_integration.main` PDF fault 복구 | Airflow TaskInstance try_number·시각 및 DB snapshot | PASS |
+| I10 | 지연 데이터 수동 재실행 | 지연 기사 반영 후 Fixture와 기존 날짜 복구 | 상세 Run `pdf-integration-052d3c8a62`: 전체 5→6, Acme 2, ExampleCo 1→2, 채용 1→2, Beta 2→3, python 2→3. 복구 Run `pdf-integration-47e33da1a8` 후 기준값·타 날짜 보존. | 상세 I10 assertion + `verify_pdf_integration.replay_regressions` | 격리 DB before/after, Airflow Run 상태; console 미저장 | PASS |
 
 [N]: <file:///%TEMP%/wekey-policy-suite.log>
 [L]: <file:///%TEMP%/wekey-policy-late.log>

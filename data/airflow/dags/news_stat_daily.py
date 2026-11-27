@@ -2,6 +2,8 @@
 
 import logging
 import os
+import subprocess
+import sys
 from datetime import timedelta
 from subprocess import CalledProcessError
 
@@ -77,10 +79,14 @@ def daily_news():
             raise CalledProcessError(result.exit_code, "spark-submit")
 
     @task
-    def report():
-        raise AirflowFailException("DB + PDF is required. The PDF report implementation is pending.")
+    def report(batch):
+        subprocess.run(
+            [sys.executable, "-m", "report.daily_report", "--run-date", batch["stat_date"]],
+            check=True,
+        )
 
-    aggregate_and_save(check_input()) >> report()
+    batch = check_input()
+    aggregate_and_save(batch) >> report(batch)
 
 
 daily_news()

@@ -17,19 +17,6 @@ CREATE TABLE article_company (
     company_id integer NOT NULL REFERENCES company(id),
     PRIMARY KEY (article_id, company_id)
 );
-CREATE TABLE news_stat_daily (
-    id bigserial PRIMARY KEY,
-    stat_date date NOT NULL,
-    company_id integer REFERENCES company(id),
-    article_count integer NOT NULL,
-    category_counts jsonb NOT NULL,
-    top_keywords jsonb NOT NULL,
-    top_skills jsonb NOT NULL,
-    computed_at timestamptz NOT NULL,
-    UNIQUE NULLS NOT DISTINCT (stat_date, company_id)
-);
-CREATE INDEX ON news_stat_daily (company_id, stat_date);
-
 INSERT INTO company VALUES (11, 'Acme', ARRAY['Acme Labs']), (22, 'ExampleCo', '{}'),
                            (33, 'Global Name', ARRAY['GLOB']);
 INSERT INTO news_article VALUES

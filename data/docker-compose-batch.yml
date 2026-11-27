@@ -14,7 +14,9 @@ x-airflow: &airflow
     NEWS_BATCH_SPARK_MASTER: spark://spark-master:7077
     NEWS_BATCH_SKILLS_PATH: /opt/news-batch/config/skills.yaml
     NEWS_BATCH_CATEGORIES_PATH: /opt/news-batch/config/categories.yaml
-    PYTHONPATH: /opt/news-batch/jobs
+    PYTHONPATH: /opt/news-batch/jobs:/opt/news-batch/data
+    REPORT_DIR: /opt/airflow/reports
+    REPORT_FONT_PATH: ${REPORT_FONT_PATH:-}
     POSTGRES_HOST: ${NEWS_BATCH_POSTGRES_HOST:-postgres}
     POSTGRES_PORT: ${NEWS_BATCH_POSTGRES_PORT:-5432}
     POSTGRES_DB: ${POSTGRES_DB:?Set news database name}
@@ -25,6 +27,11 @@ x-airflow: &airflow
     - ./spark/jobs:/opt/news-batch/jobs:ro
     - ${NEWS_BATCH_SKILLS_FILE:-./config/skills.yaml}:/opt/news-batch/config/skills.yaml:ro
     - ./config/categories.yaml:/opt/news-batch/config/categories.yaml:ro
+    - ./report:/opt/news-batch/data/report:ro
+    - ./config/categories.yaml:/opt/news-batch/data/config/categories.yaml:ro
+    - ./common:/opt/news-batch/data/common:ro
+    - ./storage:/opt/news-batch/data/storage:ro
+    - batch-reports:/opt/airflow/reports
     - batch-logs:/opt/airflow/logs
 
 services:
@@ -109,6 +116,7 @@ services:
       retries: 20
 
 volumes:
+  batch-reports:
   batch-logs:
   batch-metadata:
 

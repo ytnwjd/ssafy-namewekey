@@ -9,7 +9,8 @@ services:
     networks: [news-db]
     volumes:
       - fixture-pg:/var/lib/postgresql/data
-      - ./tests/batch/fixture.sql:/docker-entrypoint-initdb.d/fixture.sql:ro
+      - ./tests/batch/fixture.sql:/docker-entrypoint-initdb.d/001_fixture.sql:ro
+      - ./postgres/migrations/003_news_stat_daily.sql:/docker-entrypoint-initdb.d/003_news_stat_daily.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h localhost -U batch_fixture -d batch_fixture"]
       interval: 3s
@@ -24,6 +25,8 @@ services:
       POSTGRES_USER: batch_fixture
       POSTGRES_PASSWORD: fixture
       AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+      AIRFLOW__CORE__PARALLELISM: "4"
+      SPARK_DRIVER_MEMORY: 512m
     volumes:
       - ./tests/batch/skills.fixture.yaml:/opt/news-batch/config/skills.yaml:ro
       - ./tests/batch:/opt/news-batch/tests:ro
