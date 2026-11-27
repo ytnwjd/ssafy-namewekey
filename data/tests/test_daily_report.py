@@ -5,6 +5,7 @@ from datetime import date, datetime, timezone
 import pytest
 
 from report import daily_report
+from report.commentary import Commentary
 from report.daily_report import (
     ReportDataMissing,
     build_checks,
@@ -22,10 +23,12 @@ ORDER = ["규제·소송", "투자·M&A", "실적", "채용", "인사·조직", 
 
 
 def _counts(**values):
+    """7개 카테고리를 모두 채운 category_counts. 주지 않은 카테고리는 0."""
     return {name: values.get(name, 0) for name in ORDER}
 
 
 def _row(company_id, name, count, counts, keywords=(), skills=()):
+    """STAT_SQL 결과 한 행과 같은 모양의 tuple."""
     return (company_id, name, count, counts, list(keywords), list(skills), COMPUTED_AT)
 
 
@@ -54,6 +57,8 @@ EMPTY_ROWS = [_row(None, None, 0, _counts())]
 
 
 class FakeCursor:
+    """fetchall · fetchone만 있는 가짜 커서."""
+
     def __init__(self, rows=None, one=None):
         self.rows = rows or []
         self.one = one
@@ -66,13 +71,18 @@ class FakeCursor:
 
 
 class FakeConn:
-    def __init__(self, stat_rows, input_count):
+    """STAT_SQL · INPUT_COUNT_SQL · HISTORY_SQL(기간 비교)을 흉내 낸다."""
+
+    def __init__(self, stat_rows, input_count, history_rows=()):
         self.stat_rows = stat_rows
         self.input_count = input_count
+        self.history_rows = list(history_rows)
         self.calls = []
 
     def execute(self, sql, params):
         self.calls.append((sql, params))
+        if "BETWEEN" in sql:
+            return FakeCursor(rows=self.history_rows)
         if "news_stat_daily" in sql:
             return FakeCursor(rows=self.stat_rows)
         return FakeCursor(one=(self.input_count,))
@@ -82,6 +92,7 @@ class FakeConn:
 
 
 def _font_or_skip():
+    """한글 TTF 경로. 글꼴이 없는 환경이면 PDF 테스트를 건너뛴다."""
     try:
         return resolve_font_path()
     except FileNotFoundError:
@@ -229,3 +240,56 @@ def test_main_returns_1_when_batch_did_not_run(monkeypatch, tmp_path):
 
     assert daily_report.main(["--run-date", "2026-11-26", "--report-dir", str(tmp_path)]) == 1
     assert list(tmp_path.iterdir()) == []
+
+
+# ---------------------------------------------------------------- 기간 비교 · 해설 (F806)
+
+
+def _history(days=14, missing=(3,)):
+    """RUN_DATE까지 days일치 합계 행. missing은 RUN_DATE에서 며칠 전이 비었는지."""
+    rows = []
+    for offset in range(days):
+        if offset in missing:
+            continue
+        day = date.fromordinal(RUN_DATE.toordinal() - offset)
+        count = 3 + offset % 4
+        rows.append((day, None, None, count, _counts(실적=count), [{"keyword": f"k{offset % 3}"}]))
+        rows.append((day, 1, "네이버", count - 1, {}, []))
+    return rows
+
+
+def test_generate_report_passes_comparison_to_explain(tmp_path, monkeypatch):
+    font_path = _font_or_skip()
+    monkeypatch.setattr(daily_report, "load_category_order", lambda: ORDER)
+    seen = []
+
+    def explain(comparison):
+        seen.append(comparison)
+        return Commentary("기사가 늘었습니다.", model="gpt-6-luna")
+
+    conn = FakeConn(NORMAL_ROWS, 5, history_rows=_history())
+    path = generate_report(conn, RUN_DATE, tmp_path, font_path, now=COMPUTED_AT, explain=explain)
+
+    assert path.read_bytes().startswith(b"%PDF")
+    assert seen[0].recent.days == 6  # 3일 전이 비어 있음
+    assert seen[0].yesterday is not None
+
+
+@pytest.mark.parametrize(
+    "commentary",
+    [Commentary("해설 <문장> & 숫자", model="gpt-6-luna"), Commentary(None, "GMS 호출 실패")],
+)
+def test_generate_report_writes_pdf_with_or_without_commentary(tmp_path, monkeypatch, commentary):
+    font_path = _font_or_skip()
+    monkeypatch.setattr(daily_report, "load_category_order", lambda: ORDER)
+
+    path = generate_report(
+        FakeConn(NORMAL_ROWS, 5, history_rows=_history()),
+        RUN_DATE,
+        tmp_path,
+        font_path,
+        now=COMPUTED_AT,
+        explain=lambda _comparison: commentary,
+    )
+
+    assert path.read_bytes().startswith(b"%PDF")
