@@ -21,7 +21,7 @@ news_stat_daily  (stat_date 단위로 교체)
 ```
 
 - 입력 테이블은 **읽기만** 한다. 배치가 뉴스 데이터를 고치거나 지우지 않는다.
-- 결과는 `news_stat_daily` 한 테이블에만 쓴다. 리포트와 F806은 이 테이블만 읽는다 (원본 기사를 다시 조회하지 않음).
+- 결과는 `news_stat_daily` 한 테이블에만 쓴다. 리포트와 F806은 이 테이블과 `company`(기업 이름)만 읽고, 대조를 위해 입력 건수 기준 쿼리(`count(*)`)를 한 번 더 실행한다. 원본 기사 내용은 다시 읽지 않는다.
 
 ## 처리 기간
 
@@ -174,7 +174,7 @@ category_counts = 7개 카테고리 모두 0, top_keywords = [], top_skills = []
 | --- | --- |
 | 입력 조회 건수 (위 기준 쿼리 `count(*)`) | = 전체 합계 행의 `article_count` |
 | 전체 합계 행 `category_counts` 값의 합 | = 전체 합계 행의 `article_count` |
-| 기업별 행 `article_count`의 합 | ≥ 전체 합계 행의 `article_count` (기사 하나에 기업이 여러 개일 수 있음) |
+| 각 기업 행의 `article_count` | 1 이상, 전체 합계 행의 `article_count` 이하. 기업별 합으로는 비교하지 않는다 (기사 하나에 기업이 여러 개면 합이 커지고, 기업이 없는 기사가 있으면 합이 작아짐) |
 | 기업별 행 수 | = 처리 기간 기사에 연결된 서로 다른 `company_id` 수 |
 | 같은 날짜 재실행 전후 | 행 수 · 값 동일 (`computed_at`, `id` 제외) |
 
@@ -188,6 +188,27 @@ ORDER BY company_id NULLS FIRST;
 
 - Spark Job은 입력 조회 건수와 저장한 행 수를 로그로 남긴다 (`input_articles=…, output_rows=…`). F805 검증에서 Airflow 로그 · 입력 조회값 · 결과 행을 순서대로 비교한다.
 
+## 리포트 (`report/daily_report.py`)
+
+`news_stat_daily`를 읽어 날짜별 PDF를 만든다. Airflow에서 Spark 다음 작업으로 실행한다.
+
+```bash
+python -m report.daily_report --run-date 2026-11-26   # --run-date를 빼면 전날(KST)
+```
+
+| 항목 | 규칙 |
+| --- | --- |
+| 파일 | `{REPORT_DIR}/daily_report_YYYYMMDD.pdf` (기본 `output/reports`, git 제외) |
+| 내용 | 처리 기간 · 요약 · 입력과 결과 대조 · 카테고리별 기사 수(차트 + 표) · 기업별 상위 10곳(차트 + 표) · 반복 키워드 · 스킬 언급 |
+| 저장 | 같은 폴더의 `.tmp`에 쓴 뒤 `os.replace`로 교체. 중간에 실패하면 기존 파일이 그대로 남는다 |
+| 재실행 | 같은 날짜는 같은 파일을 교체한다. 같은 결과면 생성 시각만 다르다 |
+| 빈 입력 | PDF를 만들고 "수집된 기사가 없습니다"로 표시. 값은 모두 0 |
+| 합계 행 없음 | 배치가 안 돈 날이라 PDF를 만들지 않고 **exit 1** (Airflow 작업 실패) |
+| 대조 불일치 | PDF에 "불일치"(빨간색)로 표시하고 경고 로그. 작업은 성공(exit 0)으로 끝낸다 |
+| 한글 글꼴 | `REPORT_FONT_PATH`. 비우면 `/usr/share/fonts/truetype/nanum/NanumGothic.ttf`(Linux `fonts-nanum`) → Windows 나눔고딕 → 맑은고딕 순으로 찾는다. Airflow 이미지에는 `fonts-nanum`을 설치한다 |
+
+- 개발용 샘플 행: `postgres/fixtures/news_stat_daily_sample.sql` (2026-11-20 정상, 2026-11-21 빈 입력)
+
 ## 실행 환경
 
 | 항목 | 값 |
@@ -195,7 +216,7 @@ ORDER BY company_id NULLS FIRST;
 | PostgreSQL (컨테이너 안에서) | `postgres:5432` |
 | PostgreSQL (호스트에서) | `localhost:5432` |
 | JDBC 드라이버 | `org.postgresql:postgresql:42.7.15` (`spark/requirements.txt` 주석) |
-| 설정 파일 | `config/categories.yaml`, `config/skills.yaml` (Spark Job이 읽기) |
+| 설정 파일 | `config/categories.yaml` (Spark Job, 리포트는 카테고리 순서로 읽기), `config/skills.yaml` (Spark Job) |
 | DB 접속 정보 | `.env`의 `POSTGRES_*` |
 
 - Airflow · Spark compose 파일과 네트워크 이름은 compose 작업에서 정하고 이 표에 추가한다.

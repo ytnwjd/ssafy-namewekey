@@ -28,6 +28,8 @@ class Settings:
     gms_base_url: str = "https://gms.ssafy.io/gmsapi/api.openai.com/v1"
     embedding_model: str = "text-embedding-3-small"
     embedding_dim: int = 1536
+    report_dir: str = "output/reports"
+    report_font_path: str | None = None
 
 
 def load_settings(env_path: str | Path | None = None) -> Settings:
@@ -55,4 +57,6 @@ def load_settings(env_path: str | Path | None = None) -> Settings:
         gms_base_url=os.getenv("GMS_BASE_URL") or "https://gms.ssafy.io/gmsapi/api.openai.com/v1",
         embedding_model=os.getenv("EMBEDDING_MODEL") or "text-embedding-3-small",
         embedding_dim=int(os.getenv("EMBEDDING_DIM") or "1536"),
+        report_dir=os.getenv("REPORT_DIR") or "output/reports",
+        report_font_path=os.getenv("REPORT_FONT_PATH") or None,
     )
