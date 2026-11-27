@@ -1,0 +1,22 @@
+# Airflow 컨테이너에 추가로 설치하는 패키지
+#
+# 기준 이미지: apache/airflow:2.10.5-python3.10 (Spark 이미지와 Python 3.10으로 맞춤)
+# Airflow 공식 constraints와 함께 설치해야 의존성이 깨지지 않는다.
+#   pip install -r requirements.txt \
+#     -c https://raw.githubusercontent.com/apache/airflow/constraints-2.10.5/constraints-3.10.txt
+# 아래 버전은 모두 위 constraints 파일에 고정된 값과 같다 (바꾸면 설치 실패).
+
+# Spark 작업 DAG: SparkSubmitOperator (spark-submit은 pyspark에 포함)
+apache-airflow-providers-apache-spark==5.0.0
+pyspark==3.5.4
+
+# 수집 결과 · 매칭 알림 저장
+apache-airflow-providers-postgres==6.0.0
+
+# 파이프라인 로그 ES 적재 (8.x 클라이언트는 8.19 서버에 연결 가능)
+elasticsearch==8.17.1
+
+# 수집 DAG 공통
+requests==2.32.3
+PyYAML==6.0.2
+python-dotenv==1.0.1

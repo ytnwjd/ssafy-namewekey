@@ -1,0 +1,20 @@
+# Spark 배치 작업 (공고 정제 · 요구 스킬 추출 · 매칭 점수 · 집계 · 직군 분류 모델)
+#
+# 기준 이미지: apache/spark:3.5.4-scala2.12-java17-python3-ubuntu (Python 3.10.12)
+# Airflow에서 spark-submit 하면 Airflow 쪽 Python이 드라이버가 되므로
+# 두 컨테이너의 Python 마이너 버전이 같아야 한다 (Airflow도 python3.10 이미지 사용).
+# Spark 3.5.4는 Airflow 2.10.5 constraints의 pyspark 버전과 같게 맞춘 것이다.
+#
+# 패키지가 아닌 jar (spark-submit --packages 로 추가)
+#   org.elasticsearch:elasticsearch-spark-30_2.12:8.19.26   # ES와 같은 버전
+#   org.postgresql:postgresql:42.7.15                        # JDBC 적재
+
+pyspark==3.5.4
+
+# MLlib (직군 분류 모델) · pandas UDF
+numpy==1.26.4
+pandas==2.1.4
+pyarrow==16.1.0
+
+# config/skills.yaml 읽기
+PyYAML==6.0.2
