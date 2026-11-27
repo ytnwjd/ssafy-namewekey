@@ -17,6 +17,10 @@ x-airflow: &airflow
     PYTHONPATH: /opt/news-batch/jobs:/opt/news-batch/data
     REPORT_DIR: /opt/airflow/reports
     REPORT_FONT_PATH: ${REPORT_FONT_PATH:-}
+    GMS_API_KEY: ${GMS_API_KEY:-}
+    GMS_BASE_URL: ${GMS_BASE_URL:-https://gms.ssafy.io/gmsapi/api.openai.com/v1}
+    GMS_CHAT_MODEL: ${GMS_CHAT_MODEL:-gpt-6-luna}
+    REPORT_COMMENTARY: ${REPORT_COMMENTARY:-on}
     POSTGRES_HOST: ${NEWS_BATCH_POSTGRES_HOST:-postgres}
     POSTGRES_PORT: ${NEWS_BATCH_POSTGRES_PORT:-5432}
     POSTGRES_DB: ${POSTGRES_DB:?Set news database name}
