@@ -1,0 +1,21 @@
+"""ASGI 진입점. HTTP는 Django, WebSocket은 Channels가 처리한다."""
+
+import os
+
+from channels.routing import ProtocolTypeRouter, URLRouter
+from channels.security.websocket import AllowedHostsOriginValidator
+from django.core.asgi import get_asgi_application
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings.prod")
+
+# 모델을 쓰는 consumer를 import하기 전에 앱을 먼저 초기화한다
+django_asgi_app = get_asgi_application()
+
+websocket_urlpatterns = []
+
+application = ProtocolTypeRouter(
+    {
+        "http": django_asgi_app,
+        "websocket": AllowedHostsOriginValidator(URLRouter(websocket_urlpatterns)),
+    }
+)
