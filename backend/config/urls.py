@@ -1,12 +1,18 @@
 """최상위 URL. 도메인 API는 /api/v1/ 아래에 등록한다."""
 
 from django.contrib import admin
-from django.urls import path
+from django.urls import path, re_path
 from drf_spectacular.views import SpectacularJSONAPIView, SpectacularSwaggerView
+
+from apps.common.exceptions import api_not_found
 
 urlpatterns = [
     # /admin은 FE 관리자 화면이 쓸 수 있어 겹치지 않게 둔다
     path("django-admin/", admin.site.urls),
     path("api/schema/", SpectacularJSONAPIView.as_view(), name="schema"),
     path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="docs"),
+    # 항상 마지막에 둔다. 등록되지 않은 API도 공통 에러 형식으로 응답한다
+    re_path(r"^api/(?:.*/)?$", api_not_found),
 ]
+
+handler500 = "apps.common.exceptions.server_error"
