@@ -2,7 +2,7 @@
 
 바꿀 때는 먼저 합의하고 이 문서와 결과 테이블 DDL을 같이 수정한다.
 
-작성일: 2026-11-27 · 상태: **초안** (합의 후 확정일 기록)
+작성일: 2026-11-27 · 상태: **확정** (2026-11-27, F805 통합 검증 후)
 
 ## 처리 흐름
 
@@ -21,7 +21,7 @@ news_stat_daily  (stat_date 단위로 교체)
 ```
 
 - 입력 테이블은 **읽기만** 한다. 배치가 뉴스 데이터를 고치거나 지우지 않는다.
-- 결과는 `news_stat_daily` 한 테이블에만 쓴다. 리포트와 F806은 이 테이블만 읽는다 (원본 기사를 다시 조회하지 않음).
+- 결과는 `news_stat_daily` 한 테이블에만 쓴다. 리포트와 F806은 이 테이블과 `company`(기업 이름)만 읽고, 대조를 위해 입력 건수 기준 쿼리(`count(*)`)를 한 번 더 실행한다. 원본 기사 내용은 다시 읽지 않는다.
 
 ## 처리 기간
 
@@ -41,6 +41,7 @@ news_stat_daily  (stat_date 단위로 교체)
   - `run-date` = `data_interval_end`를 KST로 바꾼 날짜 − 1일
   - `start` / `end` = `run-date`의 KST 00:00 / 다음 날 KST 00:00을 UTC로 변환
 - 과거 날짜를 다시 처리할 때(backfill · 수동 재실행)는 `--run-date`만 바꾸면 된다. `start` / `end`는 항상 `run-date`에서 계산한다.
+  - Airflow 수동 실행은 `airflow dags trigger news_stat_daily --conf '{"stat_date": "2026-11-26"}'`처럼 `stat_date`를 넘긴다. 없거나 날짜 형식이 아니면 재시도 없이 실패한다.
 - 01:00에 실행하는 이유: 수집기 → Kafka → Flink → DB까지 늦게 저장되는 기사를 기다리는 여유 시간. `collected_at`은 수집기가 기사를 받은 시각이라 Flink 처리가 늦어도 날짜가 바뀌지 않는다.
 
 ## 입력
@@ -174,7 +175,7 @@ category_counts = 7개 카테고리 모두 0, top_keywords = [], top_skills = []
 | --- | --- |
 | 입력 조회 건수 (위 기준 쿼리 `count(*)`) | = 전체 합계 행의 `article_count` |
 | 전체 합계 행 `category_counts` 값의 합 | = 전체 합계 행의 `article_count` |
-| 기업별 행 `article_count`의 합 | ≥ 전체 합계 행의 `article_count` (기사 하나에 기업이 여러 개일 수 있음) |
+| 각 기업 행의 `article_count` | 1 이상, 전체 합계 행의 `article_count` 이하. 기업별 합으로는 비교하지 않는다 (기사 하나에 기업이 여러 개면 합이 커지고, 기업이 없는 기사가 있으면 합이 작아짐) |
 | 기업별 행 수 | = 처리 기간 기사에 연결된 서로 다른 `company_id` 수 |
 | 같은 날짜 재실행 전후 | 행 수 · 값 동일 (`computed_at`, `id` 제외) |
 
@@ -188,15 +189,84 @@ ORDER BY company_id NULLS FIRST;
 
 - Spark Job은 입력 조회 건수와 저장한 행 수를 로그로 남긴다 (`input_articles=…, output_rows=…`). F805 검증에서 Airflow 로그 · 입력 조회값 · 결과 행을 순서대로 비교한다.
 
+## 리포트 (`report/daily_report.py`)
+
+`news_stat_daily`를 읽어 날짜별 PDF를 만든다. Airflow에서 Spark 다음 작업으로 실행한다.
+
+```bash
+python -m report.daily_report --run-date 2026-11-26   # --run-date를 빼면 전날(KST)
+```
+
+| 항목 | 규칙 |
+| --- | --- |
+| 파일 | `{REPORT_DIR}/daily_report_YYYYMMDD.pdf` (기본 `output/reports`, git 제외) |
+| 내용 | 처리 기간 · 요약 · 입력과 결과 대조 · 카테고리별 기사 수(차트 + 표) · 기업별 상위 10곳(차트 + 표) · 반복 키워드 · 스킬 언급, 다음 쪽에 기간 비교 · AI 해설 (아래 "기간 비교") |
+| 저장 | 같은 폴더의 `.tmp`에 쓴 뒤 `os.replace`로 교체. 중간에 실패하면 기존 파일이 그대로 남는다 |
+| 재실행 | 같은 날짜는 같은 파일을 교체한다. 같은 결과면 생성 시각과 AI 해설 문장만 다르다 |
+| 빈 입력 | PDF를 만들고 "수집된 기사가 없습니다"로 표시. 값은 모두 0 |
+| 합계 행 없음 | 배치가 안 돈 날이라 PDF를 만들지 않고 **exit 1** (Airflow 작업 실패) |
+| 대조 불일치 | PDF에 "불일치"(빨간색)로 표시하고 경고 로그. 작업은 성공(exit 0)으로 끝낸다 |
+| 한글 글꼴 | `REPORT_FONT_PATH`. 비우면 `/usr/share/fonts/truetype/nanum/NanumGothic.ttf`(Linux `fonts-nanum`) → Windows 나눔고딕 → 맑은고딕 순으로 찾는다. Airflow 이미지에는 `fonts-nanum`을 설치한다 |
+
+- 개발용 샘플 행: `postgres/fixtures/news_stat_daily_sample.sql` (2026-11-20 정상, 2026-11-21 빈 입력)
+
+## 기간 비교 (F806, `report/period_compare.py` · `report/commentary.py`)
+
+리포트 PDF의 다음 쪽에 붙는다. 별도 테이블 없이 리포트를 만들 때마다 `news_stat_daily`에서 계산한다.
+
+```sql
+-- 기준일 D까지 14일치를 한 번에 읽는다
+SELECT s.stat_date, s.company_id, c.name, s.article_count, s.category_counts, s.top_keywords
+FROM news_stat_daily s LEFT JOIN company c ON c.id = s.company_id
+WHERE s.stat_date BETWEEN D - 13 AND D;
+```
+
+| 비교 | 기준 | 비교 대상 | 값 |
+| --- | --- | --- | --- |
+| 전날 대비 | D | D-1 | 하루 기사 수 (전체 · 카테고리) |
+| 전주 대비 | D-6 ~ D | D-13 ~ D-7 | **하루 평균** 기사 수 (전체 · 카테고리 · 기업) |
+| 키워드 | D 상위 10개 | D-1 상위 10개 | 새로 진입 · 빠진 키워드 (순위 진입 여부만) |
+| 추이 | D-13 ~ D | | 일별 기사 수 막대 차트 |
+
+| 경우 | 처리 |
+| --- | --- |
+| 합계 행이 없는 날 (배치 미실행) | 0으로 치지 않는다. 평균에서 빼고 "데이터 N일", 차트에서는 막대 없음으로 표시 |
+| 기사 0건인 날 (빈 입력) | 0으로 센다 |
+| 비교 대상이 0 | 증감률 대신 "신규" (둘 다 0이면 "-") |
+| 전날 · 이전 7일에 데이터가 없음 | "비교 불가"로 표시하고 해당 표는 그리지 않는다 |
+| 키워드 건수 | 날마다 상위 10개만 저장되어 순위 밖 건수를 모르므로 건수 증감은 계산하지 않는다 |
+| 기업 변화 | 하루 평균 증감 절댓값이 큰 순서로 5곳 |
+
+AI 해설
+
+| 항목 | 규칙 |
+| --- | --- |
+| 호출 | GMS Responses API `POST {GMS_BASE_URL}/responses`, 모델 `GMS_CHAT_MODEL` (기본 `gpt-6-luna`), 리포트 1회당 1번 |
+| 입력 | 위 비교 결과의 숫자만 JSON으로 넘긴다 (원본 기사 없음). 출력 상한 1,200토큰 |
+| 지시 | 한국어 한 단락, 주어진 숫자 밖의 원인 · 전망은 쓰지 않음 |
+| 실패 | 키 없음 · `REPORT_COMMENTARY=off` · timeout · API 오류 · 잘린 응답이면 PDF에 이유만 적고 리포트는 성공 (exit 0). timeout · 429 · 5xx만 1번 재시도 |
+| 비용 | 토큰 단위 차감 (입력 0.001 · 출력 0.005 크레딧/토큰). 1회 약 3~6 크레딧 |
+
+- 개발용 샘플: `postgres/fixtures/news_stat_daily_period_sample.sql` (2026-11-07 ~ 11-19, 11/12는 일부러 비움). `news_stat_daily_sample.sql`과 함께 넣고 `--run-date 2026-11-20`으로 확인한다.
+
 ## 실행 환경
 
 | 항목 | 값 |
 | --- | --- |
-| PostgreSQL (컨테이너 안에서) | `postgres:5432` |
+| Compose 파일 | `docker-compose-batch.yml` (뉴스 DB는 기존 `docker-compose.yml`) |
+| 서비스 | `airflow-db`(메타데이터 PostgreSQL 16), `airflow-init`, `airflow-webserver`, `airflow-scheduler`, `spark-master`, `spark-worker` |
+| 이미지 | Airflow `apache/airflow:2.10.5-python3.10` 기반 `wekey-airflow-batch:2.10.5` (`airflow/Dockerfile`: Java 17, JDBC, `fonts-nanum`), Spark `apache/spark:3.5.4-scala2.12-java17-python3-ubuntu` |
+| 네트워크 | `wekey-net` (Spark 통신, 외부 네트워크라 미리 만든다), `news-pipeline` (뉴스 DB, 기본 compose가 만든다). 이름은 `NEWS_BATCH_SPARK_NETWORK` · `NEWS_BATCH_DB_NETWORK`로 바꿀 수 있다 |
+| 호스트 포트 | Airflow `8080`, Spark master UI `8082`, Spark worker UI `8083` (모두 `127.0.0.1`에만 연다) |
+| Spark 자원 | worker 1개, 2 core, 2 GiB. 작업당 `spark.cores.max=2`, `spark.sql.shuffle.partitions=8` |
+| Spark 제출 | scheduler 컨테이너에서 `spark-submit --master spark://spark-master:7077 --deploy-mode client` |
+| PostgreSQL (컨테이너 안에서) | `postgres:5432` (`NEWS_BATCH_POSTGRES_HOST` · `NEWS_BATCH_POSTGRES_PORT`) |
 | PostgreSQL (호스트에서) | `localhost:5432` |
-| JDBC 드라이버 | `org.postgresql:postgresql:42.7.15` (`spark/requirements.txt` 주석) |
-| 설정 파일 | `config/categories.yaml`, `config/skills.yaml` (Spark Job이 읽기) |
-| DB 접속 정보 | `.env`의 `POSTGRES_*` |
+| JDBC 드라이버 | `org.postgresql:postgresql:42.7.15` (이미지의 `/opt/airflow/jdbc/postgresql.jar`, `--jars`로 전달) |
+| 설정 파일 | `config/categories.yaml` (Spark Job, 리포트는 카테고리 순서로 읽기), `config/skills.yaml` (Spark Job, `NEWS_BATCH_SKILLS_FILE`로 바꿀 수 있다) |
+| 리포트 저장 | 컨테이너 `/opt/airflow/reports` (named volume `batch-reports`), 호스트 단독 실행은 `REPORT_DIR` (기본 `output/reports`) |
+| 환경 변수 | 뉴스 DB `POSTGRES_*`, Airflow 필수 `NEWS_BATCH_METADATA_PASSWORD` · `NEWS_BATCH_WEBSERVER_SECRET_KEY`, AI 해설 `GMS_*` · `REPORT_COMMENTARY`. 모두 `data/.env`에서 읽는다 (`.env.example` 참고) |
 
-- Airflow · Spark compose 파일과 네트워크 이름은 compose 작업에서 정하고 이 표에 추가한다.
+- 컨테이너 안 코드 위치: DAG `/opt/airflow/dags`, Spark Job `/opt/news-batch/jobs`, 리포트와 공통 코드 `/opt/news-batch/data` (`report/`, `common/`, `storage/`, `config/categories.yaml`). 모두 읽기 전용 마운트라 코드를 고치면 이미지를 다시 빌드하지 않아도 다음 실행에 반영된다.
+- 실행 순서와 명령은 `README.md`의 "8회차 일별 뉴스 배치"를 따른다.
 

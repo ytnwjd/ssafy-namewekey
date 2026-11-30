@@ -12,6 +12,8 @@ from dotenv import load_dotenv
 
 @dataclass(frozen=True)
 class Settings:
+    """.env에서 읽은 설정 값. 기본값이 있는 항목은 비어 있어도 동작한다."""
+
     naver_client_id: str | None
     naver_client_secret: str | None
     collect_interval_seconds: int
@@ -28,6 +30,18 @@ class Settings:
     gms_base_url: str = "https://gms.ssafy.io/gmsapi/api.openai.com/v1"
     embedding_model: str = "text-embedding-3-small"
     embedding_dim: int = 1536
+    report_dir: str = "output/reports"
+    report_font_path: str | None = None
+    gms_chat_model: str = "gpt-6-luna"
+    report_commentary: bool = True
+
+
+def _env_flag(name: str, default: bool) -> bool:
+    """on/off 환경 변수. 비어 있으면 default."""
+    value = (os.getenv(name) or "").strip().lower()
+    if not value:
+        return default
+    return value in {"1", "true", "on", "yes"}
 
 
 def load_settings(env_path: str | Path | None = None) -> Settings:
@@ -55,4 +69,8 @@ def load_settings(env_path: str | Path | None = None) -> Settings:
         gms_base_url=os.getenv("GMS_BASE_URL") or "https://gms.ssafy.io/gmsapi/api.openai.com/v1",
         embedding_model=os.getenv("EMBEDDING_MODEL") or "text-embedding-3-small",
         embedding_dim=int(os.getenv("EMBEDDING_DIM") or "1536"),
+        report_dir=os.getenv("REPORT_DIR") or "output/reports",
+        report_font_path=os.getenv("REPORT_FONT_PATH") or None,
+        gms_chat_model=os.getenv("GMS_CHAT_MODEL") or "gpt-6-luna",
+        report_commentary=_env_flag("REPORT_COMMENTARY", True),
     )

@@ -63,3 +63,19 @@ CREATE TABLE IF NOT EXISTS collect_log (
     status          TEXT NOT NULL CHECK (status IN ('success', 'partial', 'failed')),
     error_message   TEXT                         -- 실패 사유 요약 (여러 건이면 세미콜론 등으로 join)
 );
+
+-- 8회차: 기업 뉴스 일별 통계 (기존 DB에는 migrations/003_news_stat_daily.sql로 적용)
+CREATE TABLE IF NOT EXISTS news_stat_daily (
+    id              BIGSERIAL PRIMARY KEY,
+    stat_date       DATE NOT NULL,               -- 집계 날짜(KST), collected_at 기준
+    company_id      INTEGER REFERENCES company(id),  -- NULL = 그날 전체 합계 행
+    article_count   INTEGER NOT NULL CHECK (article_count >= 0),
+    category_counts JSONB NOT NULL DEFAULT '{}',
+    top_keywords    JSONB NOT NULL DEFAULT '[]',
+    top_skills      JSONB NOT NULL DEFAULT '[]',
+    computed_at     TIMESTAMPTZ NOT NULL,
+    CONSTRAINT uq_news_stat_daily_date_company UNIQUE NULLS NOT DISTINCT (stat_date, company_id)
+);
+
+CREATE INDEX IF NOT EXISTS ix_news_stat_daily_company_date
+    ON news_stat_daily (company_id, stat_date);
