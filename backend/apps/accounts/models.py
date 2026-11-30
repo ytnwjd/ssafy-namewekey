@@ -27,6 +27,7 @@ class Classroom(TimeStampedModel):
         ]
 
     def __str__(self):
+        """admin 등에서 반 이름으로 보여 준다."""
         return self.name
 
 
@@ -104,6 +105,7 @@ class User(AbstractUser, TimeStampedModel):
         ]
 
     def __str__(self):
+        """admin 등에서 실명과 이메일로 보여 준다."""
         return f"{self.name} <{self.email}>"
 
     def get_full_name(self):
