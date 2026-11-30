@@ -42,6 +42,10 @@ Project wekey {
   - FK 삭제: 하위 데이터 cascade / 탈퇴 후 남기는 공용 기록 set null / 기준 데이터 restrict(기본)
   - 삭제 표시가 필요한 것만 deleted_at (위키 문서, 자료 글, 채팅 메시지), 관리자 숨김은 is_hidden
 
+  ## DB 범위 (11/30 결정)
+  - 이 ERD는 서비스 DB. 기존 뉴스 DB(data/postgres)와 따로 만들고 스키마는 Django 마이그레이션이 관리
+  - 뉴스 파이프라인 · 8회차 배치는 이전할 때까지 기존 뉴스 DB(SERIAL id, collected_at)를 그대로 씀
+
   ## 반(class) 범위
   - 반마다 나뉘는 데이터에 class_id 직접 둠 (위키 문서, 채팅방, 자료 글, 신고, 공지)
   - 기업 위키 문서는 모든 반 공용이라 class_id null
@@ -75,10 +79,10 @@ TableGroup accounts [color: #5A6540] {
 
 Table class [headercolor: #5A6540] {
   id bigint [pk, increment]
-  name varchar(50) [not null, unique, note: '화면에 보이는 반 이름. 예: 14기 서울 1반']
-  cohort smallint [not null, note: '기수. 예: 14']
-  region varchar(20) [not null, note: '캠퍼스. 예: 서울']
-  class_number smallint [not null, note: '반 번호. 예: 1']
+  name varchar(50) [not null, unique, note: '화면에 보이는 반 이름. 예: 16기 대전 5반']
+  cohort smallint [not null, note: '기수. 예: 16']
+  region varchar(20) [not null, note: '캠퍼스. 예: 대전']
+  class_number smallint [not null, note: '반 번호. 예: 5']
   is_active boolean [not null, default: true, note: 'false면 가입 화면의 반 선택에서 숨김 (지난 기수)']
   created_at timestamptz [not null]
   updated_at timestamptz [not null]
@@ -89,6 +93,7 @@ Table class [headercolor: #5A6540] {
 
   Note: '''
   반. 반마다 나뉘는 데이터(위키 문서, 채팅방, 자료 글, 신고, 공지)가 class_id로 가리킴.
+  초기 시드는 16기 대전 5반 하나 (cohort 16, region 대전, class_number 5, 11/30 결정).
   루트 관리자가 반 관리 화면에서 만듦. 반장은 user.role로 표시하므로 여기에 두지 않음.
   Django: 테이블 이름은 class지만 class는 파이썬 예약어라 모델은 Classroom,
   FK 필드는 classroom = ForeignKey(Classroom, db_column='class_id')로 컬럼 이름을 맞춤.
@@ -213,7 +218,8 @@ Table company [headercolor: #F8910C] {
   기업. 뉴스 · 기업 위키 · 채용 공고가 모두 이 테이블을 가리킴.
   인덱스: aliases에 GIN 인덱스 ix_company_aliases (별칭으로 기업 찾기). DBML 인덱스 타입이 GIN을 지원하지 않아 마이그레이션에서 만듦.
   기존 뉴스 DB의 company(id, name unique, aliases)를 확장한 것이라 테이블 이름 · 컬럼 이름을 그대로 유지.
-  (기존 id는 SERIAL(integer) → 서비스 DB에서 bigint로 만들고 뉴스 파이프라인 쪽 FK 타입도 맞춤)
+  서비스 DB는 기존 뉴스 DB와 따로 만들고 Django가 스키마를 관리 (11/30 결정). 뉴스 파이프라인은 나중에 이전하고,
+  그때 기존 SERIAL(integer) id를 bigint로 바꾸고 뉴스 쪽 FK 타입 · 계약 문서 · 코드도 맞춤.
   승인된 사용자 누구나 추가 · 바로 공개. 관리자는 숨기기(is_hidden) · 합치기.
   합치기 = 남길 기업으로 FK를 모두 옮기고, 지울 기업의 이름 · 별칭을 남길 기업 aliases에 더한 뒤 지울 기업 행 삭제.
   사람인 공고의 기업이 여기 없으면 공고에 company_name_raw만 저장했다가, 기업이 추가되면 다음 배치 때 연결.
@@ -360,6 +366,7 @@ Table wiki_section [headercolor: #2E86AB] {
   sort_order smallint [not null, default: 0, note: '문서 안 표시 순서']
   edit_scope varchar(20) [not null, note: 'owner(주인만) / class(같은 반 누구나) / all(승인된 사용자 누구나). 개인 위키 기본 class (취준 현황처럼 본인만 쓰는 섹션은 owner, 주인이 섹션마다 바꿀 수 있음), 기업 위키는 all. 서버에서 검사']
   version integer [not null, default: 1, note: '저장할 때마다 +1. 동시에 고치면 늦게 저장한 쪽에 충돌 안내 (화면이 가진 version과 다르면 거절)']
+  is_hidden boolean [not null, default: false, note: '관리자가 신고 처리로 숨김. 본문 대신 "숨긴 섹션" 표시. 숨기면 ES 문서에서 이 섹션을 뺌']
   last_edited_by_id bigint [null, note: '마지막으로 고친 사람. 아래 Ref에서 set null']
   created_at timestamptz [not null]
   updated_at timestamptz [not null]
@@ -439,7 +446,7 @@ Table chat_room [headercolor: #8E44AD] {
   id bigint [pk, increment]
   class_id bigint [not null, ref: > class.id, note: '채팅방은 반별 (기업방 · 주제방 포함). 삭제 규칙 restrict']
   room_type varchar(20) [not null, note: 'all(반 전체방) / company(기업방) / topic(주제방)']
-  name varchar(50) [not null, note: '예: 14기 서울 1반 전체, 카카오, 코테 스터디']
+  name varchar(50) [not null, note: '예: 16기 대전 5반 전체, 카카오, 코테 스터디']
   description varchar(200) [not null, default: '']
   company_id bigint [null, ref: > company.id, note: '기업방일 때만. 반마다 기업방 1개. 삭제 규칙 restrict']
   is_default boolean [not null, default: false, note: 'true면 가입 승인 때 자동 참여 (반 전체방)']
@@ -484,6 +491,7 @@ Table chat_message [headercolor: #8E44AD] {
   sender_id bigint [null, note: '보낸 사람. 탈퇴하면 null → "탈퇴한 사용자". system 메시지도 null. 아래 Ref에서 set null']
   message_type varchar(20) [not null, default: 'text', note: 'text(일반) / system(입장 안내 등 서버가 만든 메시지)']
   content text [not null, note: '본문. 저장 전에 금칙어 필터 통과']
+  is_hidden boolean [not null, default: false, note: '관리자가 신고 처리로 숨김. 본문 대신 "숨긴 메시지" 표시']
   deleted_at timestamptz [null, note: '보낸 사람이 지우면 시각만 기록하고 화면에 "삭제된 메시지"로 표시']
   created_at timestamptz [not null]
 
