@@ -1,0 +1,43 @@
+{
+  "name": "wekey-frontend",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "dependencies": {
+    "@lucide/vue": "^1.84.0",
+    "@primeuix/themes": "^2.0.3",
+    "axios": "^1.21.1",
+    "chart.js": "^4.6.2",
+    "humps": "^2.0.1",
+    "md-editor-v3": "^7.1.2",
+    "pinia": "^4.1.0",
+    "primevue": "^4.5.5",
+    "vue": "^3.5.46",
+    "vue-chartjs": "^5.3.7",
+    "vue-router": "^5.5.3"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@vitejs/plugin-vue": "^6.0.11",
+    "eslint": "^10.16.0",
+    "eslint-config-prettier": "^10.1.9",
+    "eslint-plugin-vue": "^10.12.1",
+    "globals": "^17.14.0",
+    "prettier": "^3.10.1",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  }
+}
