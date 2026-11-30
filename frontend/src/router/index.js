@@ -1,4 +1,15 @@
-import { createRouter, createWebHistory } from 'vue-router'
+import {
+  createRouter,
+  createWebHistory,
+  isNavigationFailure,
+  NavigationFailureType,
+} from 'vue-router'
+
+import { clearPageError, showPageError } from '@/utils/pageError'
+import ErrorView from '@/views/error/ErrorView.vue'
+
+const SERVICE_NAME = '남의 WeKey'
+const comingSoon = () => import('@/views/common/ComingSoonView.vue')
 
 const router = createRouter({
   history: createWebHistory(),
@@ -7,8 +18,39 @@ const router = createRouter({
       path: '/',
       name: 'main',
       component: () => import('@/views/main/MainView.vue'),
+      meta: { title: '홈' },
+    },
+    { path: '/wiki', name: 'wiki', component: comingSoon, meta: { title: '위키' } },
+    { path: '/trends', name: 'trends', component: comingSoon, meta: { title: '트렌드' } },
+    { path: '/jobs', name: 'jobs', component: comingSoon, meta: { title: '채용' } },
+    { path: '/posts', name: 'posts', component: comingSoon, meta: { title: '자료 공유' } },
+    { path: '/chat', name: 'chat', component: comingSoon, meta: { title: '채팅' } },
+    { path: '/companies', name: 'companies', component: comingSoon, meta: { title: '기업 위키' } },
+    {
+      path: '/:pathMatch(.*)*',
+      name: 'not-found',
+      // 에러 화면은 연결이 끊겨도 보여야 하므로 나눠서 불러오지 않는다.
+      component: ErrorView,
+      meta: { title: '페이지를 찾을 수 없어요' },
     },
   ],
+})
+
+router.afterEach((to, from, failure) => {
+  const isDuplicated = isNavigationFailure(failure, NavigationFailureType.duplicated)
+
+  if (failure && !isDuplicated) {
+    return
+  }
+
+  clearPageError()
+  document.title = `${to.meta.title} | ${SERVICE_NAME}`
+})
+
+// 화면 파일을 불러오지 못한 경우 (연결 끊김, 새 버전 배포)
+router.onError((error, to) => {
+  console.error(error)
+  showPageError(error, { retryPath: to.fullPath })
 })
 
 export default router
