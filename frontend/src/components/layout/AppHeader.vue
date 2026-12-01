@@ -38,6 +38,14 @@ const userInitial = computed(() => userName.value[1] ?? userName.value[0])
     </nav>
 
     <div v-if="userName" class="user">
+      <RouterLink
+        v-if="auth.isAdmin"
+        :to="{ name: 'admin-signup-requests' }"
+        class="menu-item"
+        :class="{ 'is-active': isActiveMenu('/admin', route.path) }"
+      >
+        관리자
+      </RouterLink>
       <span class="avatar" aria-hidden="true">{{ userInitial }}</span>
       <span class="user-name">{{ userName }}</span>
       <Button
@@ -159,6 +167,21 @@ const userInitial = computed(() => userName.value[1] ?? userName.value[0])
 
   .menu-item {
     padding: 12px 0;
+  }
+}
+
+/* 휴대폰: 관리자 링크가 있어도 한 줄에 들어가게 한다 */
+@media (max-width: 480px) {
+  .header {
+    gap: 8px;
+  }
+
+  .avatar {
+    display: none;
+  }
+
+  .user-name {
+    max-width: 64px;
   }
 }
 </style>
