@@ -6,6 +6,7 @@ from .base import *
 
 
 def _require(name):
+    """필수 환경 변수를 읽는다. 비어 있으면 시작하지 않는다."""
     value = env(name, default="")
     if not value:
         raise ImproperlyConfigured(f"운영 환경 변수 {name}이(가) 비어 있습니다.")
