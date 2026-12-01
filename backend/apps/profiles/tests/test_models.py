@@ -1,9 +1,13 @@
 """프로필 모델의 PostgreSQL 스키마와 저장 계약."""
 
+from importlib import import_module
+
 import pytest
+from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, connection, transaction
-from django.db.migrations.executor import MigrationExecutor
+from django.db.migrations import RunPython
+from django.db.migrations.recorder import MigrationRecorder
 from django.db.models import BigAutoField, RestrictedError
 from django.utils import timezone
 
@@ -205,17 +209,37 @@ def test_seed_roles():
 
 
 def test_seed_reapplication_preserves_existing_rows(role):
-    schema = ("profiles", "0001_initial")
-    seeds = ("profiles", "0002_seed_job_roles")
-    before = dict(JobRole.objects.values_list("slug", "pk"))
-    MigrationExecutor(connection).migrate([schema])
-    assert dict(JobRole.objects.values_list("slug", "pk")) == before
-    role.name = "기존 이름"
-    role.save(update_fields=["name"])
-    MigrationExecutor(connection).migrate([seeds])
-    assert dict(JobRole.objects.values_list("slug", "pk")) == before
-    role.refresh_from_db()
-    assert role.name == "기존 이름"
+    seed_migration = import_module("apps.profiles.migrations.0002_seed_job_roles")
+    assert seed_migration.Migration.operations[0].reverse_code is RunPython.noop
+    schema_editor = connection.schema_editor()
+    recorder = MigrationRecorder(connection)
+    applied_before = set(recorder.applied_migrations())
+    roles = JobRole.objects.using(connection.alias)
+    existing_values = {"name": "Custom backend", "sort_order": 99, "saramin_codes": ["custom"]}
+    roles.filter(pk=role.pk).update(**existing_values)
+    roles.filter(slug="devops").delete()
+    existing_pks = dict(roles.values_list("slug", "pk"))
+    assert len(existing_pks) == 5
+
+    seed_migration.seed_job_roles(apps, schema_editor)
+
+    first_pks = dict(roles.values_list("slug", "pk"))
+    assert roles.count() == 6
+    assert set(first_pks) == {slug for slug, *_ in SEEDS}
+    assert {slug: first_pks[slug] for slug in existing_pks} == existing_pks
+    assert roles.filter(slug="devops").values_list("name", "sort_order", "saramin_codes").get() == (
+        "DevOps",
+        6,
+        [],
+    )
+    assert roles.values(*existing_values).get(pk=role.pk) == existing_values
+
+    seed_migration.seed_job_roles(apps, schema_editor)
+
+    assert roles.count() == 6
+    assert dict(roles.values_list("slug", "pk")) == first_pks
+    assert roles.values(*existing_values).get(pk=role.pk) == existing_values
+    assert set(recorder.applied_migrations()) == applied_before
 
 
 @pytest.mark.parametrize("level", [0, 1, 2])
