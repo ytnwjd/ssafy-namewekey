@@ -23,6 +23,11 @@ from apps.accounts.serializers import (
     LoginResponseSerializer,
     MeSerializer,
 )
+from apps.accounts.signup import (
+    SignupFormSerializer,
+    SignupResultSerializer,
+    create_pending_user,
+)
 from apps.common.exceptions import BusinessError
 
 NO_STORE = {"Cache-Control": "no-store"}
@@ -119,6 +124,26 @@ class AuthStatusView(APIView):
     def get(self, request):
         """승인 상태와 거절 사유를 돌려준다."""
         return Response(AuthStatusSerializer(request.user).data)
+
+
+class SignupView(PublicAPIView):
+    """회원가입. 승인 대기 상태로 만들고 로그인은 하지 않는다."""
+
+    parser_classes = [JSONParser]
+
+    @extend_schema(
+        request=SignupFormSerializer,
+        responses={
+            201: SignupResultSerializer,
+            409: OpenApiResponse(description="이미 가입한 이메일 (EMAIL_DUPLICATED)"),
+        },
+    )
+    def post(self, request):
+        """입력값을 검증하고 가입을 신청한다."""
+        serializer = SignupFormSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = create_pending_user(serializer.validated_data)
+        return Response(SignupResultSerializer(user).data, status=201)
 
 
 class EmailCheckView(PublicAPIView):
