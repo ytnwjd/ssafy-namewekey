@@ -146,6 +146,13 @@ async function requestNewToken() {
   return token
 }
 
+/** 토큰 쿠키를 바꾸는 요청을 한 번에 하나만 보낸다. 다른 탭의 요청도 기다린다. */
+export async function withTokenLock(request) {
+  const locks = globalThis.navigator?.locks
+
+  return locks ? locks.request(REFRESH_LOCK, request) : request()
+}
+
 let refreshing = null
 
 /**
@@ -154,10 +161,7 @@ let refreshing = null
  */
 export function refreshAccessToken() {
   if (!refreshing) {
-    const locks = globalThis.navigator?.locks
-    const request = locks ? locks.request(REFRESH_LOCK, requestNewToken) : requestNewToken()
-
-    refreshing = request.finally(() => {
+    refreshing = withTokenLock(requestNewToken).finally(() => {
       refreshing = null
     })
   }

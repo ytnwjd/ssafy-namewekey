@@ -5,6 +5,8 @@ import {
   NavigationFailureType,
 } from 'vue-router'
 
+import { ACCESS, createAuthGuard } from '@/router/guard'
+import { useAuthStore } from '@/stores/auth'
 import { clearPageError, showPageError } from '@/utils/pageError'
 import ErrorView from '@/views/error/ErrorView.vue'
 
@@ -27,14 +29,34 @@ const router = createRouter({
     { path: '/chat', name: 'chat', component: comingSoon, meta: { title: '채팅' } },
     { path: '/companies', name: 'companies', component: comingSoon, meta: { title: '기업 위키' } },
     {
+      path: '/login',
+      name: 'login',
+      component: () => import('@/views/auth/LoginView.vue'),
+      meta: { title: '로그인', layout: 'blank', access: ACCESS.GUEST },
+    },
+    {
+      path: '/signup',
+      name: 'signup',
+      component: comingSoon,
+      meta: { title: '회원가입', access: ACCESS.GUEST },
+    },
+    {
+      path: '/pending',
+      name: 'pending',
+      component: () => import('@/views/auth/PendingView.vue'),
+      meta: { title: '가입 승인', access: ACCESS.UNAPPROVED },
+    },
+    {
       path: '/:pathMatch(.*)*',
       name: 'not-found',
       // 에러 화면은 연결이 끊겨도 보여야 하므로 나눠서 불러오지 않는다.
       component: ErrorView,
-      meta: { title: '페이지를 찾을 수 없어요' },
+      meta: { title: '페이지를 찾을 수 없어요', access: ACCESS.PUBLIC },
     },
   ],
 })
+
+router.beforeEach(createAuthGuard(useAuthStore))
 
 router.afterEach((to, from, failure) => {
   const isDuplicated = isNavigationFailure(failure, NavigationFailureType.duplicated)

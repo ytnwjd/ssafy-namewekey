@@ -15,3 +15,4 @@ npm run build
 - 로그인처럼 401이 토큰 만료가 아닌 요청에는 `{ skipAuth: true }`를 준다.
 - `FormData`의 키는 변환되지 않으므로 snake_case로 직접 넣는다.
 - 색 · 글꼴은 `src/assets/styles/tokens.css`의 변수만 쓴다.
+- 라우트는 승인된 사용자만 볼 수 있는 것이 기본이다. 다르면 `meta.access`에 `ACCESS`(`src/router/guard.js`)를 준다.
