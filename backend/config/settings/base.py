@@ -81,10 +81,12 @@ DATABASES = {
 }
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
+REDIS_URL = env("REDIS_URL", default="redis://localhost:6379/0")
+
 CHANNEL_LAYERS = {
     "default": {
         "BACKEND": "channels_redis.core.RedisChannelLayer",
-        "CONFIG": {"hosts": [env("REDIS_URL", default="redis://localhost:6379/0")]},
+        "CONFIG": {"hosts": [REDIS_URL]},
     }
 }
 
@@ -129,6 +131,9 @@ SIMPLE_JWT = {
     "BLACKLIST_AFTER_ROTATION": True,
     "UPDATE_LAST_LOGIN": True,
 }
+
+# 개발은 http라 끈다. 운영에서 켠다
+REFRESH_COOKIE_SECURE = False
 
 SPECTACULAR_SETTINGS = {
     "TITLE": "남의 WeKey API",
