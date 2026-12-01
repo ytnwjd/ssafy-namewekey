@@ -16,6 +16,8 @@ export const useAuthStore = defineStore('auth', () => {
 
   const isLoggedIn = computed(() => accessToken.value !== null && user.value !== null)
   const isApproved = computed(() => isLoggedIn.value && user.value.status === 'approved')
+  const isRoot = computed(() => isApproved.value && user.value.role === 'root')
+  const isAdmin = computed(() => isRoot.value || (isApproved.value && user.value.role === 'leader'))
 
   function setAccessToken(token) {
     accessToken.value = token
@@ -122,6 +124,8 @@ export const useAuthStore = defineStore('auth', () => {
     isExpired,
     isLoggedIn,
     isApproved,
+    isRoot,
+    isAdmin,
     setAccessToken,
     setUser,
     clear,

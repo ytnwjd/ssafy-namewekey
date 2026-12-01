@@ -2,12 +2,18 @@ import { toSafePath } from '@/utils/redirect'
 
 /**
  * 라우트의 meta.access. 없으면 승인된 사용자만 볼 수 있다.
- * public: 누구나, guest: 로그인 전, unapproved: 로그인했지만 승인 전
+ * public: 누구나, guest: 로그인 전, unapproved: 로그인했지만 승인 전, admin: 반장 · 루트
  */
 export const ACCESS = {
   PUBLIC: 'public',
   GUEST: 'guest',
   UNAPPROVED: 'unapproved',
+  ADMIN: 'admin',
+}
+
+/** 로그인해야 볼 수 있는 화면인지. */
+export function needsLogin(access) {
+  return access !== ACCESS.PUBLIC && access !== ACCESS.GUEST
 }
 
 /** 로그인 화면 위치. 홈이 아니면 로그인한 뒤 돌아올 주소를 붙인다. */
@@ -35,6 +41,10 @@ export function resolveAccess(to, auth) {
     return toSafePath(to.query.redirect)
   }
 
+  if (access === ACCESS.ADMIN) {
+    return auth.isAdmin ? true : { name: 'main' }
+  }
+
   return access === ACCESS.UNAPPROVED ? { name: 'main' } : true
 }
 
@@ -47,7 +57,7 @@ export function createAuthGuard(getAuth) {
       await auth.restore()
     } catch (error) {
       // 로그인 화면은 서버 상태를 몰라도 보여준다. 그 밖에는 에러 화면으로 간다.
-      if (!to.meta.access || to.meta.access === ACCESS.UNAPPROVED) {
+      if (needsLogin(to.meta.access)) {
         throw error
       }
     }
