@@ -47,6 +47,12 @@ const router = createRouter({
       meta: { title: '가입 승인', access: ACCESS.UNAPPROVED },
     },
     {
+      path: '/admin/signup-requests',
+      name: 'admin-signup-requests',
+      component: () => import('@/views/admin/SignupRequestsView.vue'),
+      meta: { title: '가입 승인 관리', access: ACCESS.ADMIN },
+    },
+    {
       path: '/:pathMatch(.*)*',
       name: 'not-found',
       // 에러 화면은 연결이 끊겨도 보여야 하므로 나눠서 불러오지 않는다.

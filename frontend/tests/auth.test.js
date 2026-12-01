@@ -266,6 +266,22 @@ describe('만료와 승인 상태', () => {
   })
 })
 
+describe('역할', () => {
+  it.each([
+    ['root', 'approved', true, true],
+    ['leader', 'approved', false, true],
+    ['member', 'approved', false, false],
+    ['root', 'pending', false, false],
+    ['leader', 'rejected', false, false],
+  ])('%s (%s): 루트 %s, 관리자 %s', (role, status, isRoot, isAdmin) => {
+    auth.setAccessToken('a')
+    auth.setUser({ ...USER, role, status })
+
+    expect(auth.isRoot).toBe(isRoot)
+    expect(auth.isAdmin).toBe(isAdmin)
+  })
+})
+
 describe('탭 동기화', () => {
   const login = { [LOGIN]: () => ok({ access: 'a', user: USER }) }
 

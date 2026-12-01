@@ -7,7 +7,7 @@ import '@/assets/styles/tokens.css'
 import '@/assets/styles/base.css'
 import installPrimeVue from '@/plugins/primevue'
 import router from '@/router'
-import { ACCESS, toLogin } from '@/router/guard'
+import { needsLogin, toLogin } from '@/router/guard'
 import { useAuthStore } from '@/stores/auth'
 import { listenAuth } from '@/utils/authSync'
 import { isPageBreaking, showPageError } from '@/utils/pageError'
@@ -39,10 +39,8 @@ async function bootstrap() {
       auth.expire()
 
       // 첫 화면을 정하는 중이면 라우터 가드가 보낸다.
-      if (auth.isReady && !currentRoute.value.meta.access) {
+      if (auth.isReady && needsLogin(currentRoute.value.meta.access)) {
         router.push(toLogin(currentRoute.value.fullPath))
-      } else if (currentRoute.value.meta.access === ACCESS.UNAPPROVED) {
-        router.push({ name: 'login' })
       }
     },
   })
@@ -59,7 +57,7 @@ async function bootstrap() {
 
       auth.leave()
 
-      if (auth.isReady && (!access || access === ACCESS.UNAPPROVED)) {
+      if (auth.isReady && needsLogin(access)) {
         router.push({ name: 'login' })
       }
     },
