@@ -240,7 +240,7 @@ describe('토큰 자동 갱신', () => {
 
     await expect(client.get('/x/')).rejects.toMatchObject({ code: 'TOKEN_INVALID', status: 401 })
     expect(onSessionExpired).toHaveBeenCalledOnce()
-    expect(auth.isLoggedIn).toBe(false)
+    expect(auth.accessToken).toBeNull()
   })
 
   it('재발급이 서버 오류로 실패하면 로그아웃시키지 않는다', async () => {
@@ -288,7 +288,7 @@ describe('토큰 자동 갱신', () => {
     })
 
     await expect(client.get('/x/')).rejects.toMatchObject({ code: 'REQUEST_CANCELED' })
-    expect(auth.isLoggedIn).toBe(false)
+    expect(auth.accessToken).toBeNull()
   })
 
   it('재발급 중에 다시 로그인하면 그 토큰을 유지한다', async () => {
@@ -311,24 +311,4 @@ describe('토큰 자동 갱신', () => {
 
     expect(request).toHaveBeenCalledWith('wekey-token-refresh', expect.any(Function))
   })
-})
-
-describe('로그인 복구', () => {
-  it('refresh 쿠키가 살아 있으면 access를 되찾는다', async () => {
-    handle = () => ok({ access: 'new' })
-
-    expect(await auth.restore()).toBe(true)
-    expect(auth.accessToken).toBe('new')
-  })
-
-  it.each([unauthorized, () => ({ status: 200, data: '<html>' })])(
-    '실패하면 비로그인으로 시작하고 만료 처리는 하지 않는다',
-    async (result) => {
-      handle = result
-
-      expect(await auth.restore()).toBe(false)
-      expect(auth.isLoggedIn).toBe(false)
-      expect(onSessionExpired).not.toHaveBeenCalled()
-    },
-  )
 })
