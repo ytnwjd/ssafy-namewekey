@@ -14,6 +14,7 @@ ERROR_SCHEMA = {
     },
     "required": ["code", "message", "data"],
 }
+ERROR_CONTENT = {JSON: {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}
 ERROR_RESPONSES = {
     "400": "입력 검증 실패 (VALIDATION_ERROR)",
     "401": "토큰 없음 · 만료 (TOKEN_INVALID)",
@@ -72,14 +73,15 @@ def wrap_responses(result, generator, request, public):
             for status, response in responses.items():
                 if status.startswith("2"):
                     _wrap_success(response)
+                else:
+                    # view가 설명만 적은 에러에도 공통 에러 형식을 넣는다
+                    response.setdefault("content", ERROR_CONTENT)
             for status in _error_statuses(path, operation):
                 responses.setdefault(
                     status,
                     {
                         "description": ERROR_RESPONSES[status],
-                        "content": {
-                            JSON: {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}
-                        },
+                        "content": ERROR_CONTENT,
                     },
                 )
     return result
