@@ -1,13 +1,16 @@
 <script setup>
+import Button from 'primevue/button'
 import { computed } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 
 import logoUrl from '@/assets/images/logo-header.png'
+import { useLogout } from '@/composables/useLogout'
 import { useAuthStore } from '@/stores/auth'
 import { isActiveMenu, MENU_ITEMS } from '@/utils/menu'
 
 const route = useRoute()
 const auth = useAuthStore()
+const { isLoggingOut, logout } = useLogout()
 
 const userName = computed(() => auth.user?.name ?? '')
 // 성을 뺀 이름의 첫 글자. 한 글자 이름이면 그대로 쓴다.
@@ -22,7 +25,7 @@ const userInitial = computed(() => userName.value[1] ?? userName.value[0])
       <span>남의 WeKey</span>
     </RouterLink>
 
-    <nav class="menu" aria-label="주 메뉴">
+    <nav v-if="auth.isApproved" class="menu" aria-label="주 메뉴">
       <RouterLink
         v-for="item in MENU_ITEMS"
         :key="item.path"
@@ -36,7 +39,15 @@ const userInitial = computed(() => userName.value[1] ?? userName.value[0])
 
     <div v-if="userName" class="user">
       <span class="avatar" aria-hidden="true">{{ userInitial }}</span>
-      <span>{{ userName }}</span>
+      <span class="user-name">{{ userName }}</span>
+      <Button
+        label="로그아웃"
+        severity="secondary"
+        variant="text"
+        size="small"
+        :loading="isLoggingOut"
+        @click="logout"
+      />
     </div>
   </header>
 </template>
@@ -102,6 +113,8 @@ const userInitial = computed(() => userName.value[1] ?? userName.value[0])
 
 .user {
   display: flex;
+  min-width: 0;
+  margin-left: auto;
   align-items: center;
   gap: 8px;
   font-size: 14px;
@@ -110,7 +123,14 @@ const userInitial = computed(() => userName.value[1] ?? userName.value[0])
   white-space: nowrap;
 }
 
+.user-name {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .avatar {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
