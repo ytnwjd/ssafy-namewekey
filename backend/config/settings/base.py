@@ -99,7 +99,7 @@ AUTH_PASSWORD_VALIDATORS = [
         "CommonPasswordValidator",
         "NumericPasswordValidator",
     )
-]
+] + [{"NAME": "apps.accounts.validators.LetterAndNumberValidator"}]
 
 # 저장은 UTC, API 응답은 +09:00
 LANGUAGE_CODE = "ko-kr"
