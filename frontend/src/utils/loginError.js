@@ -1,11 +1,22 @@
 const EMAIL_PATTERN = /^\S+@\S+\.\S+$/
 
+/** 이메일 형식 안내 문구. 문제가 없으면 빈 문자열. */
+export function emailError(email) {
+  const value = email.trim()
+
+  if (EMAIL_PATTERN.test(value)) {
+    return ''
+  }
+
+  return value ? '이메일 형식을 확인해 주세요.' : '이메일을 입력해 주세요.'
+}
+
 /** 로그인 입력을 확인해 칸별 안내 문구를 돌려준다. 문제가 없으면 빈 객체. */
 export function validateLogin({ email, password }) {
   const errors = {}
 
-  if (!EMAIL_PATTERN.test(email.trim())) {
-    errors.email = email.trim() ? '이메일 형식을 확인해 주세요.' : '이메일을 입력해 주세요.'
+  if (emailError(email)) {
+    errors.email = emailError(email)
   }
 
   if (!password) {
