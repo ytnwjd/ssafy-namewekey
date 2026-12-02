@@ -49,3 +49,13 @@ export function fetchAuthStatus() {
 export function fetchMe() {
   return client.get('/users/me/', { timeout: TIMEOUT_MS })
 }
+
+/** 가입에 쓸 수 있는 이메일인지. 이메일이 주소에 남지 않게 POST로 보낸다. */
+export function checkEmail(email) {
+  return client.post('/auth/email-check/', { email }, { skipAuth: true })
+}
+
+/** 회원가입 신청. 승인 대기로 만들어지고 로그인 토큰은 주지 않는다. */
+export function signup(form) {
+  return client.post('/auth/signup/', form, { skipAuth: true, timeout: TIMEOUT_MS })
+}
