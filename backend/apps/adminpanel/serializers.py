@@ -4,6 +4,7 @@ from rest_framework import serializers
 
 from apps.accounts.models import User
 from apps.accounts.serializers import ClassBriefSerializer
+from apps.feedback.models import Feedback
 
 
 class SignupRequestSerializer(serializers.ModelSerializer):
@@ -46,3 +47,60 @@ class SignupDecisionResponseSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ["id", "status", "reviewed_at"]
+
+
+class UserBriefSerializer(serializers.ModelSerializer):
+    """피드백을 보낸 사람 · 확인한 관리자. 탈퇴했으면 null."""
+
+    class Meta:
+        model = User
+        fields = ["id", "name"]
+
+
+class FeedbackAdminSerializer(serializers.ModelSerializer):
+    """피드백 관리 목록의 한 줄. 상태 변경 응답도 같은 모양이다."""
+
+    user = UserBriefSerializer(read_only=True, allow_null=True)
+    handled_by = UserBriefSerializer(read_only=True, allow_null=True)
+    has_screenshot = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Feedback
+        fields = [
+            "id",
+            "category",
+            "page_path",
+            "content",
+            "has_screenshot",
+            "status",
+            "admin_memo",
+            "user",
+            "handled_by",
+            "created_at",
+            "updated_at",
+        ]
+
+    def get_fields(self):
+        """class는 파이썬 예약어라 여기서 추가한다. 반이 없으면 null."""
+        fields = super().get_fields()
+        fields["class"] = ClassBriefSerializer(source="classroom", read_only=True, allow_null=True)
+        return fields
+
+    def get_has_screenshot(self, feedback) -> bool:
+        """스크린샷 파일이 있는지. 파일은 스크린샷 API로 받는다."""
+        return bool(feedback.screenshot)
+
+
+class FeedbackUpdateSerializer(serializers.ModelSerializer):
+    """피드백 처리 상태 · 메모 변경. 보낸 값만 바꾼다."""
+
+    class Meta:
+        model = Feedback
+        fields = ["status", "admin_memo"]
+        extra_kwargs = {"status": {"required": False}, "admin_memo": {"required": False}}
+
+    def validate(self, attrs):
+        """바꿀 값이 하나도 없으면 400."""
+        if not attrs:
+            raise serializers.ValidationError("바꿀 상태나 메모를 보내 주세요.")
+        return attrs

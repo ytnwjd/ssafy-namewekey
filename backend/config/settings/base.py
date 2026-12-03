@@ -140,6 +140,13 @@ SPECTACULAR_SETTINGS = {
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
     "SCHEMA_PATH_PREFIX": r"/api/v1",  # 다음 경로(auth, wiki 등)를 태그로 쓴다
+    # 필드 이름이 같은 선택지(status 등)는 모델별 이름을 붙인다
+    "ENUM_NAME_OVERRIDES": {
+        "UserStatusEnum": [("pending", "승인 대기"), ("approved", "승인"), ("rejected", "거절")],
+        "FeedbackStatusEnum": [("new", "새로 옴"), ("checked", "확인함"), ("done", "반영함")],
+        # 스킬 category와 겹치지 않게 미리 이름을 정한다
+        "FeedbackCategoryEnum": [("bug", "버그"), ("inconvenience", "불편"), ("idea", "제안")],
+    },
     "POSTPROCESSING_HOOKS": [
         "drf_spectacular.hooks.postprocess_schema_enums",
         "apps.common.schema.wrap_responses",
