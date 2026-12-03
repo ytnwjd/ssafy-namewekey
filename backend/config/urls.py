@@ -14,6 +14,7 @@ urlpatterns = [
     path("api/v1/", include("apps.accounts.urls")),
     path("api/v1/", include("apps.adminpanel.urls")),
     path("api/v1/", include("apps.profiles.urls")),
+    path("api/v1/", include("apps.feedback.urls")),
     # 항상 마지막에 둔다. 등록되지 않은 API도 공통 에러 형식으로 응답한다
     re_path(r"^api/(?:.*/)?$", api_not_found),
 ]
