@@ -7,6 +7,7 @@ import { useToast } from 'primevue/usetoast'
 import { computed, onMounted, ref } from 'vue'
 
 import { fetchClasses } from '@/api/classes'
+import AdminTabs from '@/components/admin/AdminTabs.vue'
 import SignupDecisionDialog from '@/components/admin/SignupDecisionDialog.vue'
 import { PAGE_SIZE, useSignupRequests } from '@/composables/useSignupRequests'
 import { useAuthStore } from '@/stores/auth'
@@ -91,6 +92,8 @@ onMounted(() => {
 
 <template>
   <section class="page">
+    <AdminTabs />
+
     <div class="heading">
       <div>
         <h1>가입 승인</h1>

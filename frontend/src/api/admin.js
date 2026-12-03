@@ -17,3 +17,20 @@ export function rejectSignup(id, rejectedReason) {
     rejectedReason,
   })
 }
+
+/** 피드백 목록. status · classId가 없으면 전체. 루트만. */
+export function fetchFeedbacks({ status, classId, page }) {
+  return client.get('/admin/feedback/', {
+    params: { status: status ?? undefined, classId: classId ?? undefined, page },
+  })
+}
+
+/** 피드백 처리 상태 · 메모 변경. 보낸 값만 바뀐다. */
+export function updateFeedback(id, { status, adminMemo }) {
+  return client.patch(`/admin/feedback/${id}/`, { status, adminMemo })
+}
+
+/** 피드백 스크린샷 파일. 토큰이 필요해 img 주소 대신 Blob으로 받는다. */
+export function fetchFeedbackScreenshot(id, { signal } = {}) {
+  return client.get(`/admin/feedback/${id}/screenshot/`, { responseType: 'blob', signal })
+}
