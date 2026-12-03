@@ -70,7 +70,7 @@ class Feedback(TimeStampedModel):
         indexes = [
             models.Index(fields=["status", "created_at"], name="ix_feedback_status_created"),
         ]
-        
+
         # 정해진 값만 저장되게 DB에서도 막는다
         constraints = [
             models.CheckConstraint(
