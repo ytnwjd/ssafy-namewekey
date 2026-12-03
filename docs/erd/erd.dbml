@@ -321,6 +321,7 @@ Table user_interest_company [headercolor: #7A9A3A] {
 // 4. wiki · 문서(개인 · 기업 공용), 섹션, 편집 이력, 금칙어
 // - 문서 doc_type (personal / company), 기업 위키는 class_id null
 // - 섹션 edit_scope (owner / class / all)
+// - 기본 섹션은 template_key로 구분, 하위 섹션은 parent_id (한 단계까지)
 // - 편집 이력은 섹션 전체를 매번 저장
 // - view_count 컬럼, deleted_at, is_hidden
 // =============================================
@@ -361,9 +362,11 @@ Table wiki_document [headercolor: #2E86AB] {
 Table wiki_section [headercolor: #2E86AB] {
   id bigint [pk, increment]
   document_id bigint [not null, note: '아래 Ref에서 cascade']
-  heading varchar(100) [not null, note: '섹션 제목. 예: 소개, 보유 기술, 면접 후기']
+  parent_id bigint [null, note: '상위 섹션. 취준 현황 아래에 주인이 하위 섹션(코테 준비 · 면접 준비 등)을 자유롭게 추가. 한 단계까지만 (상위 섹션의 parent_id는 null), 서버에서 검사. 최상위 섹션은 null. 아래 Ref에서 cascade']
+  template_key varchar(30) [not null, default: '', note: '기본 섹션 종류: profile(프로필) / job_status(취준 현황) / quotes(어록) / tmi(TMI). 사용자가 추가한 섹션은 빈 문자열. 제목을 바꿔도 그대로라 AI 자소서가 섹션을 구분할 때 씀. 기업 위키 key는 기업 위키 분석 문서를 만들 때 정함']
+  heading varchar(100) [not null, note: '섹션 제목. 예: 프로필, 취준 현황, 코테 준비']
   body text [not null, default: '', note: '마크다운 본문']
-  sort_order smallint [not null, default: 0, note: '문서 안 표시 순서']
+  sort_order smallint [not null, default: 0, note: '같은 상위 섹션 안 표시 순서']
   edit_scope varchar(20) [not null, note: 'owner(주인만) / class(같은 반 누구나) / all(승인된 사용자 누구나). 개인 위키 기본 class (취준 현황처럼 본인만 쓰는 섹션은 owner, 주인이 섹션마다 바꿀 수 있음), 기업 위키는 all. 서버에서 검사']
   version integer [not null, default: 1, note: '저장할 때마다 +1. 동시에 고치면 늦게 저장한 쪽에 충돌 안내 (화면이 가진 version과 다르면 거절)']
   is_hidden boolean [not null, default: false, note: '관리자가 신고 처리로 숨김. 본문 대신 "숨긴 섹션" 표시. 숨기면 ES 문서에서 이 섹션을 뺌']
@@ -373,11 +376,14 @@ Table wiki_section [headercolor: #2E86AB] {
 
   indexes {
     (document_id, sort_order) [name: 'ix_wiki_section_document_order']
+    (document_id, template_key) [unique, name: 'uq_wiki_section_document_template', note: 'template_key가 빈 문자열이 아닐 때만 (부분 unique)']
   }
 
   Note: '''
   위키 섹션. 편집 단위이자 권한 단위.
-  개인 위키를 만들 때 기본 섹션(소개 · 보유 기술 등)을 몇 개 넣어 줌 (템플릿 테이블 없음).
+  개인 위키를 만들 때 기본 섹션 4개를 넣어 줌 (템플릿 테이블 없음, 12/3 결정): 프로필(class) · 취준 현황(owner) · 어록(class) · TMI(class).
+  기본 섹션은 지울 수 없고 제목 · 권한만 바꿈. 하위 섹션은 상위 섹션의 edit_scope로 시작.
+  보유 기술 · 한 줄 소개는 섹션이 아니라 프로필 헤더에서 프로필 값으로 보여 줌.
   저장 전에 금칙어 필터를 통과해야 함.
   '''
 }
@@ -832,7 +838,7 @@ Table cover_letter_draft [headercolor: #34495E] {
   company_id bigint [not null, ref: > company.id, note: '어느 기업 자소서인지. 삭제 규칙 restrict']
   job_posting_id bigint [null, note: '지원 공고 (선택). 공고 없이 쓰면 null. 아래 Ref에서 set null']
   title varchar(100) [not null, note: '예: A사 백엔드 개발자 (신입). 저장할 때 기본값은 기업 + 공고 제목']
-  materials jsonb [not null, default: '{}', note: '고른 재료. 예: {"career_item_ids": [3, 5], "skill_slugs": ["django"], "company_wiki": true, "news_article_ids": [120], "posting_skills": true}. 초안을 다시 열면 그대로 채움']
+  materials jsonb [not null, default: '{}', note: '고른 재료. 예: {"career_item_ids": [3, 5], "skill_slugs": ["django"], "wiki_section_ids": [12, 13], "company_wiki": true, "news_article_ids": [120], "posting_skills": true}. 초안을 다시 열면 그대로 채움. 위키 섹션은 본인 개인 위키만, 숨긴 섹션 제외, 상위 섹션을 고르면 하위 섹션도 함께. 어록 · TMI처럼 반 친구가 쓰는 섹션은 기본 선택 해제']
   created_at timestamptz [not null]
   updated_at timestamptz [not null, note: '문항 · 답변을 고친 시각도 반영 (내 자소서 목록 최근 수정순)']
 
@@ -1269,6 +1275,7 @@ Ref: user_interest_company.user_id > app_user.id [delete: cascade]
 // wiki
 Ref: wiki_document.owner_id > app_user.id [delete: cascade]
 Ref: wiki_section.document_id > wiki_document.id [delete: cascade]
+Ref: wiki_section.parent_id > wiki_section.id [delete: cascade]
 Ref: wiki_section.last_edited_by_id > app_user.id [delete: set null]
 Ref: wiki_revision.section_id > wiki_section.id [delete: cascade]
 Ref: wiki_revision.document_id > wiki_document.id [delete: cascade]
