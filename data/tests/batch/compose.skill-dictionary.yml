@@ -1,0 +1,46 @@
+services:
+  postgres-dictionary:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: skill_dictionary_fixture
+      POSTGRES_USER: skill_dictionary_fixture
+      POSTGRES_PASSWORD: skill_dictionary_fixture
+    volumes:
+      - dictionary-pg:/var/lib/postgresql/data
+      - ./skill_dictionary.fixture.sql:/docker-entrypoint-initdb.d/001_skill_dictionary.sql:ro
+      - ../../postgres/migrations/003_news_stat_daily.sql:/docker-entrypoint-initdb.d/003_news_stat_daily.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U skill_dictionary_fixture -d skill_dictionary_fixture"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  verify-dictionary:
+    image: wekey-airflow-batch:2.10.5
+    entrypoint: ["python", "-B", "/opt/wekey/tests/verify_skill_dictionary_postgres.py"]
+    environment:
+      POSTGRES_HOST: postgres-dictionary
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: skill_dictionary_fixture
+      POSTGRES_USER: skill_dictionary_fixture
+      POSTGRES_PASSWORD: skill_dictionary_fixture
+      PYTHONPATH: /opt/wekey/jobs
+      PYTHONDONTWRITEBYTECODE: "1"
+      SPARK_LOCAL_IP: 127.0.0.1
+      REPORT_COMMENTARY: "off"
+      GMS_API_KEY: ""
+    volumes:
+      - ../../config/skills.yaml:/opt/wekey/config/skills.yaml:ro
+      - ../../config/categories.yaml:/opt/wekey/config/categories.yaml:ro
+      - ../../spark/jobs:/opt/wekey/jobs:ro
+      - ./verify_skill_dictionary_postgres.py:/opt/wekey/tests/verify_skill_dictionary_postgres.py:ro
+    depends_on:
+      postgres-dictionary:
+        condition: service_healthy
+
+networks:
+  default:
+    internal: true
+
+volumes:
+  dictionary-pg:
