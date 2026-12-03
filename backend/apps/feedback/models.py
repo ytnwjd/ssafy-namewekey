@@ -70,6 +70,18 @@ class Feedback(TimeStampedModel):
         indexes = [
             models.Index(fields=["status", "created_at"], name="ix_feedback_status_created"),
         ]
+        
+        # 정해진 값만 저장되게 DB에서도 막는다
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(category__in=["bug", "inconvenience", "idea"]),
+                name="ck_feedback_category",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(status__in=["new", "checked", "done"]),
+                name="ck_feedback_status",
+            ),
+        ]
 
     def __str__(self):
         """admin 등에서 유형과 내용 앞부분으로 보여 준다."""
