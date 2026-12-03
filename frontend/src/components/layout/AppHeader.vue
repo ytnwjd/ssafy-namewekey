@@ -4,12 +4,14 @@ import { computed } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 
 import logoUrl from '@/assets/images/logo-header.png'
+import { useFeedbackDialog } from '@/composables/useFeedbackDialog'
 import { useLogout } from '@/composables/useLogout'
 import { useAuthStore } from '@/stores/auth'
 import { isActiveMenu, MENU_ITEMS } from '@/utils/menu'
 
 const route = useRoute()
 const auth = useAuthStore()
+const feedback = useFeedbackDialog()
 const { isLoggingOut, logout } = useLogout()
 
 const userName = computed(() => auth.user?.name ?? '')
@@ -46,6 +48,14 @@ const userInitial = computed(() => userName.value[1] ?? userName.value[0])
       >
         관리자
       </RouterLink>
+      <Button
+        v-if="auth.isApproved"
+        label="피드백"
+        severity="secondary"
+        variant="outlined"
+        size="small"
+        @click="feedback.open({ category: 'idea' })"
+      />
       <span class="avatar" aria-hidden="true">{{ userInitial }}</span>
       <span class="user-name">{{ userName }}</span>
       <Button
