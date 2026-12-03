@@ -32,7 +32,10 @@ def make_feedback(**kwargs):
 
 @pytest.fixture
 def classroom():
-    return Classroom.objects.get()
+    """시드 반에 기대지 않도록 테스트 전용 반을 만든다."""
+    return Classroom.objects.create(
+        name="테스트 99기 서울 1반", cohort=99, region="서울", class_number=1
+    )
 
 
 def test_postgresql_schema():
@@ -56,6 +59,8 @@ def test_postgresql_schema():
     assert nullable == {"user_id", "class_id", "handled_by_id"}
     index = constraints["ix_feedback_status_created"]
     assert index["index"] and index["columns"] == ["status", "created_at"]
+    assert constraints["ck_feedback_category"]["check"]
+    assert constraints["ck_feedback_status"]["check"]
 
 
 def test_defaults(classroom):
@@ -91,6 +96,14 @@ def test_required_fields_reject_null(field):
     assert error.value.__cause__.diag.column_name == field
 
 
+@pytest.mark.parametrize(("field", "value"), [("category", "spam"), ("status", "deleted")])
+def test_unknown_choice_rejected_by_db(field, value):
+    feedback = make_feedback()
+    with pytest.raises(IntegrityError) as error, transaction.atomic():
+        Feedback.objects.filter(pk=feedback.pk).update(**{field: value})
+    assert error.value.__cause__.diag.constraint_name == f"ck_feedback_{field}"
+
+
 def test_choices():
     assert Feedback.Category.values == ["bug", "inconvenience", "idea"]
     assert Feedback.Status.values == ["new", "checked", "done"]
@@ -108,10 +121,7 @@ def test_deleting_users_keeps_feedback(classroom):
     assert feedback.classroom == classroom
 
 
-def test_classroom_with_feedback_cannot_be_deleted():
-    classroom = Classroom.objects.create(
-        name="16기 서울 1반", cohort=16, region="서울", class_number=1
-    )
+def test_classroom_with_feedback_cannot_be_deleted(classroom):
     make_feedback(classroom=classroom)
     with pytest.raises(RestrictedError):
         classroom.delete()
