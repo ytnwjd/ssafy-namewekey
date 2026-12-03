@@ -50,12 +50,13 @@ data/
 │   ├── companies.yaml           # 관심 기업과 별칭
 │   ├── rss_feeds.yaml           # RSS 피드 목록
 │   ├── categories.yaml          # 카테고리 키워드 규칙 (7회차 enrich, 8회차 Spark · 리포트 순서)
-│   └── skills.yaml              # 8회차: 스킬 언급 사전 (Spark). 현재 비어 있음
+│   └── skills.yaml              # 스킬 사전 SSOT (130개)
 ├── common/                      # 수집·저장 공통
 │   ├── models.py                # Article / CollectStats / SaveResult 데이터 계약
 │   ├── sources.py               # 수집원 목록 (naver_news + RSS 피드)
 │   ├── config.py                # .env 로딩
 │   ├── batch_window.py          # 8회차: 처리일 → KST 하루 범위(UTC) 계산
+│   ├── skill_dictionary.py      # 스킬 사전 구조·별칭·parent 검증 CLI
 │   └── logging_setup.py         # 콘솔 + 파일 로그
 ├── airflow/                     # 8회차
 │   ├── Dockerfile               # Airflow 2.10.5 + Java 17 + JDBC + fonts-nanum
@@ -63,6 +64,7 @@ data/
 │   └── dags/news_stat_daily.py  # check_input → aggregate_and_save → report
 ├── spark/jobs/                  # 8회차
 │   ├── news_daily.py            # JDBC로 하루치 읽기 → 집계 → news_stat_daily 교체
+│   ├── skill_matcher.py         # 공통 Java 별칭 정규식과 한국어 조사 경계
 │   └── news_daily_db.py         # 처리 기간 · 입력 건수 조회 · 날짜 단위 트랜잭션
 ├── report/                      # 8회차
 │   ├── daily_report.py          # news_stat_daily → PDF (CLI 진입점)
@@ -838,8 +840,42 @@ docker exec -e NEWS_BATCH_INTEGRATION_VERIFY=1 wekey-batch-integration-airflow-s
 - PDF 3쪽 생성, 11/12가 데이터 없는 날로 표시되고 전주 평균에서 빠졌다.
 - GMS `gpt-6-luna` 호출 1번: 입력 718토큰, 출력 451토큰(약 3 크레딧). 해설에 인용된 숫자가 2쪽 표의 값과 모두 일치했고, 표에 없는 원인 · 전망은 없었다.
 
+### 스킬 사전과 검증
+
+[`config/skills.yaml`](config/skills.yaml)은 스킬 사전의 단일 기준(SSOT)이다. 기존 108개 기술과 별칭에서 독립 기술로 분리한 22개를 포함해 총 130개를 관리한다.
+
+| 필드 | 의미 |
+| --- | --- |
+| `slug` | 기술의 고유 식별자 |
+| `name` | 사용자에게 보여 주는 공식 이름 |
+| `category` | 기술 분류 |
+| `roles` | 관련 직군 slug 목록 |
+| `parent` | 상위 기술의 slug 또는 `null` |
+| `aliases` | 자동 매칭에 사용하는 명시적 표현 목록 |
+| `is_strict` | Spark가 해당 기술의 모든 별칭을 대소문자까지 정확히 비교할지 지정하는 불리언 |
+
+기존 Python 의존성이 설치된 환경에서 `data/`를 기준으로 실행한다. 파일 경로를 CLI 인자로 넘겨 다른 사전의 구조도 검증할 수 있다.
+
+```bash
+python -B -m common.skill_dictionary
+python -B -m unittest -v tests.test_skill_dictionary
+```
+
+일반 검증 CLI는 빈 `skills: []`도 허용한다. 출시용 사전은 고정 기대 목록 테스트에서 130개 기술과 메타데이터를 대조한다. 후속 Django DB 동기화에서는 빈 사전 입력을 거부한다. 현재 충돌 검사는 별칭끼리 비교하며, `name`·`slug`·`aliases` 간 검색 순위와 충돌 처리는 검색 API에서 정한다. Django DB 동기화, 검색 API, Flink 적용은 후속 작업이다.
+
+공통 검증기는 Django 없이 동작한다. 분류와 직군 허용값을 바꿀 때 Backend의 Skill 모델과 JobRole 시드, 사전 YAML, 테스트의 값이 함께 일치하도록 관리한다.
+
+Spark는 기술별 `aliases` 패턴을 독립적으로 평가하고 기술마다 기사당 한 번 집계한다. `name`은 화면 표시용이며, 공식명도 `aliases`에 등록된 형태로만 매칭한다. `is_strict: true`인 37개 기술은 등록 별칭 전체의 대소문자를 구분하고, `false`인 93개 기술은 기존 유니코드 대소문자 무시 매칭을 사용한다. 이전 Spark fixture에서 필드가 빠지면 `false`로 처리한다. 필드가 있으면 실제 불리언이어야 하며, 공통 검증 CLI에서는 필드가 항상 필수다.
+
+공식명과 별칭을 포함해 총 361개 표현을 사용한다. 공통 `skill_matcher.py`는 영문·한글·혼합, 공백이나 기호를 포함한 모든 별칭에 동일한 경계를 적용한다. 기존 Unicode 왼쪽 단어 경계를 유지하고, 오른쪽은 단어 경계 또는 허용 조사 26개 중 하나와 그 뒤의 단어 경계를 허용한다. 조사는 긍정형 전방 탐색으로 확인하므로 `파이썬은`의 매칭 구간은 `파이썬`이다. `파이썬으로부터`처럼 조사가 연속되거나 `리액트를2`처럼 조사 뒤에 문자·숫자·밑줄이 이어지면 매칭하지 않는다.
+
+`C` 단독 별칭은 바로 뒤에 `+`나 `#`가 올 때 차단하므로 `C++`와 `C#`은 각각 독립 기술로 잡힌다. `Spring Data JPA`나 `React Native`에서는 여러 기술이 동시에 매칭될 수 있다. `LLM in international law`처럼 철자가 동일한 비기술 용례나 `Python보다`처럼 조사와 일반어의 표면형이 같은 용례에는 문맥상 오탐 가능성이 있다.
+
+후속 개선은 기술명의 문맥 판별, parent 계층 확장 집계 정책, 최장 구간 매칭, 연속·복합 조사와 형태소 기반 조사 판별, 공식명과 안전한 별칭의 대소문자 정책 분리, 공고 추출의 실행 환경별 어댑터, 실제 뉴스·채용 공고 표본의 Precision·Recall·F1 검증이다.
+
+기존 배치 회귀는 `tests/batch/skills.fixture.yaml`을 사용한다. 실제 사전의 로딩과 문자열 매칭은 `tests/batch/verify_skill_dictionary_spark.py`에서 검증한다. 실제 사전을 읽기 전용으로 마운트해 Spark 집계와 PostgreSQL 저장까지 확인하는 별도 검증은 [R12 Git Bash 실행 절차](docs/skill-dictionary-output-report.md#r12-git-bash-실행)에 정리했다.
+
 ### 한계
 
-- `config/skills.yaml`이 아직 비어 있어 실제 실행의 `top_skills`는 빈 배열이다(오류는 아님). 통합 검증은 `tests/batch/skills.fixture.yaml`을 마운트해 확인했다.
 - 키워드는 날마다 상위 10개만 저장하므로, 순위 밖 건수를 몰라 기간 비교에서는 순위 진입 · 이탈만 보여 준다.
 - 실제 뉴스 DB와 GMS를 함께 쓰는 Airflow 실행(DAG가 만든 PDF에 해설이 들어가는지)은 아직 확인하지 않았다.

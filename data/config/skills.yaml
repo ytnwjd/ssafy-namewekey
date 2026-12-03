@@ -1,0 +1,911 @@
+skills:
+  - slug: java
+    name: "Java"
+    category: language
+    roles: [backend, mobile]
+    parent: null
+    aliases: ["Java", "자바"]
+    is_strict: false
+  - slug: python
+    name: "Python"
+    category: language
+    roles: [backend, data, ai]
+    parent: null
+    aliases: ["Python", "파이썬", "Python 3", "Python3"]
+    is_strict: false
+  - slug: javascript
+    name: "JavaScript"
+    category: language
+    roles: [frontend, backend]
+    parent: null
+    aliases: ["JavaScript", "자바스크립트"]
+    is_strict: false
+  - slug: typescript
+    name: "TypeScript"
+    category: language
+    roles: [frontend, backend]
+    parent: null
+    aliases: ["TypeScript", "타입스크립트"]
+    is_strict: false
+  - slug: kotlin
+    name: "Kotlin"
+    category: language
+    roles: [backend, mobile]
+    parent: null
+    aliases: ["Kotlin", "코틀린"]
+    is_strict: false
+  - slug: go
+    name: "Go"
+    category: language
+    roles: [backend, devops]
+    parent: null
+    aliases: ["Golang", "Go언어", "Go 언어", "고랭", "Go"]
+    is_strict: true
+  - slug: c
+    name: "C"
+    category: language
+    roles: [backend]
+    parent: null
+    aliases: ["C언어", "C 언어", "C"]
+    is_strict: true
+  - slug: cpp
+    name: "C++"
+    category: language
+    roles: [backend, ai]
+    parent: null
+    aliases: ["C++", "C++ 언어", "씨쁠쁠"]
+    is_strict: false
+  - slug: csharp
+    name: "C#"
+    category: language
+    roles: [backend]
+    parent: null
+    aliases: ["C#", "C Sharp", "씨샵"]
+    is_strict: false
+  - slug: swift
+    name: "Swift"
+    category: language
+    roles: [mobile]
+    parent: null
+    aliases: ["Swift 언어", "스위프트 언어", "Swift"]
+    is_strict: true
+  - slug: dart
+    name: "Dart"
+    category: language
+    roles: [mobile]
+    parent: null
+    aliases: ["Dart 언어", "다트 언어", "Dart"]
+    is_strict: true
+  - slug: rust
+    name: "Rust"
+    category: language
+    roles: [backend]
+    parent: null
+    aliases: ["Rust 언어", "러스트 언어", "Rust"]
+    is_strict: true
+  - slug: scala
+    name: "Scala"
+    category: language
+    roles: [data]
+    parent: null
+    aliases: ["Scala", "스칼라 언어"]
+    is_strict: false
+  - slug: php
+    name: "PHP"
+    category: language
+    roles: [backend]
+    parent: null
+    aliases: ["PHP"]
+    is_strict: false
+  - slug: sql
+    name: "SQL"
+    category: language
+    roles: [backend, data]
+    parent: null
+    aliases: ["SQL", "Structured Query Language"]
+    is_strict: false
+  - slug: spring
+    name: "Spring"
+    category: backend
+    roles: [backend]
+    parent: null
+    aliases: ["Spring Framework", "스프링 프레임워크", "Spring"]
+    is_strict: true
+  - slug: spring-boot
+    name: "Spring Boot"
+    category: backend
+    roles: [backend]
+    parent: spring
+    aliases: ["Spring Boot", "SpringBoot", "스프링부트", "스프링 부트"]
+    is_strict: false
+  - slug: spring-security
+    name: "Spring Security"
+    category: backend
+    roles: [backend]
+    parent: spring
+    aliases: ["Spring Security", "SpringSecurity", "스프링 시큐리티"]
+    is_strict: false
+  - slug: jpa
+    name: "JPA"
+    category: backend
+    roles: [backend]
+    parent: null
+    aliases: ["JPA", "Jakarta Persistence API", "Java Persistence API"]
+    is_strict: false
+  - slug: mybatis
+    name: "MyBatis"
+    category: backend
+    roles: [backend]
+    parent: null
+    aliases: ["MyBatis", "마이바티스"]
+    is_strict: false
+  - slug: querydsl
+    name: "QueryDSL"
+    category: backend
+    roles: [backend]
+    parent: null
+    aliases: ["QueryDSL", "Query DSL", "쿼리DSL"]
+    is_strict: false
+  - slug: django
+    name: "Django"
+    category: backend
+    roles: [backend]
+    parent: null
+    aliases: ["Django", "장고"]
+    is_strict: false
+  - slug: drf
+    name: "Django REST Framework"
+    category: backend
+    roles: [backend]
+    parent: django
+    aliases: ["Django REST Framework", "DRF", "장고 REST 프레임워크"]
+    is_strict: false
+  - slug: fastapi
+    name: "FastAPI"
+    category: backend
+    roles: [backend, ai]
+    parent: null
+    aliases: ["FastAPI", "Fast API", "패스트API"]
+    is_strict: false
+  - slug: flask
+    name: "Flask"
+    category: backend
+    roles: [backend]
+    parent: null
+    aliases: ["Flask 프레임워크", "플라스크 프레임워크", "Flask"]
+    is_strict: true
+  - slug: nodejs
+    name: "Node.js"
+    category: backend
+    roles: [backend]
+    parent: null
+    aliases: ["Node.js", "NodeJS", "노드제이에스"]
+    is_strict: false
+  - slug: express
+    name: "Express"
+    category: backend
+    roles: [backend]
+    parent: nodejs
+    aliases: ["Express.js", "ExpressJS", "익스프레스 프레임워크", "Express"]
+    is_strict: true
+  - slug: nestjs
+    name: "NestJS"
+    category: backend
+    roles: [backend]
+    parent: nodejs
+    aliases: ["NestJS", "Nest.js", "네스트JS"]
+    is_strict: false
+  - slug: dotnet
+    name: ".NET"
+    category: backend
+    roles: [backend]
+    parent: null
+    aliases: [".NET", "닷넷"]
+    is_strict: false
+  - slug: grpc
+    name: "gRPC"
+    category: backend
+    roles: [backend]
+    parent: null
+    aliases: ["gRPC"]
+    is_strict: false
+  - slug: graphql
+    name: "GraphQL"
+    category: backend
+    roles: [backend, frontend]
+    parent: null
+    aliases: ["GraphQL", "그래프QL"]
+    is_strict: false
+  - slug: websocket
+    name: "WebSocket"
+    category: backend
+    roles: [backend, frontend]
+    parent: null
+    aliases: ["WebSocket", "웹소켓", "웹 소켓"]
+    is_strict: false
+  - slug: hibernate
+    name: "Hibernate"
+    category: backend
+    roles: [backend]
+    parent: null
+    aliases: ["Hibernate ORM", "하이버네이트", "Hibernate"]
+    is_strict: true
+  - slug: spring-data-jpa
+    name: "Spring Data JPA"
+    category: backend
+    roles: [backend]
+    parent: null
+    aliases: ["Spring Data JPA", "스프링 데이터 JPA"]
+    is_strict: false
+  - slug: aspnet
+    name: "ASP.NET"
+    category: backend
+    roles: [backend]
+    parent: null
+    aliases: ["ASP.NET", "에이에스피닷넷"]
+    is_strict: false
+  - slug: socket-io
+    name: "Socket.IO"
+    category: backend
+    roles: [backend, frontend]
+    parent: null
+    aliases: ["Socket.IO", "SocketIO", "소켓.IO"]
+    is_strict: false
+  - slug: stomp
+    name: "STOMP"
+    category: backend
+    roles: [backend, frontend]
+    parent: null
+    aliases: ["STOMP 프로토콜", "STOMP protocol", "Simple Text Oriented Messaging Protocol", "STOMP"]
+    is_strict: true
+  - slug: html
+    name: "HTML"
+    category: frontend
+    roles: [frontend]
+    parent: null
+    aliases: ["HTML", "HyperText Markup Language", "HTML5"]
+    is_strict: false
+  - slug: css
+    name: "CSS"
+    category: frontend
+    roles: [frontend]
+    parent: null
+    aliases: ["CSS", "Cascading Style Sheets", "CSS3"]
+    is_strict: false
+  - slug: react
+    name: "React"
+    category: frontend
+    roles: [frontend]
+    parent: null
+    aliases: ["React.js", "ReactJS", "리액트", "React"]
+    is_strict: true
+  - slug: vue
+    name: "Vue.js"
+    category: frontend
+    roles: [frontend]
+    parent: null
+    aliases: ["Vue.js", "VueJS", "Vue", "뷰제이에스", "Vue2", "Vue3", "Vue 2", "Vue 3"]
+    is_strict: true
+  - slug: nextjs
+    name: "Next.js"
+    category: frontend
+    roles: [frontend]
+    parent: react
+    aliases: ["Next.js", "NextJS", "넥스트제이에스"]
+    is_strict: false
+  - slug: nuxt
+    name: "Nuxt"
+    category: frontend
+    roles: [frontend]
+    parent: vue
+    aliases: ["Nuxt", "Nuxt.js", "NuxtJS"]
+    is_strict: false
+  - slug: angular
+    name: "Angular"
+    category: frontend
+    roles: [frontend]
+    parent: null
+    aliases: ["Angular Framework", "Angular 프레임워크", "앵귤러 프레임워크", "앵귤러", "Angular"]
+    is_strict: true
+  - slug: redux
+    name: "Redux"
+    category: frontend
+    roles: [frontend]
+    parent: null
+    aliases: ["Redux 상태 관리", "리덕스", "Redux"]
+    is_strict: true
+  - slug: zustand
+    name: "Zustand"
+    category: frontend
+    roles: [frontend]
+    parent: null
+    aliases: ["Zustand", "주스탠드"]
+    is_strict: false
+  - slug: pinia
+    name: "Pinia"
+    category: frontend
+    roles: [frontend]
+    parent: vue
+    aliases: ["Pinia 상태 관리", "피니아", "Pinia"]
+    is_strict: false
+  - slug: tanstack-query
+    name: "TanStack Query"
+    category: frontend
+    roles: [frontend]
+    parent: null
+    aliases: ["TanStack Query", "TanStackQuery", "React Query", "리액트 쿼리"]
+    is_strict: false
+  - slug: tailwind
+    name: "Tailwind CSS"
+    category: frontend
+    roles: [frontend]
+    parent: null
+    aliases: ["Tailwind CSS", "TailwindCSS", "테일윈드 CSS", "테일윈드"]
+    is_strict: false
+  - slug: sass
+    name: "Sass"
+    category: frontend
+    roles: [frontend]
+    parent: null
+    aliases: ["Sass CSS", "Sass 전처리기", "SCSS", "Sass"]
+    is_strict: true
+  - slug: webpack
+    name: "Webpack"
+    category: frontend
+    roles: [frontend]
+    parent: null
+    aliases: ["Webpack", "웹팩"]
+    is_strict: false
+  - slug: vite
+    name: "Vite"
+    category: frontend
+    roles: [frontend]
+    parent: null
+    aliases: ["Vite 빌드", "Vite build tool", "Vite.js", "Vite"]
+    is_strict: true
+  - slug: redux-toolkit
+    name: "Redux Toolkit"
+    category: frontend
+    roles: [frontend]
+    parent: null
+    aliases: ["Redux Toolkit", "리덕스 툴킷"]
+    is_strict: false
+  - slug: vuex
+    name: "Vuex"
+    category: frontend
+    roles: [frontend]
+    parent: null
+    aliases: ["Vuex"]
+    is_strict: false
+  - slug: android
+    name: "Android"
+    category: mobile
+    roles: [mobile]
+    parent: null
+    aliases: ["Android", "안드로이드"]
+    is_strict: true
+  - slug: ios
+    name: "iOS"
+    category: mobile
+    roles: [mobile]
+    parent: null
+    aliases: ["iOS", "아이오에스"]
+    is_strict: true
+  - slug: flutter
+    name: "Flutter"
+    category: mobile
+    roles: [mobile]
+    parent: null
+    aliases: ["Flutter", "플러터"]
+    is_strict: false
+  - slug: react-native
+    name: "React Native"
+    category: mobile
+    roles: [mobile]
+    parent: null
+    aliases: ["React Native", "ReactNative", "리액트 네이티브"]
+    is_strict: false
+  - slug: jetpack-compose
+    name: "Jetpack Compose"
+    category: mobile
+    roles: [mobile]
+    parent: android
+    aliases: ["Jetpack Compose", "젯팩 컴포즈"]
+    is_strict: false
+  - slug: swiftui
+    name: "SwiftUI"
+    category: mobile
+    roles: [mobile]
+    parent: null
+    aliases: ["SwiftUI"]
+    is_strict: false
+  - slug: mysql
+    name: "MySQL"
+    category: database
+    roles: [backend]
+    parent: null
+    aliases: ["MySQL", "마이에스큐엘"]
+    is_strict: false
+  - slug: postgresql
+    name: "PostgreSQL"
+    category: database
+    roles: [backend, data]
+    parent: null
+    aliases: ["PostgreSQL", "Postgres", "포스트그레SQL", "포스트그레스"]
+    is_strict: false
+  - slug: oracle
+    name: "Oracle"
+    category: database
+    roles: [backend]
+    parent: null
+    aliases: ["Oracle Database", "Oracle DB", "오라클 DB", "Oracle"]
+    is_strict: true
+  - slug: mariadb
+    name: "MariaDB"
+    category: database
+    roles: [backend]
+    parent: null
+    aliases: ["MariaDB", "마리아DB"]
+    is_strict: false
+  - slug: mssql
+    name: "SQL Server"
+    category: database
+    roles: [backend]
+    parent: null
+    aliases: ["SQL Server", "Microsoft SQL Server", "MSSQL", "MS SQL"]
+    is_strict: false
+  - slug: mongodb
+    name: "MongoDB"
+    category: database
+    roles: [backend]
+    parent: null
+    aliases: ["MongoDB", "몽고DB"]
+    is_strict: false
+  - slug: redis
+    name: "Redis"
+    category: database
+    roles: [backend]
+    parent: null
+    aliases: ["Redis", "레디스"]
+    is_strict: false
+  - slug: elasticsearch
+    name: "Elasticsearch"
+    category: database
+    roles: [backend, data]
+    parent: null
+    aliases: ["Elasticsearch", "Elastic Search", "엘라스틱서치"]
+    is_strict: false
+  - slug: dynamodb
+    name: "DynamoDB"
+    category: database
+    roles: [backend]
+    parent: null
+    aliases: ["DynamoDB", "Amazon DynamoDB", "다이나모DB"]
+    is_strict: false
+  - slug: kafka
+    name: "Kafka"
+    category: messaging
+    roles: [backend, data]
+    parent: null
+    aliases: ["Kafka", "Apache Kafka", "카프카"]
+    is_strict: false
+  - slug: rabbitmq
+    name: "RabbitMQ"
+    category: messaging
+    roles: [backend]
+    parent: null
+    aliases: ["RabbitMQ", "래빗MQ"]
+    is_strict: false
+  - slug: hadoop
+    name: "Hadoop"
+    category: data
+    roles: [data]
+    parent: null
+    aliases: ["Apache Hadoop", "아파치 하둡", "Hadoop", "하둡"]
+    is_strict: false
+  - slug: spark
+    name: "Spark"
+    category: data
+    roles: [data]
+    parent: null
+    aliases: ["Apache Spark", "PySpark", "아파치 스파크", "Spark"]
+    is_strict: true
+  - slug: flink
+    name: "Flink"
+    category: data
+    roles: [data]
+    parent: null
+    aliases: ["Apache Flink", "아파치 플링크", "Flink", "플링크", "PyFlink"]
+    is_strict: false
+  - slug: airflow
+    name: "Airflow"
+    category: data
+    roles: [data]
+    parent: null
+    aliases: ["Apache Airflow", "아파치 에어플로우", "에어플로우", "Airflow"]
+    is_strict: true
+  - slug: hive
+    name: "Hive"
+    category: data
+    roles: [data]
+    parent: null
+    aliases: ["Apache Hive", "아파치 하이브", "Hive"]
+    is_strict: true
+  - slug: dbt
+    name: "dbt"
+    category: data
+    roles: [data]
+    parent: null
+    aliases: ["dbt"]
+    is_strict: true
+  - slug: bigquery
+    name: "BigQuery"
+    category: data
+    roles: [data]
+    parent: null
+    aliases: ["BigQuery", "Google BigQuery", "빅쿼리"]
+    is_strict: false
+  - slug: pandas
+    name: "Pandas"
+    category: data
+    roles: [data, ai]
+    parent: null
+    aliases: ["Pandas 라이브러리", "판다스 라이브러리", "판다스", "Pandas"]
+    is_strict: true
+  - slug: numpy
+    name: "NumPy"
+    category: data
+    roles: [data, ai]
+    parent: null
+    aliases: ["NumPy", "넘파이"]
+    is_strict: false
+  - slug: kibana
+    name: "Kibana"
+    category: data
+    roles: [data, devops]
+    parent: null
+    aliases: ["Kibana", "키바나"]
+    is_strict: false
+  - slug: hdfs
+    name: "HDFS"
+    category: data
+    roles: [data]
+    parent: null
+    aliases: ["HDFS", "Hadoop Distributed File System"]
+    is_strict: false
+  - slug: elk-stack
+    name: "ELK Stack"
+    category: data
+    roles: [backend, data]
+    parent: null
+    aliases: ["ELK Stack", "ELK 스택"]
+    is_strict: false
+  - slug: pytorch
+    name: "PyTorch"
+    category: ai
+    roles: [ai]
+    parent: null
+    aliases: ["PyTorch", "파이토치"]
+    is_strict: false
+  - slug: tensorflow
+    name: "TensorFlow"
+    category: ai
+    roles: [ai]
+    parent: null
+    aliases: ["TensorFlow", "텐서플로", "텐서플로우"]
+    is_strict: false
+  - slug: scikit-learn
+    name: "scikit-learn"
+    category: ai
+    roles: [ai, data]
+    parent: null
+    aliases: ["scikit-learn", "sklearn", "사이킷런"]
+    is_strict: false
+  - slug: huggingface
+    name: "Hugging Face"
+    category: ai
+    roles: [ai]
+    parent: null
+    aliases: ["Hugging Face", "HuggingFace", "허깅페이스"]
+    is_strict: false
+  - slug: langchain
+    name: "LangChain"
+    category: ai
+    roles: [ai, backend]
+    parent: null
+    aliases: ["LangChain", "랭체인"]
+    is_strict: false
+  - slug: opencv
+    name: "OpenCV"
+    category: ai
+    roles: [ai]
+    parent: null
+    aliases: ["OpenCV", "오픈CV"]
+    is_strict: false
+  - slug: llm
+    name: "LLM"
+    category: ai
+    roles: [ai]
+    parent: null
+    aliases: ["LLM", "Large Language Model", "대규모 언어 모델"]
+    is_strict: true
+  - slug: rag
+    name: "RAG"
+    category: ai
+    roles: [ai]
+    parent: null
+    aliases: ["Retrieval-Augmented Generation", "검색 증강 생성", "RAG"]
+    is_strict: true
+  - slug: mlops
+    name: "MLOps"
+    category: ai
+    roles: [ai, devops]
+    parent: null
+    aliases: ["MLOps", "ML Ops"]
+    is_strict: false
+  - slug: keras
+    name: "Keras"
+    category: ai
+    roles: [ai]
+    parent: null
+    aliases: ["Keras", "케라스"]
+    is_strict: false
+  - slug: transformers
+    name: "Transformers"
+    category: ai
+    roles: [ai]
+    parent: null
+    aliases: ["Hugging Face Transformers", "Transformers 라이브러리", "Transformers"]
+    is_strict: true
+  - slug: gpt
+    name: "GPT"
+    category: ai
+    roles: [ai]
+    parent: null
+    aliases: ["GPT", "Generative Pre-trained Transformer"]
+    is_strict: true
+  - slug: prompt-engineering
+    name: "Prompt Engineering"
+    category: ai
+    roles: [ai]
+    parent: null
+    aliases: ["Prompt Engineering", "프롬프트 엔지니어링"]
+    is_strict: false
+  - slug: mlflow
+    name: "MLflow"
+    category: ai
+    roles: [ai, devops]
+    parent: null
+    aliases: ["MLflow"]
+    is_strict: false
+  - slug: kubeflow
+    name: "Kubeflow"
+    category: ai
+    roles: [ai, devops]
+    parent: null
+    aliases: ["Kubeflow"]
+    is_strict: false
+  - slug: aws
+    name: "AWS"
+    category: infra
+    roles: [backend, devops]
+    parent: null
+    aliases: ["AWS", "Amazon Web Services", "아마존 웹 서비스"]
+    is_strict: false
+  - slug: gcp
+    name: "GCP"
+    category: infra
+    roles: [backend, devops]
+    parent: null
+    aliases: ["GCP", "Google Cloud Platform", "Google Cloud", "구글 클라우드"]
+    is_strict: false
+  - slug: azure
+    name: "Azure"
+    category: infra
+    roles: [backend, devops]
+    parent: null
+    aliases: ["Microsoft Azure", "애저", "Azure"]
+    is_strict: true
+  - slug: docker
+    name: "Docker"
+    category: infra
+    roles: [backend, devops]
+    parent: null
+    aliases: ["Docker Engine", "도커", "Docker"]
+    is_strict: true
+  - slug: kubernetes
+    name: "Kubernetes"
+    category: infra
+    roles: [devops]
+    parent: null
+    aliases: ["Kubernetes", "K8s", "쿠버네티스"]
+    is_strict: false
+  - slug: linux
+    name: "Linux"
+    category: infra
+    roles: [backend, devops]
+    parent: null
+    aliases: ["Linux OS", "리눅스", "Linux"]
+    is_strict: false
+  - slug: nginx
+    name: "Nginx"
+    category: infra
+    roles: [backend, devops]
+    parent: null
+    aliases: ["Nginx", "엔진엑스"]
+    is_strict: false
+  - slug: terraform
+    name: "Terraform"
+    category: infra
+    roles: [devops]
+    parent: null
+    aliases: ["Terraform", "테라폼"]
+    is_strict: false
+  - slug: tomcat
+    name: "Apache Tomcat"
+    category: infra
+    roles: [backend]
+    parent: null
+    aliases: ["Apache Tomcat", "Tomcat", "아파치 톰캣", "톰캣"]
+    is_strict: false
+  - slug: ec2
+    name: "Amazon EC2"
+    category: infra
+    roles: [backend, devops]
+    parent: null
+    aliases: ["Amazon EC2", "EC2", "AWS EC2", "Elastic Compute Cloud"]
+    is_strict: true
+  - slug: s3
+    name: "Amazon S3"
+    category: infra
+    roles: [backend, devops]
+    parent: null
+    aliases: ["Amazon S3", "S3", "AWS S3", "Amazon Simple Storage Service"]
+    is_strict: true
+  - slug: docker-compose
+    name: "Docker Compose"
+    category: infra
+    roles: [backend, devops]
+    parent: null
+    aliases: ["Docker Compose", "도커 컴포즈"]
+    is_strict: false
+  - slug: ubuntu
+    name: "Ubuntu"
+    category: infra
+    roles: [backend, devops]
+    parent: null
+    aliases: ["Ubuntu", "우분투"]
+    is_strict: false
+  - slug: centos
+    name: "CentOS"
+    category: infra
+    roles: [backend, devops]
+    parent: null
+    aliases: ["CentOS", "센트OS"]
+    is_strict: false
+  - slug: jenkins
+    name: "Jenkins"
+    category: devops
+    roles: [devops]
+    parent: null
+    aliases: ["Jenkins", "젠킨스"]
+    is_strict: false
+  - slug: github-actions
+    name: "GitHub Actions"
+    category: devops
+    roles: [devops]
+    parent: null
+    aliases: ["GitHub Actions", "깃허브 액션"]
+    is_strict: false
+  - slug: gitlab-ci
+    name: "GitLab CI"
+    category: devops
+    roles: [devops]
+    parent: null
+    aliases: ["GitLab CI", "GitLab CI/CD"]
+    is_strict: false
+  - slug: argocd
+    name: "Argo CD"
+    category: devops
+    roles: [devops]
+    parent: null
+    aliases: ["Argo CD", "ArgoCD", "아르고CD"]
+    is_strict: false
+  - slug: prometheus
+    name: "Prometheus"
+    category: devops
+    roles: [devops]
+    parent: null
+    aliases: ["Prometheus"]
+    is_strict: false
+  - slug: grafana
+    name: "Grafana"
+    category: devops
+    roles: [devops]
+    parent: null
+    aliases: ["Grafana"]
+    is_strict: false
+  - slug: junit
+    name: "JUnit"
+    category: tool
+    roles: [backend]
+    parent: null
+    aliases: ["JUnit", "제이유닛", "JUnit5", "JUnit 5"]
+    is_strict: false
+  - slug: pytest
+    name: "pytest"
+    category: tool
+    roles: [backend, data]
+    parent: null
+    aliases: ["pytest", "파이테스트"]
+    is_strict: false
+  - slug: jest
+    name: "Jest"
+    category: tool
+    roles: [frontend]
+    parent: null
+    aliases: ["Jest 테스트", "Jest testing framework", "제스트", "Jest"]
+    is_strict: true
+  - slug: cypress
+    name: "Cypress"
+    category: tool
+    roles: [frontend]
+    parent: null
+    aliases: ["Cypress 테스트", "Cypress testing framework", "사이프레스", "Cypress"]
+    is_strict: true
+  - slug: git
+    name: "Git"
+    category: tool
+    roles: [frontend, backend, mobile, data, ai, devops]
+    parent: null
+    aliases: ["Git SCM", "Git 버전 관리", "Git"]
+    is_strict: true
+  - slug: github
+    name: "GitHub"
+    category: tool
+    roles: [frontend, backend, mobile, data, ai, devops]
+    parent: null
+    aliases: ["GitHub", "깃허브"]
+    is_strict: false
+  - slug: jira
+    name: "Jira"
+    category: tool
+    roles: [frontend, backend, mobile, data, ai, devops]
+    parent: null
+    aliases: ["Jira", "지라"]
+    is_strict: false
+  - slug: figma
+    name: "Figma"
+    category: tool
+    roles: [frontend]
+    parent: null
+    aliases: ["Figma", "피그마"]
+    is_strict: false
+  - slug: swagger
+    name: "Swagger"
+    category: tool
+    roles: [backend]
+    parent: null
+    aliases: ["Swagger 도구", "스웨거", "Swagger UI", "Swagger API", "Swagger"]
+    is_strict: true
+  - slug: playwright
+    name: "Playwright"
+    category: tool
+    roles: [frontend]
+    parent: null
+    aliases: ["Microsoft Playwright", "Playwright 테스트", "Playwright testing", "Playwright"]
+    is_strict: true
+  - slug: openapi
+    name: "OpenAPI"
+    category: tool
+    roles: [backend]
+    parent: null
+    aliases: ["OpenAPI", "OpenAPI Specification"]
+    is_strict: false
+  - slug: rest-api
+    name: "REST API"
+    category: concept
+    roles: [backend]
+    parent: null
+    aliases: ["REST API", "RESTful API", "RESTful"]
+    is_strict: false

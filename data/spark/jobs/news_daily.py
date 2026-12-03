@@ -1,9 +1,8 @@
-"""Read a KST processing date over JDBC, aggregate in Spark, and commit atomically."""
+"""KST 처리일의 기사를 JDBC로 읽고 Spark에서 집계한 뒤 한 트랜잭션으로 저장한다."""
 
 import argparse
 import logging
 import os
-import re
 import unicodedata
 from pathlib import Path
 
@@ -11,6 +10,7 @@ import yaml
 from pyspark.sql import SparkSession, Window, functions as F
 
 from news_daily_db import connect, input_counts, lock_date, save, utc_iso, window
+from skill_matcher import build_alias_pattern
 
 LOG = logging.getLogger(__name__)
 CATEGORY_NAMES = {"규제·소송", "투자·M&A", "실적", "채용", "인사·조직", "신사업·기술"}
@@ -70,9 +70,12 @@ def load_skills(path):
                 or not isinstance(aliases, list) or not aliases
                 or any(not isinstance(alias, str) or not alias.strip() for alias in aliases)):
             raise ValueError("Each skill needs a unique slug and nonempty aliases")
-        alternatives = "|".join(re.escape(alias.strip()) for alias in aliases)
-        pattern = rf"(?iu)(?<![\p{{L}}\p{{N}}_])(?:{alternatives})(?![\p{{L}}\p{{N}}_])"
-        skills[slug] = pattern
+        is_strict = skill.get("is_strict", False)
+        if type(is_strict) is not bool:
+            raise ValueError(f"Skill {slug!r} is_strict must be a boolean")
+        # TODO: 공식명과 안전한 별칭의 대소문자 정책을 분리하고 Go/C의 문맥을 판별한다.
+        # TODO: 최장 구간·연속 조사·형태소를 처리하고 실제 뉴스·공고로 정밀도·재현율·F1을 검증한다.
+        skills[slug] = build_alias_pattern(slug, aliases, is_strict)
     return skills
 
 

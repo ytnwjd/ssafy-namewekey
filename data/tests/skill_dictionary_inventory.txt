@@ -1,0 +1,144 @@
+# Frozen inventory from skills.md §4. Columns are slug, roles, parent, new flag, and name.
+# B=backend F=frontend M=mobile D=data A=ai O=devops
+@language
+java BM - - | Java
+python BDA - - | Python
+javascript FB - - | JavaScript
+typescript FB - - | TypeScript
+kotlin BM - - | Kotlin
+go BO - - | Go
+c B - - | C
+cpp BA - - | C++
+csharp B - - | C#
+swift M - - | Swift
+dart M - - | Dart
+rust B - - | Rust
+scala D - - | Scala
+php B - - | PHP
+sql BD - - | SQL
+@backend
+spring B - - | Spring
+spring-boot B spring - | Spring Boot
+spring-security B spring - | Spring Security
+jpa B - - | JPA
+mybatis B - - | MyBatis
+querydsl B - - | QueryDSL
+django B - - | Django
+drf B django - | Django REST Framework
+fastapi BA - - | FastAPI
+flask B - - | Flask
+nodejs B - - | Node.js
+express B nodejs - | Express
+nestjs B nodejs - | NestJS
+dotnet B - - | .NET
+grpc B - - | gRPC
+graphql BF - - | GraphQL
+websocket BF - - | WebSocket
+hibernate B - + | Hibernate
+spring-data-jpa B - + | Spring Data JPA
+aspnet B - + | ASP.NET
+socket-io BF - + | Socket.IO
+stomp BF - + | STOMP
+@frontend
+html F - - | HTML
+css F - - | CSS
+react F - - | React
+vue F - - | Vue.js
+nextjs F react - | Next.js
+nuxt F vue - | Nuxt
+angular F - - | Angular
+redux F - - | Redux
+zustand F - - | Zustand
+pinia F vue - | Pinia
+tanstack-query F - - | TanStack Query
+tailwind F - - | Tailwind CSS
+sass F - - | Sass
+webpack F - - | Webpack
+vite F - - | Vite
+redux-toolkit F - + | Redux Toolkit
+vuex F - + | Vuex
+@mobile
+android M - - | Android
+ios M - - | iOS
+flutter M - - | Flutter
+react-native M - - | React Native
+jetpack-compose M android - | Jetpack Compose
+swiftui M - - | SwiftUI
+@database
+mysql B - - | MySQL
+postgresql BD - - | PostgreSQL
+oracle B - - | Oracle
+mariadb B - - | MariaDB
+mssql B - - | SQL Server
+mongodb B - - | MongoDB
+redis B - - | Redis
+elasticsearch BD - - | Elasticsearch
+dynamodb B - - | DynamoDB
+@messaging
+kafka BD - - | Kafka
+rabbitmq B - - | RabbitMQ
+@data
+hadoop D - - | Hadoop
+spark D - - | Spark
+flink D - - | Flink
+airflow D - - | Airflow
+hive D - - | Hive
+dbt D - - | dbt
+bigquery D - - | BigQuery
+pandas DA - - | Pandas
+numpy DA - - | NumPy
+kibana DO - - | Kibana
+hdfs D - + | HDFS
+elk-stack BD - + | ELK Stack
+@ai
+pytorch A - - | PyTorch
+tensorflow A - - | TensorFlow
+scikit-learn AD - - | scikit-learn
+huggingface A - - | Hugging Face
+langchain AB - - | LangChain
+opencv A - - | OpenCV
+llm A - - | LLM
+rag A - - | RAG
+mlops AO - - | MLOps
+keras A - + | Keras
+transformers A - + | Transformers
+gpt A - + | GPT
+prompt-engineering A - + | Prompt Engineering
+mlflow AO - + | MLflow
+kubeflow AO - + | Kubeflow
+@infra
+aws BO - - | AWS
+gcp BO - - | GCP
+azure BO - - | Azure
+docker BO - - | Docker
+kubernetes O - - | Kubernetes
+linux BO - - | Linux
+nginx BO - - | Nginx
+terraform O - - | Terraform
+tomcat B - - | Apache Tomcat
+ec2 BO - + | Amazon EC2
+s3 BO - + | Amazon S3
+docker-compose BO - + | Docker Compose
+ubuntu BO - + | Ubuntu
+centos BO - + | CentOS
+@devops
+jenkins O - - | Jenkins
+github-actions O - - | GitHub Actions
+gitlab-ci O - - | GitLab CI
+argocd O - - | Argo CD
+prometheus O - - | Prometheus
+grafana O - - | Grafana
+@tool
+junit B - - | JUnit
+pytest BD - - | pytest
+jest F - - | Jest
+cypress F - - | Cypress
+git FBMDAO - - | Git
+github FBMDAO - - | GitHub
+jira FBMDAO - - | Jira
+figma F - - | Figma
+swagger B - - | Swagger
+playwright F - + | Playwright
+openapi B - + | OpenAPI
+@concept
+rest-api B - - | REST API
