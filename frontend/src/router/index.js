@@ -53,6 +53,12 @@ const router = createRouter({
       meta: { title: '가입 승인 관리', access: ACCESS.ADMIN },
     },
     {
+      path: '/admin/feedback',
+      name: 'admin-feedback',
+      component: () => import('@/views/admin/FeedbackView.vue'),
+      meta: { title: '피드백 관리', access: ACCESS.ROOT },
+    },
+    {
       path: '/:pathMatch(.*)*',
       name: 'not-found',
       // 에러 화면은 연결이 끊겨도 보여야 하므로 나눠서 불러오지 않는다.

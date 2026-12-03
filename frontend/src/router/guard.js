@@ -2,13 +2,15 @@ import { toSafePath } from '@/utils/redirect'
 
 /**
  * 라우트의 meta.access. 없으면 승인된 사용자만 볼 수 있다.
- * public: 누구나, guest: 로그인 전, unapproved: 로그인했지만 승인 전, admin: 반장 · 루트
+ * public: 누구나, guest: 로그인 전, unapproved: 로그인했지만 승인 전, admin: 반장 · 루트,
+ * root: 루트 관리자만
  */
 export const ACCESS = {
   PUBLIC: 'public',
   GUEST: 'guest',
   UNAPPROVED: 'unapproved',
   ADMIN: 'admin',
+  ROOT: 'root',
 }
 
 /** 로그인해야 볼 수 있는 화면인지. */
@@ -43,6 +45,10 @@ export function resolveAccess(to, auth) {
 
   if (access === ACCESS.ADMIN) {
     return auth.isAdmin ? true : { name: 'main' }
+  }
+
+  if (access === ACCESS.ROOT) {
+    return auth.isRoot ? true : { name: 'main' }
   }
 
   return access === ACCESS.UNAPPROVED ? { name: 'main' } : true
