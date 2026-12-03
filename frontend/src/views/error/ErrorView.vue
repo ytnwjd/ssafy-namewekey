@@ -3,6 +3,8 @@ import Button from 'primevue/button'
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 
+import { useFeedbackDialog } from '@/composables/useFeedbackDialog'
+import { useAuthStore } from '@/stores/auth'
 import { clearPageError, ERROR_KIND } from '@/utils/pageError'
 
 const CONTENT = {
@@ -32,7 +34,14 @@ const props = defineProps({
 })
 
 const router = useRouter()
+const auth = useAuthStore()
+const feedback = useFeedbackDialog()
+
 const content = computed(() => CONTENT[props.kind])
+
+function openFeedback() {
+  feedback.open({ category: 'bug', context: `${content.value.code} 에러 화면` })
+}
 
 function handleAction() {
   if (props.kind === ERROR_KIND.NOT_FOUND) {
@@ -55,7 +64,17 @@ function handleAction() {
     <span class="code num" :class="`is-${kind}`">{{ content.code }}</span>
     <h1>{{ content.title }}</h1>
     <p>{{ content.description }}</p>
-    <Button :label="content.action" @click="handleAction" />
+    <div class="actions">
+      <Button :label="content.action" @click="handleAction" />
+      <!-- 승인 전에는 피드백을 보낼 수 없어 숨긴다 -->
+      <Button
+        v-if="auth.isApproved"
+        label="피드백 보내기"
+        severity="secondary"
+        variant="outlined"
+        @click="openFeedback"
+      />
+    </div>
   </section>
 </template>
 
@@ -102,6 +121,13 @@ h1 {
   font-size: 20px;
   line-height: 28px;
   font-weight: 700;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
 }
 
 p {
