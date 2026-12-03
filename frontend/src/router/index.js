@@ -37,8 +37,8 @@ const router = createRouter({
     {
       path: '/signup',
       name: 'signup',
-      component: comingSoon,
-      meta: { title: '회원가입', access: ACCESS.GUEST },
+      component: () => import('@/views/auth/SignupView.vue'),
+      meta: { title: '회원가입', layout: 'blank', access: ACCESS.GUEST },
     },
     {
       path: '/pending',
