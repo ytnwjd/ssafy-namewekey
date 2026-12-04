@@ -19,6 +19,12 @@ export const categoryLabel = (value) => CATEGORY_LABELS[value] ?? value
 export const statusLabel = (value) =>
   FEEDBACK_STATUSES.find((item) => item.value === value)?.label ?? value
 
+/** 유형 배지 색. 버그만 눈에 띄게 한다. */
+export const categoryBadge = (value) => (value === 'bug' ? 'missing' : 'neutral')
+
+/** 상태 배지 색. 아직 안 본 피드백만 초록으로. */
+export const statusBadge = (value) => (value === 'new' ? 'green' : 'neutral')
+
 // 피드백 창이 내용 뒤에 붙이는 환경 정보의 구분선
 const ENVIRONMENT_SEPARATOR = '\n\n---\n'
 

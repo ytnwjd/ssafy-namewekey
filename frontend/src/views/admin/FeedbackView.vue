@@ -2,36 +2,32 @@
 <script setup>
 import Button from 'primevue/button'
 import Paginator from 'primevue/paginator'
-import Select from 'primevue/select'
 import { useToast } from 'primevue/usetoast'
 import { computed, onMounted, ref } from 'vue'
 
-import { fetchClasses } from '@/api/classes'
+import AdminClassSelect from '@/components/admin/AdminClassSelect.vue'
 import AdminTabs from '@/components/admin/AdminTabs.vue'
 import FeedbackHandleDialog from '@/components/admin/FeedbackHandleDialog.vue'
+import BaseBadge from '@/components/common/BaseBadge.vue'
 import { PAGE_SIZE, useFeedbackAdmin } from '@/composables/useFeedbackAdmin'
 import { formatDateTime, formatRelative } from '@/utils/date'
-import { categoryLabel, splitContent, STATUS_TABS, statusLabel } from '@/utils/feedbackAdmin'
+import {
+  categoryBadge,
+  categoryLabel,
+  splitContent,
+  STATUS_TABS,
+  statusBadge,
+  statusLabel,
+} from '@/utils/feedbackAdmin'
 
 const toast = useToast()
 const { items, count, page, status, classId, isLoading, error, ...feedbacks } = useFeedbackAdmin()
 
-const classes = ref([])
 const target = ref(null)
 const isSubmitting = ref(false)
 const dialogError = ref('')
 
-const classOptions = computed(() => [{ id: null, name: '전체 반' }, ...classes.value])
 const currentTab = computed(() => STATUS_TABS.find((tab) => tab.value === status.value))
-
-async function loadClasses() {
-  try {
-    classes.value = await fetchClasses()
-  } catch (failure) {
-    console.error(failure)
-    toast.add({ severity: 'error', summary: '반 목록을 불러오지 못했어요.', life: 5000 })
-  }
-}
 
 function openDialog(item) {
   target.value = item
@@ -70,7 +66,6 @@ async function handleSave(changes) {
 
 onMounted(() => {
   feedbacks.load()
-  loadClasses()
 })
 </script>
 
@@ -83,15 +78,7 @@ onMounted(() => {
         <h1>피드백</h1>
         <p>새로 온 피드백을 확인하고 처리 상태를 남기세요.</p>
       </div>
-      <Select
-        :model-value="classId"
-        :options="classOptions"
-        option-label="name"
-        option-value="id"
-        placeholder="전체 반"
-        aria-label="보는 범위"
-        @update:model-value="feedbacks.selectClass"
-      />
+      <AdminClassSelect :model-value="classId" @update:model-value="feedbacks.selectClass" />
     </div>
 
     <div class="filters" role="group" aria-label="처리 상태">
@@ -123,10 +110,10 @@ onMounted(() => {
     <ul v-else-if="items.length" class="list" :aria-busy="isLoading">
       <li v-for="item in items" :key="item.id" class="item">
         <div class="item-head">
-          <span class="badge" :class="`is-${item.category}`">{{
-            categoryLabel(item.category)
-          }}</span>
-          <span class="badge" :class="`is-${item.status}`">{{ statusLabel(item.status) }}</span>
+          <BaseBadge :variant="categoryBadge(item.category)">
+            {{ categoryLabel(item.category) }}
+          </BaseBadge>
+          <BaseBadge :variant="statusBadge(item.status)">{{ statusLabel(item.status) }}</BaseBadge>
           <span v-if="item.hasScreenshot" class="sub">스크린샷 있음</span>
           <time class="sub time" :datetime="item.createdAt" :title="formatDateTime(item.createdAt)">
             {{ formatRelative(item.createdAt) }}
@@ -271,25 +258,6 @@ h1 {
 
 .time {
   margin-left: auto;
-}
-
-.badge {
-  padding: 2px 10px;
-  border-radius: var(--radius-pill);
-  background: var(--p-surface-100);
-  color: var(--color-text-sub);
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.badge.is-bug {
-  background: var(--color-surface-peach);
-  color: var(--color-accent-strong);
-}
-
-.badge.is-new {
-  background: var(--color-surface-green);
-  color: var(--color-primary-strong);
 }
 
 .content {
