@@ -8,9 +8,17 @@ import { computed, onMounted, ref } from 'vue'
 import AdminClassSelect from '@/components/admin/AdminClassSelect.vue'
 import AdminTabs from '@/components/admin/AdminTabs.vue'
 import FeedbackHandleDialog from '@/components/admin/FeedbackHandleDialog.vue'
+import BaseBadge from '@/components/common/BaseBadge.vue'
 import { PAGE_SIZE, useFeedbackAdmin } from '@/composables/useFeedbackAdmin'
 import { formatDateTime, formatRelative } from '@/utils/date'
-import { categoryLabel, splitContent, STATUS_TABS, statusLabel } from '@/utils/feedbackAdmin'
+import {
+  categoryBadge,
+  categoryLabel,
+  splitContent,
+  STATUS_TABS,
+  statusBadge,
+  statusLabel,
+} from '@/utils/feedbackAdmin'
 
 const toast = useToast()
 const { items, count, page, status, classId, isLoading, error, ...feedbacks } = useFeedbackAdmin()
@@ -102,10 +110,10 @@ onMounted(() => {
     <ul v-else-if="items.length" class="list" :aria-busy="isLoading">
       <li v-for="item in items" :key="item.id" class="item">
         <div class="item-head">
-          <span class="badge" :class="`is-${item.category}`">{{
-            categoryLabel(item.category)
-          }}</span>
-          <span class="badge" :class="`is-${item.status}`">{{ statusLabel(item.status) }}</span>
+          <BaseBadge :variant="categoryBadge(item.category)">
+            {{ categoryLabel(item.category) }}
+          </BaseBadge>
+          <BaseBadge :variant="statusBadge(item.status)">{{ statusLabel(item.status) }}</BaseBadge>
           <span v-if="item.hasScreenshot" class="sub">스크린샷 있음</span>
           <time class="sub time" :datetime="item.createdAt" :title="formatDateTime(item.createdAt)">
             {{ formatRelative(item.createdAt) }}
@@ -250,25 +258,6 @@ h1 {
 
 .time {
   margin-left: auto;
-}
-
-.badge {
-  padding: 2px 10px;
-  border-radius: var(--radius-pill);
-  background: var(--p-surface-100);
-  color: var(--color-text-sub);
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.badge.is-bug {
-  background: var(--color-surface-peach);
-  color: var(--color-accent-strong);
-}
-
-.badge.is-new {
-  background: var(--color-surface-green);
-  color: var(--color-primary-strong);
 }
 
 .content {
