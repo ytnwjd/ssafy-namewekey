@@ -80,7 +80,8 @@ CREATE TABLE IF NOT EXISTS news_stat_daily (
 CREATE INDEX IF NOT EXISTS ix_news_stat_daily_company_date
     ON news_stat_daily (company_id, stat_date);
 
--- 9회차: 관련 뉴스 추천 결과와 실행 기록 (기존 DB에는 migrations/004_related_news.sql로 적용)
+-- 9회차: 관련 뉴스 추천 결과와 실행 기록
+-- 기존 DB에는 migrations/004_related_news.sql, 005_related_news_score_checks.sql로 적용
 -- 기준 기사 한 건을 한 평가 시각에 계산한 기록. 결과가 0건이어도 한 행 남긴다
 CREATE TABLE IF NOT EXISTS related_news_run (
     base_article_id INTEGER     NOT NULL,              -- FK 없음: 없는 기사(input_error)도 기록
@@ -94,7 +95,7 @@ CREATE TABLE IF NOT EXISTS related_news_run (
     PRIMARY KEY (base_article_id, evaluated_at)
 );
 
--- 추천 결과. 점수는 모두 0~1, 소수 4자리 
+-- 추천 결과. 점수는 모두 0~1, 소수 4자리
 CREATE TABLE IF NOT EXISTS related_news (
     base_article_id    INTEGER      NOT NULL REFERENCES news_article(id) ON DELETE CASCADE,
     evaluated_at       TIMESTAMPTZ  NOT NULL,
@@ -114,7 +115,13 @@ CREATE TABLE IF NOT EXISTS related_news (
     CONSTRAINT uq_related_news_related UNIQUE (base_article_id, evaluated_at, related_article_id),
     CONSTRAINT fk_related_news_run FOREIGN KEY (base_article_id, evaluated_at)
         REFERENCES related_news_run (base_article_id, evaluated_at) ON DELETE CASCADE,
-    CONSTRAINT ck_related_news_not_self CHECK (base_article_id <> related_article_id)
+    CONSTRAINT ck_related_news_not_self CHECK (base_article_id <> related_article_id),
+    CONSTRAINT ck_related_news_item_scores CHECK (
+        score_semantic BETWEEN 0 AND 1 AND score_company BETWEEN 0 AND 1
+        AND score_skill BETWEEN 0 AND 1 AND score_keyword BETWEEN 0 AND 1
+        AND score_title BETWEEN 0 AND 1 AND score_category BETWEEN 0 AND 1
+        AND score_recency BETWEEN 0 AND 1 AND score_time_gap BETWEEN 0 AND 1
+    )
 );
 
 -- 추천된 기사가 지워질 때 CASCADE로 찾는 용도
