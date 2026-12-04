@@ -13,7 +13,8 @@ COPY frontend/ .
 RUN npm run build
 
 
-FROM nginx:1.27-alpine
+# nginx.conf의 upstream resolve가 1.27.3부터 되므로 버전을 고정한다
+FROM nginx:1.27.5-alpine
 
 COPY nginx/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist /usr/share/nginx/html
