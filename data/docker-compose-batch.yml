@@ -35,6 +35,8 @@ x-airflow: &airflow
     - ./config/categories.yaml:/opt/news-batch/data/config/categories.yaml:ro
     - ./common:/opt/news-batch/data/common:ro
     - ./storage:/opt/news-batch/data/storage:ro
+    - ./recommendation:/opt/news-batch/data/recommendation:ro
+    - ./spark/jobs/skill_matcher.py:/opt/news-batch/data/spark/jobs/skill_matcher.py:ro
     - batch-reports:/opt/airflow/reports
     - batch-logs:/opt/airflow/logs
 
