@@ -154,7 +154,9 @@ refresh_related_news.py ── 기준 기사마다 ──▶ recommender.py
 
 ## 출력
 
-DDL 파일: `postgres/migrations/004_related_news.sql`(기존 DB, `python -m recommendation.setup_schema`로 적용 가능), 새 DB는 `postgres/init.sql`. 둘 다 여러 번 실행해도 안전하다.
+DDL 파일: 기존 DB는 `postgres/migrations/004_related_news.sql`(테이블) + `005_related_news_score_checks.sql`(항목 점수 제약), 새 DB는 `postgres/init.sql`. 모두 여러 번 실행해도 안전하다.
+
+`python -m recommendation.setup_schema`는 004 · 005를 한 트랜잭션으로 실행한 뒤 두 테이블의 컬럼(이름 · 자료형 · NOT NULL)과 이름 붙은 제약이 아래 표와 같은지 확인한다. 다르면 롤백하고 실패한다. `IF NOT EXISTS`는 이미 있는 테이블을 고치지 않으므로, 모양이 다른 기존 테이블은 이 확인으로 잡는다.
 
 ### `related_news_run` (실행 기록)
 
@@ -181,11 +183,12 @@ DDL 파일: `postgres/migrations/004_related_news.sql`(기존 DB, `python -m rec
 | `rank` | `smallint`, not null, ≥ 1 | 1부터 |
 | `related_article_id` | `integer`, not null, FK → `news_article.id` cascade | 추천 기사, 기준 기사와 달라야 함 |
 | `score` | `numeric(5,4)`, not null, 0~1 | 종합 점수 |
-| `score_semantic` ~ `score_time_gap` | `numeric(5,4)`, not null | 항목별 점수 8개 (위 "점수" 표의 컬럼) |
+| `score_semantic` ~ `score_time_gap` | `numeric(5,4)`, not null, 0~1 | 항목별 점수 8개 (위 "점수" 표의 컬럼) |
 | `computed_at` | `timestamptz`, not null | 실행 기록과 같은 값 |
 
 - PK: `(base_article_id, evaluated_at, rank)`. unique: `(base_article_id, evaluated_at, related_article_id)`.
 - FK `(base_article_id, evaluated_at)` → `related_news_run` cascade. 실행 기록을 지우면 결과도 지워진다.
+- CHECK: `rank >= 1`, `score` 0~1, 항목 점수 8개 0~1(`ck_related_news_item_scores`), 기준 기사 ≠ 추천 기사(`ck_related_news_not_self`).
 - 인덱스: `related_article_id` (추천 기사가 지워질 때 cascade 조회).
 - **ERD와 다른 점:** ERD는 서비스 DB 공통 규칙대로 `id bigint` PK와 `related_news.run_id`를 쓴다. 지금 뉴스 DB는 자연 키를 쓰고, 서비스 DB로 옮길 때 ERD대로 바꾼다.
 
