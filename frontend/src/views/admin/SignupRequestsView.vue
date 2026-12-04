@@ -2,37 +2,22 @@
 <script setup>
 import Button from 'primevue/button'
 import Paginator from 'primevue/paginator'
-import Select from 'primevue/select'
 import { useToast } from 'primevue/usetoast'
-import { computed, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 
-import { fetchClasses } from '@/api/classes'
+import AdminClassSelect from '@/components/admin/AdminClassSelect.vue'
 import AdminTabs from '@/components/admin/AdminTabs.vue'
 import SignupDecisionDialog from '@/components/admin/SignupDecisionDialog.vue'
 import { PAGE_SIZE, useSignupRequests } from '@/composables/useSignupRequests'
-import { useAuthStore } from '@/stores/auth'
 import { formatDateTime, formatRelative } from '@/utils/date'
 
-const auth = useAuthStore()
 const toast = useToast()
 const { items, count, page, classId, isLoading, error, ...requests } = useSignupRequests()
 
-const classes = ref([])
 const target = ref(null)
 const isReject = ref(false)
 const isSubmitting = ref(false)
 const dialogError = ref('')
-
-const classOptions = computed(() => [{ id: null, name: '전체 반' }, ...classes.value])
-
-async function loadClasses() {
-  try {
-    classes.value = await fetchClasses()
-  } catch (failure) {
-    console.error(failure)
-    toast.add({ severity: 'error', summary: '반 목록을 불러오지 못했어요.', life: 5000 })
-  }
-}
 
 function openDialog(item, reject) {
   target.value = item
@@ -83,10 +68,6 @@ async function handleConfirm(reason) {
 
 onMounted(() => {
   requests.load()
-
-  if (auth.isRoot) {
-    loadClasses()
-  }
 })
 </script>
 
@@ -99,16 +80,7 @@ onMounted(() => {
         <h1>가입 승인</h1>
         <p>반 명단과 비교해 승인하세요.</p>
       </div>
-      <Select
-        v-if="auth.isRoot"
-        :model-value="classId"
-        :options="classOptions"
-        option-label="name"
-        option-value="id"
-        placeholder="전체 반"
-        aria-label="보는 범위"
-        @update:model-value="requests.selectClass"
-      />
+      <AdminClassSelect :model-value="classId" @update:model-value="requests.selectClass" />
     </div>
 
     <p v-if="!error" class="count" role="status">

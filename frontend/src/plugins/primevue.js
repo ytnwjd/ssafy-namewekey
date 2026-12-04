@@ -55,6 +55,27 @@ const Forest = definePreset(Aura, {
   },
 })
 
+// 화면 낭독기가 읽는 컴포넌트 기본 문구. 쓰는 것만 한국어로 바꾸고 나머지는 기본값과 합쳐진다
+const locale = {
+  emptySearchMessage: '검색 결과가 없어요.',
+  emptyFilterMessage: '검색 결과가 없어요.',
+  emptyMessage: '고를 수 있는 항목이 없어요.',
+  searchMessage: '검색 결과 {0}개',
+  selectionMessage: '{0}개 선택함',
+  emptySelectionMessage: '선택한 항목이 없어요.',
+  aria: {
+    close: '닫기',
+    previous: '이전',
+    next: '다음',
+    pageLabel: '{page}쪽',
+    firstPageLabel: '첫 쪽',
+    lastPageLabel: '마지막 쪽',
+    nextPageLabel: '다음 쪽',
+    prevPageLabel: '이전 쪽',
+    listLabel: '선택 목록',
+  },
+}
+
 /** PrimeVue와 Toast를 디자인 시스템 프리셋으로 등록한다. */
 export default (app) => {
   app.use(PrimeVue, {
@@ -62,6 +83,7 @@ export default (app) => {
       preset: Forest,
       options: { darkModeSelector: false }, // 라이트 모드만 사용
     },
+    locale,
   })
 
   app.use(ToastService)
