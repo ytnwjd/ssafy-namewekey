@@ -7,7 +7,7 @@ extend-exclude = ["**/migrations/*"]
 select = ["E", "F", "I", "UP", "B", "W"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["apps", "config"]
+known-first-party = ["apps", "config", "data"]
 
 [tool.ruff.lint.per-file-ignores]
 "config/settings/*.py" = ["F403", "F405"]
@@ -15,5 +15,5 @@ known-first-party = ["apps", "config"]
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "config.settings.dev"
 testpaths = ["apps"]
-pythonpath = ["."]
+pythonpath = [".", ".."]
 addopts = "--import-mode=importlib"
