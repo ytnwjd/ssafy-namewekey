@@ -440,18 +440,20 @@ Table banned_word [headercolor: #2E86AB] {
 // - 핫한 채팅방: hot_until timestamptz (Flink가 갱신)
 // - 참여자 unique(room_id, user_id), last_read_message_id
 // - 메시지 index(room_id, created_at), 보낸 사람 set null, deleted_at
+// - Kafka chat.events 발행은 chat_outbox (Transactional Outbox, 12/4 결정)
 // =============================================
 
 TableGroup chat [color: #8E44AD] {
   chat_room
   chat_room_member
   chat_message
+  chat_outbox
 }
 
 Table chat_room [headercolor: #8E44AD] {
   id bigint [pk, increment]
   class_id bigint [not null, ref: > class.id, note: '채팅방은 반별 (기업방 · 주제방 포함). 삭제 규칙 restrict']
-  room_type varchar(20) [not null, note: 'all(반 전체방) / company(기업방) / topic(주제방)']
+  room_type varchar(20) [not null, note: 'all(반 전체방) / company(기업방) / topic(주제방). Kafka chat.events의 room_type도 같은 값 (12/4 all로 통일)']
   name varchar(50) [not null, note: '예: 16기 대전 5반 전체, 카카오, 코테 스터디']
   description varchar(200) [not null, default: '']
   company_id bigint [null, ref: > company.id, note: '기업방일 때만. 반마다 기업방 1개. 삭제 규칙 restrict']
@@ -506,7 +508,10 @@ Table chat_message [headercolor: #8E44AD] {
   }
 
   Note: '''
-  채팅 메시지. WebSocket(Channels)으로 받고 PostgreSQL에 저장한 뒤 Kafka chat.message에 방 id · 시각만 발행 (본문은 보내지 않음).
+  채팅 메시지. WebSocket(Channels)으로 받아 저장하고, 같은 트랜잭션에서 chat_outbox에 Kafka 이벤트를 넣음 (12/4 결정).
+  이벤트: 토픽 chat.events, event_type chat.message.created, key room_id.
+  payload: message_id · room_id · class_id(방의 class_id) · sender_id · room_type(방의 값 그대로) · room_name.
+  본문 · 이름 등 개인정보는 보내지 않음. system 메시지(sender 없음)는 발행하지 않음.
   고치기 기능이 없어서 updated_at 없음.
   채팅 검색(선택 기능): content에 pg_trgm GIN 인덱스 ix_chat_message_content_trgm을 마이그레이션에서 만들고,
   참여 중인 방 안에서만 부분 일치로 찾음 (ES에 넣지 않음, 11/26 결정).
@@ -514,6 +519,35 @@ Table chat_message [headercolor: #8E44AD] {
 }
 
 
+
+Table chat_outbox [headercolor: #8E44AD] {
+  id bigint [pk, increment]
+  event_id uuid [not null, unique, note: 'Envelope의 event_id. 다시 보낼 때도 같은 값']
+  topic varchar(100) [not null, note: '예: chat.events']
+  event_type varchar(100) [not null, note: '예: chat.message.created']
+  message_key varchar(128) [not null, note: 'Kafka record key. chat.events는 room_id']
+  envelope jsonb [not null, note: '보낼 Envelope 전체 (event_id · event_type · schema_version · source · occurred_at · produced_at · payload). 다시 보낼 때도 그대로']
+  status varchar(20) [not null, default: 'pending', note: 'pending(보낼 것) / sent(Kafka ACK 받음) / failed(최대 재시도 10회 넘김)']
+  attempt_count smallint [not null, default: 0, note: '보낸 횟수. 10회 넘으면 failed']
+  next_attempt_at timestamptz [not null, note: '다음에 보낼 수 있는 시각. 실패하면 Full Jitter로 미룸 (최대 300초)']
+  locked_until timestamptz [null, note: '발행기가 잡아 둔 시각 (lease 60초). 안 잡혀 있으면 null']
+  lock_token uuid [null, note: '잡은 발행기 표시. 자기가 잡은 행만 sent로 바꿈. 안 잡혀 있으면 null']
+  last_error varchar(500) [not null, default: '', note: '마지막 실패 이유 (정제한 글자, 개인정보 없음)']
+  sent_at timestamptz [null, note: 'ACK 받은 시각. 아직이면 null. 보낸 뒤 7일 지나면 지움']
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+
+  indexes {
+    (status, next_attempt_at) [name: 'ix_chat_outbox_status_next', note: '발행기 조회: pending이면서 시각이 된 것 100개, FOR UPDATE SKIP LOCKED']
+    (sent_at) [name: 'ix_chat_outbox_sent', note: '보낸 지 7일 지난 행 정리']
+  }
+
+  Note: '''
+  채팅 이벤트 발행 대기열 (Transactional Outbox, Kafka 메시지 설계 4절).
+  chat_message 저장과 같은 트랜잭션에서 넣고, 발행기가 1초마다 꺼내 Kafka에 보낸 뒤 ACK를 받으면 sent.
+  Envelope 안에 필요한 값을 다 담으므로 chat_message와 FK로 잇지 않음 (메시지가 지워져도 보낸 기록은 남김).
+  '''
+}
 
 
 // =============================================
