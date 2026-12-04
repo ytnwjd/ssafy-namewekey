@@ -1,0 +1,6 @@
+# 레포 루트를 빌드 컨텍스트로 쓰는 이미지(frontend)용. 필요한 폴더만 보낸다
+*
+!frontend/
+!nginx/
+frontend/node_modules/
+frontend/dist/

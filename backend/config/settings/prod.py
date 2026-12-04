@@ -26,9 +26,12 @@ CSRF_TRUSTED_ORIGINS = env.list("CSRF_TRUSTED_ORIGINS", default=[])
 
 # HTTPS는 nginx가 처리하고 X-Forwarded-Proto로 알려 준다
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
-SESSION_COOKIE_SECURE = True
-CSRF_COOKIE_SECURE = True
-REFRESH_COOKIE_SECURE = True
+
+# 쿠키는 HTTPS로만 보낸다. 로컬에서 http로 compose를 확인할 때만 COOKIE_SECURE=false
+COOKIE_SECURE = env.bool("COOKIE_SECURE", default=True)
+SESSION_COOKIE_SECURE = COOKIE_SECURE
+CSRF_COOKIE_SECURE = COOKIE_SECURE
+REFRESH_COOKIE_SECURE = COOKIE_SECURE
 
 # 프로세스가 여러 개여도 로그인 실패 횟수를 같이 센다 (개발은 기본값인 메모리)
 CACHES = {
