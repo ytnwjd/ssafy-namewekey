@@ -6,3 +6,4 @@ PyYAML
 pytest
 confluent-kafka
 reportlab==4.2.5
+regex
