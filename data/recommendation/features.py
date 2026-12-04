@@ -3,13 +3,20 @@
 DB와 네트워크를 쓰지 않는 순수 함수만 둔다. recommender가 후보를 조회한 뒤
 기사마다 score → is_excluded를 부르고, 남은 후보를 rank_key로 정렬해 상위 N개를 저장한다.
 의미 유사도는 SQL에서 `1 - (embedding <=> 기준 임베딩)`으로 계산해 넘긴다.
+스킬은 recommender가 기사를 읽을 때 load_skill_patterns(한 번) → extract_skills로 뽑아
+Article.skill_slugs에 넣는다. score는 스킬 사전을 모른다.
 """
 
+import importlib.util
 import math
 import re
 import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
+
+from common.skill_dictionary import DEFAULT_PATH as DEFAULT_SKILLS_PATH
+from common.skill_dictionary import load_dictionary
 
 # 항목별 가중치. 합이 1.0이라 종합 점수도 0~1
 WEIGHTS = {
@@ -35,6 +42,9 @@ DIGITS = 4  # 저장 컬럼 NUMERIC(5,4)와 같은 자릿수
 
 SECONDS_PER_DAY = 86400
 TITLE_REMOVE = re.compile(r"[^0-9a-z가-힣]")
+
+# 8회차 Spark 배치와 같은 별칭 패턴을 쓴다. spark/jobs는 패키지가 아니라 파일 경로로 불러온다
+SKILL_MATCHER_PATH = Path(__file__).resolve().parents[1] / "spark" / "jobs" / "skill_matcher.py"
 
 
 @dataclass(frozen=True)
@@ -70,6 +80,40 @@ class ScoreBreakdown:
 def normalize_title(title):
     """같은 제목을 가리려고 NFKC · 소문자로 바꾼 뒤 한글 · 영문 · 숫자만 남긴다."""
     return TITLE_REMOVE.sub("", unicodedata.normalize("NFKC", title or "").lower())
+
+
+def _build_alias_pattern():
+    """8회차 skill_matcher.build_alias_pattern을 파일 경로로 불러온다."""
+    spec = importlib.util.spec_from_file_location("skill_matcher", SKILL_MATCHER_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    return module.build_alias_pattern
+
+
+def load_skill_patterns(path=DEFAULT_SKILLS_PATH):
+    """스킬 사전을 검증해 읽고 slug별 별칭 정규식을 만든다.
+
+    패턴이 Java 정규식(\\p{L})이라 표준 re가 아닌 regex 패키지로 컴파일한다.
+    점수 함수만 쓰는 쪽은 regex 없이도 이 모듈을 import할 수 있게 여기서 불러온다.
+    """
+    import regex
+
+    build_alias_pattern = _build_alias_pattern()
+
+    return {
+        skill["slug"]: regex.compile(
+            build_alias_pattern(skill["slug"], skill["aliases"], skill["is_strict"])
+        )
+        for skill in load_dictionary(path)
+    }
+
+
+def extract_skills(text, patterns):
+    """글에서 별칭이 나온 스킬 slug 집합. 기사는 제목 + ' ' + 요약을 넘긴다."""
+    text = text or ""
+
+    return frozenset(slug for slug, pattern in patterns.items() if pattern.search(text))
 
 
 def jaccard(left, right):
