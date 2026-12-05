@@ -1,4 +1,3 @@
-import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,10 +6,8 @@ from common.skill_dictionary import load_dictionary
 from recommendation.features import DEFAULT_SKILLS_PATH, extract_skills, load_skill_patterns
 from tests.test_recommendation_features import FIXTURE
 
-HAS_REGEX = importlib.util.find_spec("regex") is not None
 
-
-@unittest.skipUnless(HAS_REGEX, "regex 패키지가 있어야 한다 (data/requirements.txt)")
+# regex는 필수 의존성이다 (data/requirements.txt). 없으면 건너뛰지 않고 setUpClass에서 실패한다
 class SkillExtractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -37,6 +34,24 @@ class SkillExtractTests(unittest.TestCase):
 
     def test_alias_inside_longer_word_is_not_matched(self):
         self.assertEqual(self.skills("JavaScript 프레임워크"), {"javascript"})
+
+    def test_special_character_aliases(self):
+        self.assertEqual(
+            self.skills("C++와 C# 그리고 .NET, Node.js 서버"),
+            {"cpp", "csharp", "dotnet", "nodejs"},
+        )
+        self.assertEqual(self.skills("C#을 쓰는 게임 서버"), {"csharp"})
+
+    def test_special_character_alias_does_not_match_shorter_skill(self):
+        self.assertEqual(self.skills("C++ 개발자"), {"cpp"})
+        self.assertEqual(self.skills("ASP.NET Core 전환"), {"aspnet"})
+        self.assertEqual(self.skills("C 언어로 짠 커널"), {"c"})
+
+    def test_repeated_mentions_count_once(self):
+        result = self.skills("Kafka 도입 뒤 Kafka 운영, 카프카 장애 회고")
+
+        self.assertEqual(result, {"kafka"})
+        self.assertIsInstance(result, frozenset)
 
     def test_case_policy(self):
         self.assertIn("kafka", self.skills("kafka 운영"))
