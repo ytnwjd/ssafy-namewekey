@@ -2,7 +2,7 @@
 
 바꿀 때는 먼저 합의하고 이 문서와 점수 코드(`recommendation/features.py`) · 결과 테이블 DDL을 같이 수정한다.
 
-작성일: 2026-12-04 · 상태: **초안** (점수 · 결과 테이블은 확정, 후보 조회 SQL과 오류 코드는 `recommender.py` 구현 후 확정)
+작성일: 2026-12-04 · 확정: 2026-12-05 · 상태: **확정** (`recommender.py` · 실행 스크립트 · DAG 머지 후 코드와 대조 필요)
 
 ## 처리 흐름
 
@@ -31,19 +31,21 @@ refresh_related_news.py ── 기준 기사마다 ──▶ recommender.py
 
 | 인자 | 형식 | 예 | 의미 |
 | --- | --- | --- | --- |
-| `--as-of` | UTC, `...Z` | `2026-12-04T00:00:00Z` | 평가 시각. 결과 키 `evaluated_at` |
-| `--top-n` | 정수 ≥ 1 | `5` (기본) | 저장할 최대 결과 수 |
+| `--as-of` | UTC, `YYYY-MM-DDTHH:MM:SSZ` | `2026-12-04T00:00:00Z` | 평가 시각. 결과 키 `evaluated_at` |
+| `--top-n` | 정수 1~32767 | `5` (기본) | 저장할 최대 결과 수 (`rank`가 `smallint`라 상한) |
 
-- 시각 형식은 스트리밍 · 배치 계약과 같다 (초 단위, 끝에 `Z`).
-- 시간대가 없는 값은 받지 않는다. `features.score` · `is_excluded`는 `as_of`가 naive datetime이면 `ValueError`를 낸다.
+- 시각 형식은 스트리밍 · 배치 계약과 같다 (초 단위, 끝에 `Z`). 명령줄은 이 형식만 받는다. `+00:00` · 날짜만 · 없는 날짜(`02-30`)는 인자 오류다.
+- 시간대가 없는 값은 받지 않는다. `recommend()` · `features.score` · `is_excluded`는 `as_of`가 naive datetime이면 `ValueError`를 낸다. 시간대가 있으면 UTC로 바꿔 쓴다.
 - DAG는 `data_interval_end`를 그대로 `as_of`로 넘긴다. 수동 재실행 · backfill은 `--as-of`만 바꾸면 된다.
 - **미래 기사 제외:** 후보의 `published_at` **또는** `collected_at`이 `as_of`보다 늦으면 후보가 아니다. 발행은 과거인데 늦게 수집된 기사도 그 시각에는 몰랐던 기사라서 뺀다.
 
 ### 정기 갱신 대상
 
-- 매일 02:00 KST (8회차 `news_stat_daily` 01:00 다음).
-- 기준 기사 = `as_of - 7일 < collected_at <= as_of`이고 `embedding_status = 'done'`인 기사.
-- 기준 기사 하나가 실패해도 다른 기사는 계속 계산하고, 실패 건수를 로그로 남긴다.
+- DAG `related_news` (`airflow/dags/related_news_dag.py`): 매일 02:00 KST (`0 2 * * *`, `Asia/Seoul`, 8회차 `news_stat_daily` 01:00 다음). `catchup` 끔, 동시 실행 1개, 재시도 2회 · 5분 간격.
+- `as_of` = `data_interval_end`를 UTC로 바꾼 값. 예: 12/5 02:00 KST 실행 → `--as-of 2026-12-04T17:00:00Z`.
+- 기준 기사 = `as_of - 7일 < collected_at <= as_of`이고 `embedding_status = 'done'`인 기사, ID 순서. 스킬 사전은 한 번만 읽어 모든 기사에 쓴다.
+- 기준 기사마다 따로 트랜잭션을 쓴다. 하나가 실패해도 다른 기사는 계속 계산하고, 실패 건수를 로그로 남긴다 (아래 "실행").
+- 실패(`failed`)가 1건이라도 있으면 종료 코드 1 → Airflow가 재시도한다. 재시도는 같은 `as_of`로 전체를 다시 계산하므로 이미 저장된 기사는 같은 결과로 교체된다. `input_error`만 있으면 성공(0)이다.
 
 ## 입력
 
@@ -88,9 +90,13 @@ refresh_related_news.py ── 기준 기사마다 ──▶ recommender.py
 | 경우 | `error_message` |
 | --- | --- |
 | 기준 기사 ID가 없음 | `article_not_found` |
-| 기준 기사의 임베딩이 없음 (`embedding_status <> 'done'` 또는 `embedding` null) | `embedding_missing` |
+| 기준 기사의 임베딩이 없음 (`embedding_status <> 'done'` 또는 `embedding` null 또는 길이 0 벡터) | `embedding_missing` |
+| 기준 기사가 평가 시각 이후 (`published_at > as_of` 또는 `collected_at > as_of`) | `future_article` |
 
+- 확인 순서는 위 표 순서다. 처음 걸린 하나만 `error_message`에 남긴다.
+- 길이 0 벡터는 코사인 유사도를 정의할 수 없어서 임베딩 없음으로 본다.
 - 실행 기록만 남기고 결과는 넣지 않는다. 같은 기준 기사의 다른 평가 시각 결과는 그대로다.
+- **같은 키에 정상 결과가 있으면 덮어쓰지 않는다.** 같은 `(기준 기사, 평가 시각)`에 이미 `ok` · `empty` 실행 기록이 있으면 `input_error`는 저장하지 않고 기존 결과를 남긴다 (나중에 임베딩이 지워져도 그 시각의 정상 결과는 유지). 호출 결과로는 `input_error`를 돌려준다.
 - 명세 F903의 "갱신 실패"(DB 오류 등)는 입력 오류가 아니다. 트랜잭션을 롤백해 기존 결과를 남기고, 실행 기록도 쓰지 않는다.
 
 ## 후보
@@ -99,8 +105,12 @@ refresh_related_news.py ── 기준 기사마다 ──▶ recommender.py
 
 | 후보군 | 조건 | 최대 |
 | --- | --- | --- |
-| 의미 후보 | 코사인 거리(`<=>`)가 가까운 순 (HNSW 인덱스) | 50개 |
-| 최근 후보 | `as_of - 30일 < published_at`, 최신 발행 순 | 200개 |
+| 의미 후보 | 코사인 거리(`<=>`)가 가까운 순, 같으면 ID 오름차순 | 50개 |
+| 최근 후보 | `as_of - 720시간(30일) < published_at`, 최신 발행 순, 같으면 ID 오름차순 | 200개 |
+
+- **의미 후보는 HNSW 인덱스를 쓰지 않고 정확히 정렬한다** (`ORDER BY (embedding <=> 기준) + 0, id`). HNSW는 근사 검색이라 필터와 같이 쓰면 50개보다 적게 나오거나 실행마다 달라질 수 있어서, 같은 `as_of`면 같은 결과라는 규칙을 지키려고 정확 정렬을 고른다. 대가로 후보 기사 수만큼 거리를 계산한다 (기사 수가 수만 건을 넘으면 다시 검토).
+- 기준 기사와 두 후보군은 한 SQL 문으로 읽는다 (같은 스냅숏). 기준 기사가 입력 오류면 후보를 읽지 않는다.
+- `candidate_count` = 두 후보군을 합친 뒤의 기사 수 (기준 기사 제외).
 
 두 후보군 모두 SQL에서 먼저 뺀다.
 
@@ -109,6 +119,8 @@ refresh_related_news.py ── 기준 기사마다 ──▶ recommender.py
 - 미래 기사 (`published_at > as_of` 또는 `collected_at > as_of`)
 
 `is_excluded`의 `self` · `future`는 SQL이 놓쳤을 때를 위한 안전망이다.
+
+- 의미 유사도는 SQL에서 `1 - (embedding <=> 기준 임베딩)`으로 계산한다. 후보 임베딩이 길이 0 벡터라 값이 없거나(`NULL` · `NaN` · 무한대) 계산할 수 없으면 0으로 넘긴다. 그러면 `low_similarity`로 빠진다 (제외 순서는 그대로).
 
 ## 점수 (`features.score`)
 
@@ -219,6 +231,41 @@ INSERT INTO related_news (...) VALUES (...), ...;   -- 결과가 있을 때만
 - 중간에 실패하면 롤백되어 이전 결과가 그대로 남는다.
 - 다른 평가 시각의 결과는 건드리지 않는다. 지난 평가 시각 결과를 지우는 정책은 아직 없다.
 - 같은 입력 · 같은 `as_of`면 재실행 결과는 `computed_at`을 빼고 같아야 한다.
+- **동시 실행:** 저장하는 실행은 `(기준 기사, 평가 시각)` 키로 advisory lock(`pg_advisory_xact_lock`)을 잡은 뒤 읽고 쓴다. 같은 키를 두 번 동시에 돌려도 하나씩 차례로 교체되어 결과가 섞이지 않는다. 격리 수준은 `READ COMMITTED`라 잠금을 기다린 뒤에는 새 스냅숏으로 읽는다.
+- **`--dry-run`:** 읽기 전용 트랜잭션으로 계산만 하고 아무것도 쓰지 않는다 (잠금도 잡지 않음).
+- `computed_at`은 실행 기록과 결과 행에 같은 값을 넣는다.
+
+## 실행
+
+| 명령 | 하는 일 | 종료 코드 |
+| --- | --- | --- |
+| `python -m recommendation.setup_schema` | 기존 뉴스 DB에 결과 테이블 만들기 (최초 1회, 여러 번 실행해도 안전) | 0 성공 |
+| `python -m recommendation.run_recommendation --article-id 1 --as-of 2026-12-04T00:00:00Z [--top-n 5] [--dry-run]` | 기사 한 건 계산 · 저장, 결과를 JSON 한 줄로 출력 | 0 `ok` · `empty`, 2 `input_error` 또는 인자 오류 |
+| `python -m recommendation.refresh_related_news --as-of 2026-12-04T00:00:00Z [--top-n 5]` | 정기 갱신 대상 전체 계산 · 저장 (DAG가 부름) | 0 실패 없음, 1 실패 1건 이상, 2 인자 오류 |
+
+- `--article-id`는 PostgreSQL `integer` 범위여야 한다.
+- 스킬 사전 경로는 기본 `config/skills.yaml`, 환경 변수 `NEWS_BATCH_SKILLS_PATH`가 있으면 그 파일 (Airflow 컨테이너).
+- DB 오류 같은 실행 예외는 `input_error`가 아니라 예외로 올라온다. `run_recommendation`은 그대로 실패하고, `refresh_related_news`는 그 기사를 `failed`로 세고 다음 기사로 넘어간다.
+
+`run_recommendation` 출력 (기준 기사 1, `--top-n 1`, 한 줄을 보기 좋게 펼침):
+
+```json
+{"base_article_id": 1, "evaluated_at": "2026-12-04T00:00:00Z", "computed_at": "2026-12-05T08:47:49.221436+00:00",
+ "status": "ok", "candidate_count": 6, "excluded_counts": {"same_title": 1, "low_similarity": 1},
+ "recommendations": [{"rank": 1, "related_article_id": 2,
+   "score": {"semantic": 0.9507, "company": 1.0, "skill": 1.0, "keyword": 0.5, "title": 0.2222,
+             "category": 1.0, "recency": 0.8904, "time_gap": 0.8669, "total": 0.8762}}],
+ "error_message": "", "result_count": 1}
+```
+
+`refresh_related_news` 로그 (입력 오류 · 실행 예외는 기사마다 한 줄, 끝에 요약 한 줄. Airflow 태스크 로그에 남음):
+
+```txt
+WARNING:recommendation.refresh_related_news:article_id=7 input_error=embedding_missing
+ERROR:recommendation.refresh_related_news:Recommendation failed for article_id=42
+Traceback (most recent call last): ...
+INFO:recommendation.refresh_related_news:as_of=2026-12-04T00:00:00+00:00 targets=8 ok=5 empty=1 input_error=1 failed=1 elapsed_seconds=0.412
+```
 
 ## 대조 규칙 (F904)
 
@@ -244,7 +291,10 @@ ORDER BY n.rank;
 
 ### 테스트 기사와 기대 결과
 
-노션 "9회차 관통"의 테스트 기사 10개 (DB fixture `tests/recommendation/fixture.sql`, 단위 테스트 `tests/test_recommendation_features.py`), `as_of = 2026-12-04T00:00:00Z`, 상위 5.
+노션 "9회차 관통"의 테스트 기사 10개, `as_of = 2026-12-04T00:00:00Z`, 상위 5.
+
+- 단위 테스트: `tests/test_recommendation_features.py` (점수 · 제외 · 순위), `tests/test_recommender.py` (DB 없이 계산 · 명령줄 · 갱신 배치).
+- DB 테스트: `tests/test_recommender_integration.py`. 같은 기사를 Python fixture로 넣는다 (`fixture.sql` 대신). 1536차원 중 앞 3칸만 값. 일회용 pgvector DB `recommendation_test`가 필요하고 `RECOMMENDATION_TEST_DSN`이 없으면 건너뛴다. 테스트마다 임시 스키마에 `init.sql`과 004를 실행하고 끝나면 지운다.
 
 | 기준 기사 | 기대 결과 |
 | --- | --- |
@@ -252,3 +302,5 @@ ORDER BY n.rank;
 | 8 | `empty`, 결과 0행 |
 | 7 (임베딩 없음) | `input_error`, `embedding_missing` |
 | 999 (없는 기사) | `input_error`, `article_not_found` |
+| 6 (발행이 미래) · 10 (수집이 미래) | `input_error`, `future_article` |
+| 1 재실행 (같은 `as_of`) | 실행 기록 · 결과가 `computed_at`만 빼고 같음 |
