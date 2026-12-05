@@ -899,7 +899,7 @@ Table related_news [headercolor: #16A085] {
 
   Note: '''
   관련 뉴스 추천 결과 (9회차). 기준 기사마다 상위 N개 (기본 5).
-  CHECK: rank >= 1, score 0~1, base_article_id <> related_article_id.
+  CHECK: rank >= 1, score · 항목 점수 8개 0~1, base_article_id <> related_article_id.
   서비스 조회: related_news_run에서 기준 기사의 status ok · empty 중 가장 최근 evaluated_at을 고르고, 그 run_id의 결과를 rank 순서로.
   지금 뉴스 DB에는 run_id 대신 (base_article_id, evaluated_at)로 실행 기록을 가리키고 (base_article_id, evaluated_at, rank)가 PK.
   쓰는 곳: 기업 위키 상세 뉴스의 관련 기사, 메인 관심 기업 뉴스.
