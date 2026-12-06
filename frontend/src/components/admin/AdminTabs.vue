@@ -3,8 +3,9 @@
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 
+import BaseBadge from '@/components/common/BaseBadge.vue'
 import { useAuthStore } from '@/stores/auth'
-import { adminRoleLabel } from '@/utils/adminRole'
+import { adminRoleBadge, adminRoleLabel } from '@/utils/adminRole'
 
 const auth = useAuthStore()
 
@@ -25,9 +26,9 @@ const roleLabel = computed(() => adminRoleLabel(auth.user))
       </RouterLink>
     </nav>
 
-    <span v-if="roleLabel" class="role" :class="{ 'is-root': auth.isRoot }">
+    <BaseBadge v-if="roleLabel" class="role" :variant="adminRoleBadge(auth.user)">
       {{ roleLabel }}
-    </span>
+    </BaseBadge>
   </div>
 </template>
 
@@ -71,17 +72,5 @@ const roleLabel = computed(() => adminRoleLabel(auth.user))
 /* 탭이 없으면(반장) 배지만 오른쪽에 둔다 */
 .role {
   margin: 6px 0 6px auto;
-  padding: 2px 10px;
-  border-radius: var(--radius-pill);
-  background: var(--color-surface-green);
-  color: var(--color-primary-strong);
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 18px;
-}
-
-.role.is-root {
-  background: var(--color-surface-peach);
-  color: var(--color-accent-strong);
 }
 </style>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { adminRoleLabel } from '@/utils/adminRole'
+import { adminRoleBadge, adminRoleLabel } from '@/utils/adminRole'
 
 describe('관리자 역할 배지', () => {
   it('루트는 루트 관리자', () => {
@@ -27,4 +27,14 @@ describe('관리자 역할 배지', () => {
       expect(adminRoleLabel(user)).toBe('')
     },
   )
+})
+
+describe('관리자 역할 배지 색', () => {
+  it('루트는 피치', () => {
+    expect(adminRoleBadge({ role: 'root', class: null })).toBe('missing')
+  })
+
+  it('반장은 초록', () => {
+    expect(adminRoleBadge({ role: 'leader', class: null })).toBe('green')
+  })
 })

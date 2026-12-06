@@ -13,3 +13,8 @@ export function adminRoleLabel(user) {
 
   return ''
 }
+
+/** 역할 배지 색. 루트는 피치, 반장은 초록 */
+export function adminRoleBadge(user) {
+  return user?.role === 'root' ? 'missing' : 'green'
+}
