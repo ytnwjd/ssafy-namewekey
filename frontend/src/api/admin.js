@@ -34,3 +34,13 @@ export function updateFeedback(id, { status, adminMemo }) {
 export function fetchFeedbackScreenshot(id, { signal } = {}) {
   return client.get(`/admin/feedback/${id}/screenshot/`, { responseType: 'blob', signal })
 }
+
+/** 반 구성원 목록. 반장이 먼저 온다. 루트만. */
+export function fetchClassMembers(classId) {
+  return client.get(`/admin/classes/${classId}/members/`)
+}
+
+/** 반장 지정(leader) · 해제(member). 루트만. */
+export function updateClassMemberRole(classId, userId, role) {
+  return client.patch(`/admin/classes/${classId}/members/${userId}/`, { role })
+}
