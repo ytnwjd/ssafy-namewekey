@@ -104,3 +104,19 @@ class FeedbackUpdateSerializer(serializers.ModelSerializer):
         if not attrs:
             raise serializers.ValidationError("바꿀 상태나 메모를 보내 주세요.")
         return attrs
+
+
+class ClassMemberSerializer(serializers.ModelSerializer):
+    """반장 지정 화면의 반 구성원 한 줄. 역할 변경 응답도 같은 모양이다."""
+
+    class Meta:
+        model = User
+        fields = ["id", "name", "email", "role", "created_at"]
+
+
+class ClassMemberRoleSerializer(serializers.Serializer):
+    """반장 지정 · 해제 요청."""
+
+    role = serializers.ChoiceField(
+        choices=[User.Role.LEADER, User.Role.MEMBER], help_text="leader 지정 · member 해제"
+    )
