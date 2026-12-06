@@ -2,8 +2,10 @@
 
 from rest_framework import serializers
 
-from apps.accounts.models import User
+from apps.accounts.models import Classroom, User
 from apps.accounts.serializers import ClassBriefSerializer
+from apps.common.banned_words import normalize_word
+from apps.common.models import BannedWord
 from apps.feedback.models import Feedback
 
 
@@ -104,3 +106,40 @@ class FeedbackUpdateSerializer(serializers.ModelSerializer):
         if not attrs:
             raise serializers.ValidationError("바꿀 상태나 메모를 보내 주세요.")
         return attrs
+
+
+class BannedWordSerializer(serializers.ModelSerializer):
+    """금칙어 목록의 한 줄. 추가 응답도 같은 모양이다. class가 null이면 모든 반 적용."""
+
+    created_by = UserBriefSerializer(read_only=True, allow_null=True)
+
+    class Meta:
+        model = BannedWord
+        fields = ["id", "word", "is_active", "created_by", "created_at"]
+
+    def get_fields(self):
+        """class는 파이썬 예약어라 여기서 추가한다."""
+        fields = super().get_fields()
+        fields["class"] = ClassBriefSerializer(source="classroom", read_only=True, allow_null=True)
+        return fields
+
+
+class BannedWordCreateSerializer(serializers.Serializer):
+    """금칙어 추가 요청. 반장은 class_id를 보내지 않아도 자기 반으로 들어간다."""
+
+    word = serializers.CharField(max_length=50)
+    class_id = serializers.PrimaryKeyRelatedField(
+        queryset=Classroom.objects.all(),
+        source="classroom",
+        allow_null=True,
+        required=False,
+        default=None,
+        help_text="루트만. null이면 모든 반 적용",
+    )
+
+    def validate_word(self, value):
+        """소문자 · 공백 하나로 정리해서 저장한다."""
+        word = normalize_word(value)
+        if not word:
+            raise serializers.ValidationError("단어를 입력해 주세요.")
+        return word
