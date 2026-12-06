@@ -356,6 +356,7 @@ Table wiki_document [headercolor: #2E86AB] {
   위키 문서. 개인 위키와 기업 위키를 한 테이블에 두고 doc_type으로 구분 (11/26 결정).
   개인 위키는 가입 승인 때 자동 생성, 기업 위키는 기업을 처음 열거나 추가할 때 생성.
   저장 · 숨김 · 삭제 시 ES wiki 인덱스에 비동기 반영.
+  CHECK: doc_type in (personal, company) (ck_wiki_document_doc_type).
   '''
 }
 
@@ -385,6 +386,7 @@ Table wiki_section [headercolor: #2E86AB] {
   기본 섹션은 지울 수 없고 제목 · 권한만 바꿈. 하위 섹션은 상위 섹션의 edit_scope로 시작.
   보유 기술 · 한 줄 소개는 섹션이 아니라 프로필 헤더에서 프로필 값으로 보여 줌.
   저장 전에 금칙어 필터를 통과해야 함.
+  CHECK: edit_scope in (owner, class, all) (ck_wiki_section_edit_scope).
   '''
 }
 
@@ -403,7 +405,7 @@ Table wiki_revision [headercolor: #2E86AB] {
 
   indexes {
     (section_id, version) [unique, name: 'uq_wiki_revision_section_version']
-    (document_id, created_at) [name: 'ix_wiki_revision_document_created', note: '문서 편집 이력 목록']
+    (document_id, created_at) [name: 'ix_wiki_revision_doc_created', note: '문서 편집 이력 목록. Django 인덱스 이름 30자 제한 때문에 document를 doc으로 줄임']
   }
 
   Note: '''
