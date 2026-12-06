@@ -15,6 +15,10 @@ COPY backend/requirements.txt .
 RUN pip install -r requirements.txt
 
 COPY backend/ ./
+
+# 공통 사전 파일은 로더와 YAML 두 개만 이미지에 포함한다.
+# 현재 data는 __init__.py가 없는 네임스페이스 패키지로 불러온다.
+# 로더가 data.common의 다른 모듈에 의존하게 되면 COPY 범위와 이미지 검증 조건을 함께 갱신한다.
 COPY data/common/skill_dictionary.py ./data/common/
 COPY data/config/skills.yaml ./data/config/
 

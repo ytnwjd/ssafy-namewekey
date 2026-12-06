@@ -1,9 +1,10 @@
-"""Run from any directory with Python 3 and Docker Compose 2.24.4 or newer.
+"""실제 Compose 환경에서 신규 배포의 스킬 사전 초기화를 검증한다.
 
+저장소 루트에서 다음 명령을 실행한다.
     python backend/tests/deployment/verify_skill_init.py
 
-Compose 2.24.4 is required for the !override tag. Python assertions must be enabled.
-Builds uniquely tagged images and removes its own Compose projects and images.
+assert가 활성화된 Python 3과 !override를 지원하는 Docker Compose 2.24.4 이상이 필요하다.
+검증용 Compose 프로젝트와 고유 태그의 이미지를 생성하고 실행 후 정리한다.
 """
 
 import hashlib
@@ -110,7 +111,7 @@ print(json.dumps([len(skill_dictionary.load_dictionary(path)),
                                       "python", "-c", script))
     assert hashes == [hashlib.sha256((ROOT / p).read_bytes()).hexdigest()
                       for p in DICTIONARY_FILES], hashes
-    # The image's validated count also describes the source once both hashes match.
+    # 두 파일의 SHA256이 일치하면 이미지에서 검증한 스킬 개수가 원본과 같다.
     assert count > 0, "The source skill dictionary is empty"
     print(f"Image dictionary: {count} entries, SHA256 {hashes}", flush=True)
     return count
@@ -141,19 +142,18 @@ def verify_api(args):
                 raise
             time.sleep(1)
     roles = request(base, "job-roles/")["data"]
+    # 초기 시드 마이그레이션의 반 1개와 직군 6개를 검증한다. 시드 구성이 바뀌면 기대값도 갱신한다.
     assert len(classes) == 1 and len(roles) == 6, (classes, roles)
-    role = next(row["slug"] for row in roles if row["slug"] == "backend")
+    assert "backend" in {row["slug"] for row in roles}
     for query, slug in (("Python", "python"), ("파이썬", "python"),
                         ("C++", "cpp"), ("C#", "csharp")):
         skills = request(base, f"skills/?{urlencode({'q': query})}")["data"]
         assert slug in {row["slug"] for row in skills}, (query, skills)
-        if slug == "python":
-            python_slug = next(row["slug"] for row in skills if row["slug"] == slug)
 
     signup = request(base, "auth/signup/", 201, {
         "email": EMAIL, "password": PASSWORD, "name": "스킬 검증",
         "class_id": classes[0]["id"], "terms_agreed": True,
-        "desired_roles": [role], "skills": [{"skill_slug": python_slug, "level": 2}],
+        "desired_roles": ["backend"], "skills": [{"skill_slug": "python", "level": 2}],
     })["data"]
     assert signup["status"] == "pending", signup
     django(args, "from apps.accounts.models import User; "
