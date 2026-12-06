@@ -1,7 +1,7 @@
 import math
 import unittest
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from recommendation.features import (
     EXCLUDE_REASONS,
@@ -16,13 +16,13 @@ from recommendation.features import (
     score,
 )
 
-AS_OF = datetime(2026, 12, 4, tzinfo=UTC)
+AS_OF = datetime(2026, 12, 4, tzinfo=timezone.utc)
 KAKAO, NAVER = 11, 22
 
 
 def at(month, day, hour=9):
     """2026년 UTC 시각."""
-    return datetime(2026, month, day, hour, tzinfo=UTC)
+    return datetime(2026, month, day, hour, tzinfo=timezone.utc)
 
 
 def article(
