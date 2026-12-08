@@ -24,6 +24,7 @@ from apps.adminpanel.serializers import (
 from apps.common.exceptions import BusinessError
 from apps.common.permissions import ClassScopedMixin, IsClassLeader, IsRootAdmin
 from apps.feedback.models import Feedback
+from apps.wiki.services import create_personal_wiki
 
 # 저장된 스크린샷 확장자 → 응답 Content-Type
 SCREENSHOT_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp"}
@@ -84,6 +85,10 @@ class SignupDecisionView(ClassScopedMixin, generics.GenericAPIView):
                     "updated_at",
                 ]
             )
+
+            # 승인과 같은 트랜잭션이라 위키를 못 만들면 승인도 되돌린다
+            if is_approved:
+                create_personal_wiki(user)
 
         return Response(SignupDecisionResponseSerializer(user).data)
 
