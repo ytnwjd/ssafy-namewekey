@@ -4,7 +4,7 @@ services:
     image: wekey-elasticsearch:8.17.1
 
     build:
-      context: ../elasticsearch
+      context: ./elasticsearch
       dockerfile: Dockerfile
 
     hostname: elasticsearch
