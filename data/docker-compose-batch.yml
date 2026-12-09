@@ -1,3 +1,4 @@
+
 x-airflow: &airflow
   image: wekey-airflow-batch:2.10.5
   build: ./airflow
@@ -10,22 +11,31 @@ x-airflow: &airflow
       + "@airflow-db:5432/airflow", end="")'
     AIRFLOW__WEBSERVER__SECRET_KEY: ${NEWS_BATCH_WEBSERVER_SECRET_KEY:?Set Airflow webserver secret}
     AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+
     NEWS_BATCH_METADATA_PASSWORD: ${NEWS_BATCH_METADATA_PASSWORD:?Set metadata DB password}
     NEWS_BATCH_SPARK_MASTER: spark://spark-master:7077
     NEWS_BATCH_SKILLS_PATH: /opt/news-batch/config/skills.yaml
     NEWS_BATCH_CATEGORIES_PATH: /opt/news-batch/config/categories.yaml
+
+    # HDFS 연결 설정
+    HDFS_URI: ${HDFS_URI:-hdfs://namenode:8020}
+
     PYTHONPATH: /opt/news-batch/jobs:/opt/news-batch/data
+
     REPORT_DIR: /opt/airflow/reports
     REPORT_FONT_PATH: ${REPORT_FONT_PATH:-}
+
     GMS_API_KEY: ${GMS_API_KEY:-}
     GMS_BASE_URL: ${GMS_BASE_URL:-https://gms.ssafy.io/gmsapi/api.openai.com/v1}
     GMS_CHAT_MODEL: ${GMS_CHAT_MODEL:-gpt-6-luna}
     REPORT_COMMENTARY: ${REPORT_COMMENTARY:-on}
+
     POSTGRES_HOST: ${NEWS_BATCH_POSTGRES_HOST:-postgres}
     POSTGRES_PORT: ${NEWS_BATCH_POSTGRES_PORT:-5432}
     POSTGRES_DB: ${POSTGRES_DB:?Set news database name}
     POSTGRES_USER: ${POSTGRES_USER:?Set news database user}
     POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set news database password}
+
   volumes:
     - ./airflow/dags:/opt/airflow/dags:ro
     - ./spark/jobs:/opt/news-batch/jobs:ro
@@ -41,6 +51,8 @@ x-airflow: &airflow
     - batch-logs:/opt/airflow/logs
 
 services:
+
+  # Airflow 메타데이터 저장소
   airflow-db:
     image: postgres:16
     environment:
@@ -55,6 +67,7 @@ services:
       timeout: 5s
       retries: 20
 
+  # Airflow 메타데이터 초기화
   airflow-init:
     <<: *airflow
     command: db migrate
@@ -62,6 +75,7 @@ services:
       airflow-db:
         condition: service_healthy
 
+  # Airflow 관리 UI
   airflow-webserver:
     <<: *airflow
     command: webserver
@@ -76,6 +90,7 @@ services:
       timeout: 5s
       retries: 20
 
+  # DAG 스케줄링 및 작업 실행
   airflow-scheduler:
     <<: *airflow
     command: scheduler
@@ -94,42 +109,76 @@ services:
       timeout: 5s
       retries: 20
 
+  # Spark 클러스터 관리
   spark-master:
     image: apache/spark:3.5.4-scala2.12-java17-python3-ubuntu
-    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.master.Master", "--host", "spark-master"]
-    networks: [wekey-net]
+    command:
+      - /opt/spark/bin/spark-class
+      - org.apache.spark.deploy.master.Master
+      - --host
+      - spark-master
+
+    environment:
+      HDFS_URI: ${HDFS_URI:-hdfs://namenode:8020}
+
+    networks:
+      - wekey-net
+
     ports:
       - "127.0.0.1:${NEWS_BATCH_SPARK_MASTER_PORT:-8082}:8080"
+
     healthcheck:
       test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('spark-master', 7077), 3).close()"]
       interval: 5s
       timeout: 5s
       retries: 20
 
+  # Spark 데이터 처리 작업 실행
   spark-worker:
     image: apache/spark:3.5.4-scala2.12-java17-python3-ubuntu
-    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.worker.Worker", "--cores", "2", "--memory", "2g", "--webui-port", "8081", "spark://spark-master:7077"]
+    command:
+      - /opt/spark/bin/spark-class
+      - org.apache.spark.deploy.worker.Worker
+      - --cores
+      - "2"
+      - --memory
+      - 2g
+      - --webui-port
+      - "8081"
+      - spark://spark-master:7077
+
+    environment:
+      HDFS_URI: ${HDFS_URI:-hdfs://namenode:8020}
+
     depends_on:
       spark-master:
         condition: service_healthy
-    networks: [wekey-net, news-db]
+
+    networks:
+      - wekey-net
+      - news-db
+
     ports:
       - "127.0.0.1:${NEWS_BATCH_SPARK_WORKER_PORT:-8083}:8081"
+
     healthcheck:
       test: ["CMD", "python3", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8081/', timeout=3).close()"]
       interval: 5s
       timeout: 5s
       retries: 20
 
+# 데이터 영속성
 volumes:
   batch-reports:
   batch-logs:
   batch-metadata:
 
+# 서비스 간 통신 네트워크
 networks:
   wekey-net:
     external: true
     name: ${NEWS_BATCH_SPARK_NETWORK:-wekey-net}
+
   news-db:
     external: true
     name: ${NEWS_BATCH_DB_NETWORK:-news-pipeline}
