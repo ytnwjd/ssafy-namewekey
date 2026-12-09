@@ -1,0 +1,171 @@
+"""위키 문서 조회 serializer.
+
+섹션 serializer는 context에 user · document · children(상위 섹션 id → 하위 섹션 목록)이 있어야 한다.
+"""
+
+from drf_spectacular.utils import extend_schema_field
+from rest_framework import serializers
+
+from apps.accounts.models import User
+from apps.companies.models import Company
+from apps.profiles.models import UserSkill
+from apps.wiki.models import WikiDocument, WikiSection
+from apps.wiki.permissions import can_edit_section
+
+
+class WikiDesiredRoleSerializer(serializers.Serializer):
+    """희망 직군."""
+
+    slug = serializers.CharField(source="job_role.slug")
+    name = serializers.CharField(source="job_role.name")
+
+
+class WikiSkillSerializer(serializers.Serializer):
+    """보유 기술."""
+
+    slug = serializers.CharField(source="skill.slug")
+    name = serializers.CharField(source="skill.name")
+    level = serializers.IntegerField()
+
+
+class WikiOwnerSerializer(serializers.ModelSerializer):
+    """프로필 헤더. 희망 직군은 우선순위순, 기술은 경험 없음(0)을 빼고 숙련도 높은 순."""
+
+    desired_roles = serializers.SerializerMethodField()
+    skills = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = [
+            "id",
+            "name",
+            "headline",
+            "profile_image",
+            "github_url",
+            "desired_roles",
+            "skills",
+        ]
+
+    @extend_schema_field(WikiDesiredRoleSerializer(many=True))
+    def get_desired_roles(self, user):
+        """희망 직군 (최대 3개)."""
+        roles = sorted(user.desired_roles.all(), key=lambda role: role.priority)
+        return WikiDesiredRoleSerializer(roles, many=True).data
+
+    @extend_schema_field(WikiSkillSerializer(many=True))
+    def get_skills(self, user):
+        """보유 기술."""
+        skills = [
+            item for item in user.user_skills.all() if item.level > UserSkill.Level.NO_EXPERIENCE
+        ]
+        skills.sort(key=lambda item: (-item.level, item.skill.name.lower()))
+        return WikiSkillSerializer(skills, many=True).data
+
+
+class WikiCompanySerializer(serializers.ModelSerializer):
+    """기업 위키의 기업 정보."""
+
+    class Meta:
+        model = Company
+        fields = ["id", "name"]
+
+
+class WikiEditorSerializer(serializers.ModelSerializer):
+    """고친 사람."""
+
+    class Meta:
+        model = User
+        fields = ["id", "name"]
+
+
+class WikiLastEditSerializer(serializers.Serializer):
+    """마지막 편집. 고친 사람이 탈퇴했으면 editor는 null."""
+
+    editor = WikiEditorSerializer(allow_null=True)
+    edited_at = serializers.DateTimeField(source="created_at")
+
+
+class WikiChildSectionSerializer(serializers.ModelSerializer):
+    """하위 섹션. 숨긴 섹션은 body를 null로 보낸다."""
+
+    body = serializers.SerializerMethodField()
+    can_edit = serializers.SerializerMethodField()
+
+    class Meta:
+        model = WikiSection
+        fields = [
+            "id",
+            "template_key",
+            "heading",
+            "body",
+            "version",
+            "edit_scope",
+            "is_hidden",
+            "can_edit",
+            "updated_at",
+        ]
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_body(self, section):
+        """숨긴 섹션은 본문을 보내지 않는다."""
+        return None if section.is_hidden else section.body
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_can_edit(self, section):
+        """요청한 사용자가 이 섹션을 고칠 수 있는지."""
+        return can_edit_section(self.context["user"], self.context["document"], section)
+
+
+class WikiSectionSerializer(WikiChildSectionSerializer):
+    """상위 섹션과 그 아래 하위 섹션 (한 단계)."""
+
+    children = serializers.SerializerMethodField()
+
+    class Meta(WikiChildSectionSerializer.Meta):
+        fields = [*WikiChildSectionSerializer.Meta.fields, "children"]
+
+    @extend_schema_field(WikiChildSectionSerializer(many=True))
+    def get_children(self, section):
+        """하위 섹션 목록."""
+        children = self.context["children"].get(section.pk, [])
+        return WikiChildSectionSerializer(children, many=True, context=self.context).data
+
+
+class WikiDocumentSerializer(serializers.ModelSerializer):
+    """위키 문서 조회. context에 sections(상위 섹션 목록)와 last_edit가 있어야 한다."""
+
+    owner = serializers.SerializerMethodField()
+    company = WikiCompanySerializer(read_only=True, allow_null=True)
+    last_edit = serializers.SerializerMethodField()
+    sections = serializers.SerializerMethodField()
+
+    class Meta:
+        model = WikiDocument
+        fields = [
+            "id",
+            "doc_type",
+            "title",
+            "view_count",
+            "owner",
+            "company",
+            "last_edit",
+            "sections",
+        ]
+
+    @extend_schema_field(WikiOwnerSerializer(allow_null=True))
+    def get_owner(self, document):
+        """개인 위키 주인의 프로필 헤더. 기업 위키는 null."""
+        if document.owner is None:
+            return None
+        return WikiOwnerSerializer(document.owner).data
+
+    @extend_schema_field(WikiLastEditSerializer(allow_null=True))
+    def get_last_edit(self, document):
+        """가장 최근 편집 이력."""
+        revision = self.context["last_edit"]
+        return None if revision is None else WikiLastEditSerializer(revision).data
+
+    @extend_schema_field(WikiSectionSerializer(many=True))
+    def get_sections(self, document):
+        """상위 섹션 목록 (sort_order순)."""
+        return WikiSectionSerializer(self.context["sections"], many=True, context=self.context).data
