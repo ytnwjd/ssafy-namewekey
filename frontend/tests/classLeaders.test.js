@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { canAssignLeader, countLeaders, leaderSummary } from '@/utils/classLeaders'
+import { canAssignLeader, countLeaders, isLeaderFull, leaderSummary } from '@/utils/classLeaders'
 
 const member = (id, role = 'member') => ({ id, role })
 
@@ -26,5 +26,17 @@ describe('반장 지정', () => {
     const members = [member(1, 'leader')]
 
     expect(canAssignLeader(members[0], members)).toBe(false)
+  })
+
+  it('반장이 2명이어야 다 찼다고 본다', () => {
+    expect(isLeaderFull([member(1, 'leader'), member(2, 'leader'), member(3)])).toBe(true)
+    expect(isLeaderFull([member(1, 'leader'), member(2)])).toBe(false)
+  })
+
+  it('반장 1명뿐인 반은 지정할 사람이 없어도 다 찬 게 아니다', () => {
+    const members = [member(1, 'leader')]
+
+    expect(members.some((item) => canAssignLeader(item, members))).toBe(false)
+    expect(isLeaderFull(members)).toBe(false)
   })
 })
