@@ -71,9 +71,13 @@ export const useAuthStore = defineStore('auth', () => {
 
   /** 승인 상태를 다시 확인해 거절 사유를 돌려준다. */
   async function refreshStatus() {
+    // 기다리는 동안 로그아웃하거나 다른 계정으로 바꾸면 이전 계정의 응답을 버린다.
+    const userId = user.value?.id
+    const isSameSession = () => accessToken.value !== null && user.value?.id === userId
+
     const { status, rejectedReason } = await authApi.fetchAuthStatus()
 
-    if (!user.value) {
+    if (!user.value || !isSameSession()) {
       return rejectedReason
     }
 
@@ -83,7 +87,7 @@ export const useAuthStore = defineStore('auth', () => {
     if (status === 'approved') {
       const me = await authApi.fetchMe()
 
-      if (accessToken.value) {
+      if (isSameSession() && me.id === userId) {
         setUser(me)
       }
     }

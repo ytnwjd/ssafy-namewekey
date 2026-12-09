@@ -16,6 +16,8 @@ const wiki = ref(null)
 const isLoading = ref(false)
 const error = ref(null)
 let controller = null
+// 마지막 요청만 화면 상태를 바꾸도록 요청마다 번호를 붙인다
+let lastRequest = 0
 
 const toc = computed(() => buildToc(wiki.value?.sections))
 const numberOf = computed(() => Object.fromEntries(toc.value.map((item) => [item.id, item.number])))
@@ -23,14 +25,21 @@ const numberOf = computed(() => Object.fromEntries(toc.value.map((item) => [item
 async function load(id) {
   controller?.abort()
   controller = new AbortController()
+  const request = ++lastRequest
   isLoading.value = true
   error.value = null
 
   try {
-    wiki.value = await fetchWikiDocument(id, { signal: controller.signal })
+    const data = await fetchWikiDocument(id, { signal: controller.signal })
+
+    if (request !== lastRequest) {
+      return
+    }
+
+    wiki.value = data
     document.title = `${wiki.value.title} | 남의 WeKey`
   } catch (failure) {
-    if (failure.code === 'REQUEST_CANCELED') {
+    if (request !== lastRequest || failure.code === 'REQUEST_CANCELED') {
       return
     }
 
@@ -42,7 +51,10 @@ async function load(id) {
 
     error.value = failure
   } finally {
-    isLoading.value = false
+    // 취소된 이전 요청이 새 요청의 로딩 표시를 끄지 않게 한다
+    if (request === lastRequest) {
+      isLoading.value = false
+    }
   }
 }
 
