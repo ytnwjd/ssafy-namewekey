@@ -10,6 +10,9 @@
 - owner: 문서 주인
 - class: 문서와 같은 반 사용자
 - all: 승인된 사용자 누구나
+- 숨긴 섹션은 아무도 고칠 수 없다
+
+편집 권한 변경: 개인 위키 주인만, owner · class 중에서 (다른 반은 볼 수 없으니 all은 쓰지 않는다)
 """
 
 from apps.common.permissions import is_root
@@ -33,6 +36,9 @@ def can_view_document(user, document):
 
 def can_edit_section(user, document, section):
     """승인된 사용자가 이 섹션을 고칠 수 있는지. 문서를 볼 수 있다고 가정한다."""
+    if section.is_hidden:
+        return False
+
     scope = section.edit_scope
 
     if scope == WikiSection.EditScope.OWNER:
@@ -41,3 +47,12 @@ def can_edit_section(user, document, section):
         return user.classroom_id is not None and document.classroom_id == user.classroom_id
 
     return scope == WikiSection.EditScope.ALL
+
+
+def can_change_edit_scope(user, document):
+    """편집 권한을 바꿀 수 있는지. 개인 위키 주인만 (기업 위키는 all 고정)."""
+    return (
+        document.doc_type == WikiDocument.DocType.PERSONAL
+        and document.owner_id is not None
+        and document.owner_id == user.pk
+    )

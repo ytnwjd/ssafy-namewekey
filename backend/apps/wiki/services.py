@@ -1,8 +1,14 @@
-"""위키 문서를 만드는 함수."""
+"""위키 문서를 만들고 고치는 함수."""
 
 from django.db import transaction
+from django.db.models import F
+from django.utils import timezone
+from rest_framework.exceptions import NotFound
 
+from apps.common.exceptions import BusinessError
 from apps.wiki.models import WikiDocument, WikiRevision, WikiSection
+from apps.wiki.permissions import can_change_edit_scope, can_edit_section
+from apps.wiki.serializers import WikiChildSectionSerializer
 
 # 개인 위키 기본 섹션 (template_key, 제목, 편집 권한). 템플릿 테이블 없이 코드에 둔다 (12/3 결정)
 PERSONAL_SECTIONS = (
@@ -58,3 +64,76 @@ def create_personal_wiki(user):
         )
 
     return document
+
+
+SECTION_FORBIDDEN = "WIKI_SECTION_FORBIDDEN"
+
+
+@transaction.atomic
+def update_section(user, document, section_id, data):
+    """섹션을 고친다. 고친 섹션을 돌려준다.
+
+    - 섹션 행을 잠가서 같은 version으로 두 명이 저장해도 한 명만 성공한다.
+    - 제목 · 본문이 바뀌면 version+1, 편집 이력 저장, 문서 edit_count+1.
+    - 편집 권한만 바뀌면 version은 그대로 둔다.
+    - 아무것도 안 바뀌면 저장하지 않는다.
+    """
+    section = (
+        WikiSection.objects.select_for_update().filter(document=document, pk=section_id).first()
+    )
+    if section is None:
+        raise NotFound()
+
+    if section.is_hidden:
+        raise BusinessError(SECTION_FORBIDDEN, "숨긴 섹션은 고칠 수 없어요.", 403)
+    if not can_edit_section(user, document, section):
+        raise BusinessError(SECTION_FORBIDDEN, "이 섹션을 고칠 권한이 없어요.", 403)
+
+    edit_scope = data.get("edit_scope", section.edit_scope)
+    if edit_scope != section.edit_scope and not can_change_edit_scope(user, document):
+        raise BusinessError(SECTION_FORBIDDEN, "편집 권한은 문서 주인만 바꿀 수 있어요.", 403)
+
+    if data["version"] != section.version:
+        raise BusinessError(
+            "WIKI_EDIT_CONFLICT",
+            "그사이 다른 사람이 이 섹션을 고쳤어요. 최신 내용을 확인해 주세요.",
+            409,
+            details={"section": section_payload(user, document, section)},
+        )
+
+    heading = data["heading"].strip()
+    content_changed = heading != section.heading or data["body"] != section.body
+    scope_changed = edit_scope != section.edit_scope
+
+    if not (content_changed or scope_changed):
+        return section
+
+    section.edit_scope = edit_scope
+    if content_changed:
+        section.heading = heading
+        section.body = data["body"]
+        section.version += 1
+        section.last_edited_by = user
+    section.save()
+
+    if content_changed:
+        WikiRevision.objects.create(
+            section=section,
+            document=document,
+            version=section.version,
+            heading=section.heading,
+            body=section.body,
+            editor=user,
+            summary=data.get("summary", "").strip(),
+        )
+        WikiDocument.objects.filter(pk=document.pk).update(
+            edit_count=F("edit_count") + 1, updated_at=timezone.now()
+        )
+
+    return section
+
+
+def section_payload(user, document, section):
+    """응답 · 충돌 안내에 쓰는 섹션 모양 (조회 API의 하위 섹션 모양)."""
+    context = {"user": user, "document": document}
+    return WikiChildSectionSerializer(section, context=context).data

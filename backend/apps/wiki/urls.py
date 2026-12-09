@@ -2,8 +2,13 @@
 
 from django.urls import path
 
-from apps.wiki.views import WikiDocumentDetailView
+from apps.wiki.views import WikiDocumentDetailView, WikiSectionDetailView
 
 urlpatterns = [
     path("wiki-documents/<int:pk>/", WikiDocumentDetailView.as_view(), name="wiki-document-detail"),
+    path(
+        "wiki-documents/<int:pk>/sections/<int:section_id>/",
+        WikiSectionDetailView.as_view(),
+        name="wiki-section-detail",
+    ),
 ]
