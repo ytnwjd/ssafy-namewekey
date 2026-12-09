@@ -65,8 +65,6 @@ const serverErrors = ref({})
 const saveError = ref('')
 
 let controller = null
-// 저장한 뒤 이동할 때는 "나갈까요?"를 묻지 않는다
-let isLeavingAfterSave = false
 
 const isNew = computed(() => !route.params.id)
 // 루트처럼 반이 없으면 글을 올릴 곳이 없다
@@ -161,21 +159,20 @@ async function save(status) {
     const payload = toPostPayload(draft.value, status)
     const saved = isNew.value ? await createPost(payload) : await updatePost(post.value.id, payload)
 
-    isLeavingAfterSave = true
+    // 저장한 값을 처음 값으로 삼는다. 이제 바뀐 내용이 없으니 이동할 때 "나갈까요?"를 묻지 않는다
+    reset(saved)
+
     if (status === 'draft') {
       toast.add({ severity: 'success', summary: '임시 저장했어요.', life: 3000 })
       // 새 글이면 주소를 수정 화면으로 바꿔 다음 저장이 같은 글을 고치게 한다
-      reset(saved)
       if (isNew.value) {
         await router.replace({ name: 'post-edit', params: { id: saved.id } })
       }
-      isLeavingAfterSave = false
     } else {
       toast.add({ severity: 'success', summary: '글을 저장했어요.', life: 3000 })
       await router.push({ name: 'post-detail', params: { id: saved.id } })
     }
   } catch (failure) {
-    isLeavingAfterSave = false
     if (failure.code === 'VALIDATION_ERROR') {
       serverErrors.value = failure.details
     }
@@ -202,7 +199,7 @@ watch(
 )
 
 onBeforeRouteLeave(() => {
-  if (isLeavingAfterSave || !isPostDraftDirty(draft.value, original.value)) {
+  if (!isPostDraftDirty(draft.value, original.value)) {
     return true
   }
   return window.confirm('저장하지 않은 내용이 있어요. 나갈까요?')
