@@ -1,0 +1,138 @@
+"""채팅 WebSocket. ws/chat/{room_id}/?token=<access 토큰>
+
+받는 이벤트: chat.send {content, client_id}
+보내는 이벤트: chat.message {message, client_id} (방 전체)
+            chat.error {code, message, details, client_id} (보낸 사람만)
+"""
+
+from urllib.parse import parse_qs
+
+from asgiref.sync import async_to_sync
+from channels.generic.websocket import JsonWebsocketConsumer
+from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.tokens import AccessToken
+
+from apps.accounts.models import User
+from apps.chat.serializers import ChatMessageSerializer
+from apps.chat.services import member_room, send_message
+from apps.common.exceptions import BusinessError
+from apps.common.permissions import MAX_BIGINT
+
+# 연결을 닫는 이유
+CLOSE_UNAUTHORIZED = 4401  # 토큰 없음 · 만료 · 잘못됨 → 화면이 토큰을 새로 받아 다시 연결
+CLOSE_FORBIDDEN = 4403  # 승인 전 · 참여자 아님 · 없는 방 → 다시 연결하지 않음
+
+# client_id는 화면이 만든 값이라 길이만 제한해서 돌려준다
+CLIENT_ID_MAX = 64
+
+
+def room_group(room_id):
+    """같은 방 연결을 묶는 channel layer 그룹 이름."""
+    return f"chat_room_{room_id}"
+
+
+def user_from_token(token):
+    """access 토큰의 사용자. 토큰이 잘못됐거나 탈퇴 · 비활성이면 None."""
+    try:
+        user_id = AccessToken(token)["user_id"]
+    except (TokenError, KeyError):
+        return None
+    return User.objects.filter(pk=user_id, is_active=True).first()
+
+
+class ChatConsumer(JsonWebsocketConsumer):
+    """채팅방 하나에 대한 연결."""
+
+    room = None
+    group = None
+
+    def connect(self):
+        """토큰 · 승인 · 방 참여를 확인하고 방 그룹에 들어간다.
+
+        닫는 이유를 코드로 알리려면 먼저 accept해야 해서, 거절할 때도 accept 후 close한다.
+        """
+        self.accept()
+
+        # 브라우저 WebSocket은 헤더를 못 붙여서 토큰을 query string으로 받는다
+        query = parse_qs(self.scope["query_string"].decode())
+        user = user_from_token(query.get("token", [""])[0])
+
+        if user is None:
+            self.close(code=CLOSE_UNAUTHORIZED)
+            return
+
+        # 승인 전이면 방을 찾지도 않는다. bigint보다 큰 id는 DB 에러가 나므로 거른다
+        room_id = self.scope["url_route"]["kwargs"]["room_id"]
+        room = None
+
+        if user.status == User.Status.APPROVED and room_id <= MAX_BIGINT:
+            room = member_room(user, room_id)
+
+        if room is None:
+            self.close(code=CLOSE_FORBIDDEN)
+            return
+
+        # 연결하는 동안 확인한 사용자 · 방을 이 연결 내내 쓴다
+        self.user = user
+        self.room = room
+        self.group = room_group(room.pk)
+        async_to_sync(self.channel_layer.group_add)(self.group, self.channel_name)
+
+    def disconnect(self, code):
+        """방 그룹에서 빠진다. 거절당한 연결은 그룹에 없다."""
+        if self.group:
+            async_to_sync(self.channel_layer.group_discard)(self.group, self.channel_name)
+
+    def receive_json(self, content, **kwargs):
+        """chat.send만 받는다."""
+        # 거절해서 닫는 중인 연결로 온 메시지는 무시한다
+        if self.room is None:
+            return
+
+        # client_id는 화면이 보낸 메시지와 응답을 짝짓는 값. 문자열만 받고 길이를 자른다
+        client_id = content.get("client_id") if isinstance(content, dict) else None
+        if not isinstance(client_id, str):
+            client_id = None
+        client_id = client_id[:CLIENT_ID_MAX] if client_id else None
+
+        # 1차는 보내기만 있다. 그 밖의 요청은 에러로 돌려준다
+        if not isinstance(content, dict) or content.get("type") != "chat.send":
+            self.send_error(
+                BusinessError("INVALID_MESSAGE", "알 수 없는 요청이에요.", 400), client_id
+            )
+            return
+
+        # 저장 · 금칙어 검사는 REST와 같은 서비스 함수를 쓴다
+        try:
+            message = send_message(self.user, self.room, content.get("content"))
+        except BusinessError as error:
+            self.send_error(error, client_id)
+            return
+
+        # 저장이 끝난 뒤 방 전체(나 포함)에 보낸다. 내 화면은 client_id로 보내는 중 표시를 지운다
+        async_to_sync(self.channel_layer.group_send)(
+            self.group,
+            {
+                "type": "chat.broadcast",
+                "message": ChatMessageSerializer(message).data,
+                "client_id": client_id,
+            },
+        )
+
+    def chat_broadcast(self, event):
+        """방 그룹에 온 새 메시지를 이 연결로 보낸다."""
+        self.send_json(
+            {"type": "chat.message", "message": event["message"], "client_id": event["client_id"]}
+        )
+
+    def send_error(self, error, client_id):
+        """보낸 사람에게만 실패를 알린다. 모양은 REST 에러와 같다."""
+        self.send_json(
+            {
+                "type": "chat.error",
+                "code": error.code,
+                "message": error.message,
+                "details": error.details,
+                "client_id": client_id,
+            }
+        )
