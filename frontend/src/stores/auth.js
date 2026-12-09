@@ -73,8 +73,19 @@ export const useAuthStore = defineStore('auth', () => {
   async function refreshStatus() {
     const { status, rejectedReason } = await authApi.fetchAuthStatus()
 
-    if (user.value) {
-      setUser({ ...user.value, status })
+    if (!user.value) {
+      return rejectedReason
+    }
+
+    setUser({ ...user.value, status })
+
+    // 승인되면 서버가 개인 위키를 만들므로 내 정보를 다시 받아 위키 id를 채운다.
+    if (status === 'approved') {
+      const me = await authApi.fetchMe()
+
+      if (accessToken.value) {
+        setUser(me)
+      }
     }
 
     return rejectedReason
