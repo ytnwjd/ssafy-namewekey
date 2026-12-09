@@ -1,26 +1,35 @@
-<!-- 위키 문서 조회. 프로필 헤더 · 목차 · 섹션 본문. 편집은 문서 편집 기능에서 붙인다. -->
+<!-- 위키 문서. 프로필 헤더 · 목차 · 섹션 본문, 고칠 수 있는 섹션은 그 자리에서 편집한다. -->
 <script setup>
 import Button from 'primevue/button'
+import { useToast } from 'primevue/usetoast'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
 import { fetchWikiDocument } from '@/api/wiki'
 import WikiProfileHeader from '@/components/wiki/WikiProfileHeader.vue'
 import WikiSectionBlock from '@/components/wiki/WikiSectionBlock.vue'
+import { useAuthStore } from '@/stores/auth'
 import { showPageError } from '@/utils/pageError'
-import { buildToc, sectionAnchor } from '@/utils/wiki'
+import { buildToc, replaceSection, sectionAnchor } from '@/utils/wiki'
 
 const route = useRoute()
+const auth = useAuthStore()
+const toast = useToast()
 
 const wiki = ref(null)
 const isLoading = ref(false)
 const error = ref(null)
+// 한 번에 한 섹션만 편집한다
+const editingId = ref(null)
 let controller = null
 // 마지막 요청만 화면 상태를 바꾸도록 요청마다 번호를 붙인다
 let lastRequest = 0
 
 const toc = computed(() => buildToc(wiki.value?.sections))
 const numberOf = computed(() => Object.fromEntries(toc.value.map((item) => [item.id, item.number])))
+const canChangeScope = computed(
+  () => wiki.value?.docType === 'personal' && wiki.value.owner?.id === auth.user?.id,
+)
 
 async function load(id) {
   controller?.abort()
@@ -58,9 +67,72 @@ async function load(id) {
   }
 }
 
+function startEdit(sectionId) {
+  const isEditingOther = editingId.value !== null && editingId.value !== sectionId
+
+  if (
+    isEditingOther &&
+    !window.confirm('편집 중인 섹션이 있어요. 그만두고 이 섹션을 편집할까요?')
+  ) {
+    return
+  }
+
+  editingId.value = sectionId
+}
+
+function stopEdit() {
+  editingId.value = null
+}
+
+/** 저장한 섹션으로 바꾸고, 내용이 바뀌었으면 마지막 수정 정보도 나로 바꾼다. */
+function handleSaved(saved) {
+  const before = findSection(saved.id)
+
+  wiki.value.sections = replaceSection(wiki.value.sections, saved)
+
+  if (before && saved.version !== before.version) {
+    wiki.value.lastEdit = {
+      editor: { id: auth.user.id, name: auth.user.name },
+      editedAt: saved.updatedAt,
+    }
+  }
+
+  stopEdit()
+  toast.add({ severity: 'success', summary: '섹션을 저장했어요.', life: 3000 })
+}
+
+/** 저장 중에 섹션이 바뀐 걸 알았다. 최신 섹션을 받았으면 그것만, 아니면 문서를 다시 불러온다. */
+function handleRefreshed(latest) {
+  if (latest) {
+    wiki.value.sections = replaceSection(wiki.value.sections, latest)
+    return
+  }
+
+  stopEdit()
+  load(route.params.id)
+}
+
+function findSection(id) {
+  for (const section of wiki.value.sections) {
+    if (section.id === id) {
+      return section
+    }
+
+    const child = section.children?.find((item) => item.id === id)
+
+    if (child) {
+      return child
+    }
+  }
+
+  return null
+}
+
 watch(
   () => route.params.id,
   (id) => {
+    stopEdit()
+
     if (id) {
       load(id)
     }
@@ -111,13 +183,27 @@ onBeforeUnmount(() => controller?.abort())
           :key="section.id"
           :section="section"
           :number="numberOf[section.id]"
+          :document-id="wiki.id"
+          :is-editing="editingId === section.id"
+          :can-change-scope="canChangeScope"
+          @edit="startEdit"
+          @saved="handleSaved"
+          @cancel="stopEdit"
+          @refreshed="handleRefreshed"
         >
           <WikiSectionBlock
             v-for="child in section.children"
             :key="child.id"
             :section="child"
             :number="numberOf[child.id]"
+            :document-id="wiki.id"
+            :is-editing="editingId === child.id"
+            :can-change-scope="canChangeScope"
             is-child
+            @edit="startEdit"
+            @saved="handleSaved"
+            @cancel="stopEdit"
+            @refreshed="handleRefreshed"
           />
         </WikiSectionBlock>
       </div>

@@ -171,3 +171,15 @@ class WikiDocumentSerializer(serializers.ModelSerializer):
     def get_sections(self, document):
         """상위 섹션 목록 (sort_order순)."""
         return WikiSectionSerializer(self.context["sections"], many=True, context=self.context).data
+
+
+class WikiSectionUpdateSerializer(serializers.Serializer):
+    """섹션 편집 요청. version은 편집을 시작할 때 화면이 받은 값."""
+
+    heading = serializers.CharField(max_length=100)
+    body = serializers.CharField(max_length=20000, allow_blank=True, trim_whitespace=False)
+    version = serializers.IntegerField(min_value=1)
+    summary = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
+    edit_scope = serializers.ChoiceField(
+        choices=[WikiSection.EditScope.OWNER, WikiSection.EditScope.CLASS], required=False
+    )
