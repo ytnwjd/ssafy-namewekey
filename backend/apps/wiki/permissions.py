@@ -1,0 +1,46 @@
+"""위키 문서를 볼 수 있는지 · 섹션을 고칠 수 있는지.
+
+조회
+- 개인 위키: 같은 반 사용자와 루트
+- 기업 위키: 승인된 사용자 누구나
+- 숨긴 문서: 문서 주인과 루트만
+- 반이 없는 사용자는 개인 위키를 볼 수 없다 (반 없는 문서끼리 같은 반으로 보지 않게)
+- 볼 수 없으면 404 (다른 반 문서가 있다는 것도 알리지 않는다)
+
+편집 (섹션의 edit_scope)
+- owner: 문서 주인
+- class: 문서와 같은 반 사용자
+- all: 승인된 사용자 누구나
+"""
+
+from apps.common.permissions import is_root
+from apps.wiki.models import WikiDocument, WikiSection
+
+
+def can_view_document(user, document):
+    """승인된 사용자가 이 문서를 볼 수 있는지."""
+    if document.deleted_at is not None:
+        return False
+
+    is_owner = document.owner_id is not None and document.owner_id == user.pk
+    if document.is_hidden and not (is_owner or is_root(user)):
+        return False
+
+    if document.doc_type == WikiDocument.DocType.COMPANY:
+        return True
+
+    if is_root(user):
+        return True
+    return user.classroom_id is not None and document.classroom_id == user.classroom_id
+
+
+def can_edit_section(user, document, section):
+    """승인된 사용자가 이 섹션을 고칠 수 있는지. 문서를 볼 수 있다고 가정한다."""
+    scope = section.edit_scope
+
+    if scope == WikiSection.EditScope.OWNER:
+        return document.owner_id is not None and document.owner_id == user.pk
+    if scope == WikiSection.EditScope.CLASS:
+        return user.classroom_id is not None and document.classroom_id == user.classroom_id
+
+    return scope == WikiSection.EditScope.ALL
