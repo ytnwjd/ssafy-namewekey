@@ -26,7 +26,13 @@ const router = createRouter({
     { path: '/trends', name: 'trends', component: comingSoon, meta: { title: '트렌드' } },
     { path: '/jobs', name: 'jobs', component: comingSoon, meta: { title: '채용' } },
     { path: '/posts', name: 'posts', component: comingSoon, meta: { title: '자료 공유' } },
-    { path: '/chat', name: 'chat', component: comingSoon, meta: { title: '채팅' } },
+    {
+      // 방을 바꿔도 화면을 다시 만들지 않도록 방 id는 선택 파라미터로 둔다
+      path: '/chat/:roomId(\\d+)?',
+      name: 'chat',
+      component: () => import('@/views/chat/ChatView.vue'),
+      meta: { title: '채팅' },
+    },
     { path: '/companies', name: 'companies', component: comingSoon, meta: { title: '기업 위키' } },
     {
       path: '/login',
