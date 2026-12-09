@@ -16,18 +16,23 @@ const comingSoon = () => import('@/views/common/ComingSoonView.vue')
 const router = createRouter({
   history: createWebHistory(),
   routes: [
+    // 홈
     {
       path: '/',
       name: 'main',
       component: () => import('@/views/main/MainView.vue'),
       meta: { title: '홈' },
     },
+
+    // 아직 준비 중인 메뉴 (화면을 만들면 위로 옮긴다)
     { path: '/wiki', name: 'wiki', component: comingSoon, meta: { title: '위키' } },
     { path: '/trends', name: 'trends', component: comingSoon, meta: { title: '트렌드' } },
     { path: '/jobs', name: 'jobs', component: comingSoon, meta: { title: '채용' } },
     { path: '/posts', name: 'posts', component: comingSoon, meta: { title: '자료 공유' } },
     { path: '/chat', name: 'chat', component: comingSoon, meta: { title: '채팅' } },
     { path: '/companies', name: 'companies', component: comingSoon, meta: { title: '기업 위키' } },
+
+    // 로그인 · 가입 (로그인 전) · 승인 대기 (승인 전)
     {
       path: '/login',
       name: 'login',
@@ -46,6 +51,8 @@ const router = createRouter({
       component: () => import('@/views/auth/PendingView.vue'),
       meta: { title: '가입 승인', access: ACCESS.UNAPPROVED },
     },
+
+    // 관리자: 반장 · 루트 (ACCESS.ADMIN) / 루트만 (ACCESS.ROOT)
     {
       path: '/admin/signup-requests',
       name: 'admin-signup-requests',
@@ -59,6 +66,12 @@ const router = createRouter({
       meta: { title: '금칙어 관리', access: ACCESS.ADMIN },
     },
     {
+      path: '/admin/notices',
+      name: 'admin-notices',
+      component: () => import('@/views/admin/NoticesView.vue'),
+      meta: { title: '공지 관리', access: ACCESS.ADMIN },
+    },
+    {
       path: '/admin/class-leaders',
       name: 'admin-class-leaders',
       component: () => import('@/views/admin/ClassLeadersView.vue'),
@@ -70,6 +83,8 @@ const router = createRouter({
       component: () => import('@/views/admin/FeedbackView.vue'),
       meta: { title: '피드백 관리', access: ACCESS.ROOT },
     },
+
+    // 없는 주소 (맨 마지막에 둬야 다른 경로를 가리지 않는다)
     {
       path: '/:pathMatch(.*)*',
       name: 'not-found',

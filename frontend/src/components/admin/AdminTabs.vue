@@ -12,6 +12,7 @@ const auth = useAuthStore()
 const tabs = computed(() => [
   { name: 'admin-signup-requests', label: '가입 승인' },
   { name: 'admin-banned-words', label: '금칙어' },
+  { name: 'admin-notices', label: '공지' },
   ...(auth.isRoot
     ? [
         { name: 'admin-class-leaders', label: '반장' },
@@ -50,10 +51,15 @@ const roleLabel = computed(() => adminRoleLabel(auth.user))
 .tabs {
   display: flex;
   gap: 24px;
+  min-width: 0;
+  /* 좁은 화면에서 탭이 많으면 글자를 세로로 꺾지 않고 옆으로 넘긴다 */
+  overflow-x: auto;
 }
 
 .tab {
+  flex: none;
   padding: 8px 0;
+  white-space: nowrap;
   color: var(--color-text-sub);
   font-size: 14px;
   line-height: 20px;
@@ -77,6 +83,21 @@ const roleLabel = computed(() => adminRoleLabel(auth.user))
 
 /* 탭이 없으면 배지만 오른쪽에 둔다 */
 .role {
+  flex: none;
   margin: 6px 0 6px auto;
+}
+
+/* 좁은 화면에서는 배지를 윗줄로 올려 탭이 너비를 다 쓰게 한다 */
+@media (max-width: 640px) {
+  .bar {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    gap: 4px;
+  }
+
+  .role {
+    margin: 0;
+    align-self: flex-start;
+  }
 }
 </style>
