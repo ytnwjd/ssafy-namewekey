@@ -146,6 +146,9 @@ SPECTACULAR_SETTINGS = {
     "ENUM_NAME_OVERRIDES": {
         "UserStatusEnum": [("pending", "승인 대기"), ("approved", "승인"), ("rejected", "거절")],
         "FeedbackStatusEnum": [("new", "새로 옴"), ("checked", "확인함"), ("done", "반영함")],
+        # 반장 지정 요청은 root를 빼서 사용자 role과 따로 이름을 정한다
+        "UserRoleEnum": [("member", "일반"), ("leader", "반장"), ("root", "루트 관리자")],
+        "ClassMemberRoleEnum": [("leader", "반장"), ("member", "일반")],
         # 스킬 category와 겹치지 않게 미리 이름을 정한다
         "FeedbackCategoryEnum": [("bug", "버그"), ("inconvenience", "불편"), ("idea", "제안")],
         # 위키 섹션 편집 권한: 조회는 세 가지, 개인 위키 주인이 바꿀 때는 두 가지
