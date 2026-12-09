@@ -1,8 +1,8 @@
 <!-- 채팅. 왼쪽 내 채팅방 목록, 오른쪽 고른 방. 모바일은 목록과 방을 한 화면씩 보여 준다. -->
 <script setup>
 import Button from 'primevue/button'
-import { computed, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { RouterLink, useRoute } from 'vue-router'
 
 import { fetchChatRooms } from '@/api/chat'
 import ChatRoomList from '@/components/chat/ChatRoomList.vue'
@@ -18,14 +18,24 @@ const error = ref(null)
 const activeId = computed(() => (route.params.roomId ? Number(route.params.roomId) : null))
 const activeRoom = computed(() => rooms.value.find((room) => room.id === activeId.value) ?? null)
 
+// 모바일은 한 화면만 보인다. 목록을 못 불러왔으면 에러가 보이도록 목록 쪽을 보여 준다
+const showsRoom = computed(() => activeId.value !== null && !error.value)
+
+let controller = null
+
 async function load() {
+  controller?.abort()
+  controller = new AbortController()
   isLoading.value = true
   error.value = null
 
   try {
-    rooms.value = await fetchChatRooms()
+    rooms.value = await fetchChatRooms({ signal: controller.signal })
   } catch (failure) {
-    error.value = failure
+    // 화면을 떠나서 취소한 요청은 알리지 않는다
+    if (failure.code !== 'REQUEST_CANCELED') {
+      error.value = failure
+    }
   } finally {
     isLoading.value = false
   }
@@ -36,10 +46,11 @@ function handleMessage(message) {
 }
 
 onMounted(load)
+onBeforeUnmount(() => controller?.abort())
 </script>
 
 <template>
-  <div class="chat" :class="{ 'has-room': activeId }">
+  <div class="chat" :class="{ 'has-room': showsRoom }">
     <aside class="side">
       <h1>채팅</h1>
       <div v-if="error" class="notice" role="alert">
@@ -58,8 +69,15 @@ onMounted(load)
       @message="handleMessage"
     />
     <div v-else class="main placeholder">
-      <p v-if="activeId && !isLoading">참여 중인 채팅방이 아니에요.</p>
-      <p v-else-if="!isLoading">왼쪽에서 채팅방을 골라 주세요.</p>
+      <p v-if="isLoading">채팅방을 불러오는 중이에요.</p>
+
+      <!-- 주소로 직접 들어온 방이 내 목록에 없을 때. 모바일은 목록이 가려져 있어 돌아갈 길을 준다 -->
+      <template v-else-if="activeId">
+        <p>참여 중인 채팅방이 아니에요.</p>
+        <RouterLink :to="{ name: 'chat' }" class="to-list">채팅방 목록으로</RouterLink>
+      </template>
+
+      <p v-else>왼쪽에서 채팅방을 골라 주세요.</p>
     </div>
   </div>
 </template>
@@ -111,9 +129,20 @@ h1 {
 
 .placeholder {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 8px;
   color: var(--color-text-sub);
+}
+
+.placeholder p {
+  margin: 0;
+}
+
+.to-list {
+  color: var(--color-primary-strong);
+  font-weight: 600;
 }
 
 @media (max-width: 767px) {
