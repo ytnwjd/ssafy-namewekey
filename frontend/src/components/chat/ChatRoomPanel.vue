@@ -5,18 +5,10 @@ import Button from 'primevue/button'
 import { computed, nextTick, ref, toRef, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 
-import { fetchChatMessages } from '@/api/chat'
+import { useChatMessages } from '@/composables/useChatMessages'
 import { useChatSocket } from '@/composables/useChatSocket'
 import { useAuthStore } from '@/stores/auth'
-import {
-  cursorOf,
-  draftError,
-  MESSAGE_MAX,
-  mergeMessages,
-  messageText,
-  senderName,
-  startsGroup,
-} from '@/utils/chat'
+import { draftError, MESSAGE_MAX, messageText, senderName, startsGroup } from '@/utils/chat'
 import { formatTime } from '@/utils/date'
 
 const props = defineProps({
@@ -26,19 +18,17 @@ const props = defineProps({
 const emit = defineEmits(['message'])
 
 const auth = useAuthStore()
+const roomId = toRef(() => props.room.id)
 
-const messages = ref([])
-const nextCursor = ref(null)
-const isLoading = ref(false)
-const isLoadingOlder = ref(false)
-const loadError = ref(null)
+// 메시지 불러오기는 composable, 이 컴포넌트는 화면만 맡는다
+const { messages, nextCursor, isLoading, isLoadingOlder, loadError, olderError, ...history } =
+  useChatMessages(roomId)
+
 // 보내는 중이거나 보내지 못한 내 메시지 { clientId, content, error }
 const pending = ref([])
 const draft = ref('')
 const composerError = ref('')
 const scroller = ref(null)
-
-const roomId = toRef(() => props.room.id)
 
 const { status, send } = useChatSocket(roomId, {
   onMessage: receive,
@@ -60,9 +50,6 @@ const statusText = computed(
     })[status.value] ?? '',
 )
 
-let lastRequest = 0
-let controller = null
-
 function isNearBottom() {
   const element = scroller.value
 
@@ -77,70 +64,25 @@ async function scrollToBottom() {
   }
 }
 
-/** 최근 메시지를 불러온다. keepOlder면 이미 받은 이전 메시지는 그대로 두고 합친다. */
-async function loadLatest({ keepOlder = false } = {}) {
-  controller?.abort()
-  controller = new AbortController()
-  const request = ++lastRequest
-
-  if (!keepOlder) {
-    isLoading.value = true
-    loadError.value = null
-  }
-
-  try {
-    const page = await fetchChatMessages(roomId.value, { signal: controller.signal })
-
-    if (request !== lastRequest) {
-      return
-    }
-
-    const latest = [...page.results].reverse()
-    messages.value = keepOlder ? mergeMessages(messages.value, latest) : latest
-    if (!keepOlder) {
-      nextCursor.value = cursorOf(page.next)
-    }
+async function loadLatest(options) {
+  if (await history.loadLatest(options)) {
     await scrollToBottom()
-  } catch (failure) {
-    if (request === lastRequest && failure.code !== 'REQUEST_CANCELED' && !keepOlder) {
-      loadError.value = failure
-    }
-  } finally {
-    if (request === lastRequest) {
-      isLoading.value = false
-    }
   }
 }
 
 async function loadOlder() {
-  if (!nextCursor.value || isLoadingOlder.value) {
-    return
-  }
-
-  isLoadingOlder.value = true
-  const id = roomId.value
   const element = scroller.value
   const heightBefore = element?.scrollHeight ?? 0
 
-  try {
-    const page = await fetchChatMessages(id, { cursor: nextCursor.value })
+  if (!(await history.loadOlder())) {
+    return
+  }
 
-    if (id !== roomId.value) {
-      return
-    }
+  // 위에 메시지가 붙어도 보고 있던 자리를 유지한다
+  await nextTick()
 
-    messages.value = mergeMessages(messages.value, page.results)
-    nextCursor.value = cursorOf(page.next)
-
-    // 위에 메시지가 붙어도 보고 있던 자리를 유지한다
-    await nextTick()
-    if (element) {
-      element.scrollTop += element.scrollHeight - heightBefore
-    }
-  } catch (failure) {
-    composerError.value = failure.message
-  } finally {
-    isLoadingOlder.value = false
+  if (element) {
+    element.scrollTop += element.scrollHeight - heightBefore
   }
 }
 
@@ -149,11 +91,12 @@ function receive(message, clientId) {
     return
   }
 
+  // 내가 보낸 메시지거나 맨 아래를 보고 있었을 때만 따라 내려간다
   const mine = clientId && pending.value.some((item) => item.clientId === clientId)
   const follow = mine || isNearBottom()
 
   pending.value = pending.value.filter((item) => item.clientId !== clientId)
-  messages.value = mergeMessages(messages.value, [message])
+  history.add(message)
   emit('message', message)
 
   if (follow) {
@@ -208,9 +151,8 @@ function onKeydown(event) {
 watch(
   roomId,
   () => {
-    messages.value = []
+    history.reset()
     pending.value = []
-    nextCursor.value = null
     composerError.value = ''
     draft.value = ''
     loadLatest()
@@ -247,6 +189,7 @@ watch(
             :loading="isLoadingOlder"
             @click="loadOlder"
           />
+          <p v-if="olderError" class="older-error" role="alert">{{ olderError }}</p>
         </div>
 
         <p v-if="!messages.length && !pending.length" class="center">첫 메시지를 보내 보세요.</p>
@@ -367,7 +310,14 @@ h2 {
 
 .older {
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+}
+
+.older-error {
+  margin: 0;
+  color: var(--color-danger);
+  font-size: 12px;
 }
 
 .list {
