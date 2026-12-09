@@ -151,6 +151,14 @@ SPECTACULAR_SETTINGS = {
         "ClassMemberRoleEnum": [("leader", "반장"), ("member", "일반")],
         # 스킬 category와 겹치지 않게 미리 이름을 정한다
         "FeedbackCategoryEnum": [("bug", "버그"), ("inconvenience", "불편"), ("idea", "제안")],
+        "PostStatusEnum": [("draft", "임시 저장"), ("published", "게시")],
+        "PostCategoryEnum": [
+            ("coding_test", "코테"),
+            ("interview", "면접"),
+            ("cover_letter", "자소서"),
+            ("tech", "기술"),
+            ("etc", "기타"),
+        ],
     },
     "POSTPROCESSING_HOOKS": [
         "drf_spectacular.hooks.postprocess_schema_enums",
