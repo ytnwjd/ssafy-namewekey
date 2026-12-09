@@ -126,7 +126,9 @@ class WikiSectionSerializer(WikiChildSectionSerializer):
 
     @extend_schema_field(WikiChildSectionSerializer(many=True))
     def get_children(self, section):
-        """하위 섹션 목록."""
+        """하위 섹션 목록. 상위 섹션을 숨기면 하위 섹션도 보내지 않는다."""
+        if section.is_hidden:
+            return []
         children = self.context["children"].get(section.pk, [])
         return WikiChildSectionSerializer(children, many=True, context=self.context).data
 

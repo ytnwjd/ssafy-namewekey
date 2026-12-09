@@ -277,6 +277,43 @@ describe('만료와 승인 상태', () => {
 
     expect(auth.user).toBeNull()
   })
+
+  it('확인하는 동안 다른 계정으로 바꾸면 이전 계정의 상태를 반영하지 않는다', async () => {
+    const other = { ...USER, id: USER.id + 1, status: 'pending' }
+    routes = {
+      '/auth/status/': () => {
+        auth.setAccessToken('b')
+        auth.setUser(other)
+
+        return ok({ status: 'approved', rejected_reason: '' })
+      },
+    }
+
+    auth.setAccessToken('a')
+    auth.setUser({ ...USER, status: 'pending' })
+    await auth.refreshStatus()
+
+    expect(auth.user).toEqual(other)
+  })
+
+  it('내 정보를 받는 동안 다른 계정으로 바꾸면 이전 계정의 정보를 넣지 않는다', async () => {
+    const other = { ...USER, id: USER.id + 1 }
+    routes = {
+      '/auth/status/': () => ok({ status: 'approved', rejected_reason: '' }),
+      [ME]: () => {
+        auth.setAccessToken('b')
+        auth.setUser(other)
+
+        return ok({ ...USER, wiki_document_id: 7 })
+      },
+    }
+
+    auth.setAccessToken('a')
+    auth.setUser({ ...USER, status: 'pending' })
+    await auth.refreshStatus()
+
+    expect(auth.user).toEqual(other)
+  })
 })
 
 describe('역할', () => {

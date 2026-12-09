@@ -156,6 +156,24 @@ def test_hidden_section_has_no_body(owner, document):
     assert (hidden["is_hidden"], hidden["body"]) == (True, None)
 
 
+def test_children_of_hidden_parent_are_not_sent(owner, document):
+    job_status = section(document, "job_status")
+    WikiSection.objects.create(
+        document=document,
+        parent=job_status,
+        heading="공개 하위",
+        body="상위를 숨기면 같이 안 보여야 한다",
+        edit_scope=WikiSection.EditScope.OWNER,
+    )
+    job_status.is_hidden = True
+    job_status.save()
+
+    data = client_for(owner).get(url(document.pk)).json()["data"]
+
+    parent = next(s for s in data["sections"] if s["template_key"] == "job_status")
+    assert (parent["body"], parent["children"]) == (None, [])
+
+
 def test_last_edit_is_latest_revision(classroom, owner, document):
     editor = make_user("친구", classroom)
     quotes = section(document, "quotes")
@@ -231,6 +249,17 @@ def test_other_class_gets_404(other_classroom, document):
     response = client_for(stranger).get(url(document.pk))
     assert response.status_code == 404
     assert response.json()["code"] == "NOT_FOUND"
+
+
+def test_user_without_class_cannot_view_wiki_without_class():
+    # 반이 없는 사용자끼리 classroom_id None으로 같은 반이 되지 않아야 한다
+    owner = make_user("반없는주인")
+    document = WikiDocument.objects.create(
+        doc_type=WikiDocument.DocType.PERSONAL, title="반없는주인", owner=owner
+    )
+    other = make_user("반없는사람")
+
+    assert client_for(other).get(url(document.pk)).status_code == 404
 
 
 @pytest.mark.parametrize("pk", [999999, 2**63])
