@@ -45,3 +45,78 @@ export function editorName(lastEdit) {
 export function initialOf(name = '') {
   return name.trim().charAt(0) || '?'
 }
+
+/** 개인 위키 주인이 고를 수 있는 편집 권한. 다른 반은 볼 수 없으니 all은 없다. */
+export const EDIT_SCOPE_OPTIONS = [
+  { value: 'class', label: '같은 반 누구나' },
+  { value: 'owner', label: '나만' },
+]
+
+/** 편집 권한 이름. */
+export const EDIT_SCOPE_LABEL = { owner: '주인만', class: '같은 반', all: '누구나' }
+
+/** 제목 · 본문 길이 제한 (서버와 같음). */
+export const HEADING_MAX = 100
+export const BODY_MAX = 20000
+export const SUMMARY_MAX = 200
+
+/** 편집을 시작할 때의 입력값. */
+export function createDraft(section) {
+  return {
+    heading: section.heading,
+    body: section.body ?? '',
+    summary: '',
+    editScope: section.editScope,
+    version: section.version,
+  }
+}
+
+/** 저장하지 않은 변경이 있는지. 편집 요약만 쓴 것은 변경으로 보지 않는다. */
+export function isDraftDirty(draft, section) {
+  return (
+    draft.heading.trim() !== section.heading ||
+    draft.body !== (section.body ?? '') ||
+    draft.editScope !== section.editScope
+  )
+}
+
+/** 저장 요청 본문. 권한을 바꿀 수 없는 사람은 editScope를 보내지 않는다. */
+export function toSectionPayload(draft, { canChangeScope = false } = {}) {
+  const payload = {
+    heading: draft.heading.trim(),
+    body: draft.body,
+    version: draft.version,
+    summary: draft.summary.trim(),
+  }
+
+  if (canChangeScope) {
+    payload.editScope = draft.editScope
+  }
+
+  return payload
+}
+
+/** 제목 입력 오류. 문제없으면 빈 문자열. */
+export function headingError(heading) {
+  const value = heading.trim()
+
+  if (!value) {
+    return '제목을 입력하세요.'
+  }
+
+  return value.length > HEADING_MAX ? `제목은 ${HEADING_MAX}자까지 쓸 수 있어요.` : ''
+}
+
+/** 섹션 목록에서 같은 id의 섹션을 바꾼다. 서버 응답에는 children이 없어서 하위 섹션 목록은 그대로 남는다. */
+export function replaceSection(sections, updated) {
+  return sections.map((section) => {
+    if (section.id === updated.id) {
+      return { ...section, ...updated }
+    }
+
+    const children = section.children ?? []
+    const hasChild = children.some((child) => child.id === updated.id)
+
+    return hasChild ? { ...section, children: replaceSection(children, updated) } : section
+  })
+}

@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildToc, editorName, initialOf, myWikiLocation, sectionAnchor } from '@/utils/wiki'
+import {
+  buildToc,
+  createDraft,
+  editorName,
+  headingError,
+  initialOf,
+  isDraftDirty,
+  myWikiLocation,
+  replaceSection,
+  sectionAnchor,
+  toSectionPayload,
+} from '@/utils/wiki'
 
 describe('내 위키로 가기', () => {
   it('내 위키가 있으면 그 문서로 간다', () => {
@@ -63,5 +74,85 @@ describe('프로필 헤더 글자', () => {
     [undefined, '?'],
   ])('첫 글자 %s → %s', (name, expected) => {
     expect(initialOf(name)).toBe(expected)
+  })
+})
+
+describe('섹션 편집', () => {
+  const section = { id: 1, heading: '어록', body: '명언', editScope: 'class', version: 3 }
+
+  it('편집을 시작할 때 서버 값을 그대로 쓴다', () => {
+    expect(createDraft(section)).toEqual({
+      heading: '어록',
+      body: '명언',
+      summary: '',
+      editScope: 'class',
+      version: 3,
+    })
+  })
+
+  it('숨긴 섹션처럼 본문이 null이면 빈 문자열', () => {
+    expect(createDraft({ ...section, body: null }).body).toBe('')
+  })
+
+  it.each([
+    [{}, false],
+    [{ heading: '  어록 ' }, false],
+    [{ summary: '요약만' }, false],
+    [{ heading: '명언' }, true],
+    [{ body: '명언!' }, true],
+    [{ editScope: 'owner' }, true],
+  ])('바뀐 것 %o → %s', (changes, expected) => {
+    expect(isDraftDirty({ ...createDraft(section), ...changes }, section)).toBe(expected)
+  })
+
+  it('저장 본문은 제목 · 요약 앞뒤 공백을 지우고 본문은 그대로 둔다', () => {
+    const draft = { ...createDraft(section), heading: ' 명언 ', body: '  코드', summary: ' 추가 ' }
+
+    expect(toSectionPayload(draft)).toEqual({
+      heading: '명언',
+      body: '  코드',
+      version: 3,
+      summary: '추가',
+    })
+  })
+
+  it('편집 권한은 바꿀 수 있는 사람만 보낸다', () => {
+    const draft = { ...createDraft(section), editScope: 'owner' }
+
+    expect(toSectionPayload(draft, { canChangeScope: true }).editScope).toBe('owner')
+    expect(toSectionPayload(draft)).not.toHaveProperty('editScope')
+  })
+
+  it.each([
+    ['', '제목을 입력하세요.'],
+    ['   ', '제목을 입력하세요.'],
+    ['가'.repeat(101), '제목은 100자까지 쓸 수 있어요.'],
+    ['가'.repeat(100), ''],
+  ])('제목 %s → %s', (heading, expected) => {
+    expect(headingError(heading)).toBe(expected)
+  })
+
+  it('상위 섹션을 바꿔도 하위 섹션은 남는다', () => {
+    const sections = [
+      { id: 1, heading: '프로필', version: 1, children: [] },
+      {
+        id: 2,
+        heading: '취준 현황',
+        version: 1,
+        children: [{ id: 5, heading: '코테', version: 1 }],
+      },
+    ]
+
+    const parentSaved = replaceSection(sections, { id: 2, heading: '취준', version: 2 })
+    expect(parentSaved[1]).toEqual({
+      id: 2,
+      heading: '취준',
+      version: 2,
+      children: [{ id: 5, heading: '코테', version: 1 }],
+    })
+    expect(parentSaved[0]).toBe(sections[0])
+
+    const childSaved = replaceSection(sections, { id: 5, heading: '코딩 테스트', version: 2 })
+    expect(childSaved[1].children).toEqual([{ id: 5, heading: '코딩 테스트', version: 2 }])
   })
 })
