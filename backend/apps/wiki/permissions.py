@@ -4,6 +4,7 @@
 - 개인 위키: 같은 반 사용자와 루트
 - 기업 위키: 승인된 사용자 누구나
 - 숨긴 문서: 문서 주인과 루트만
+- 반이 없는 사용자는 개인 위키를 볼 수 없다 (반 없는 문서끼리 같은 반으로 보지 않게)
 - 볼 수 없으면 404 (다른 반 문서가 있다는 것도 알리지 않는다)
 
 편집 (섹션의 edit_scope)
@@ -28,7 +29,9 @@ def can_view_document(user, document):
     if document.doc_type == WikiDocument.DocType.COMPANY:
         return True
 
-    return is_root(user) or document.classroom_id == user.classroom_id
+    if is_root(user):
+        return True
+    return user.classroom_id is not None and document.classroom_id == user.classroom_id
 
 
 def can_edit_section(user, document, section):
