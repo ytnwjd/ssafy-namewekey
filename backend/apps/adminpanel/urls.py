@@ -54,4 +54,22 @@ banned_word_urlpatterns = [
     ),
 ]
 
-urlpatterns = signup_urlpatterns + feedback_urlpatterns + banned_word_urlpatterns
+# 반장 지정 · 해제. 루트만
+class_leader_urlpatterns = [
+    # GET 반 구성원 목록 (반장 먼저)
+    path(
+        "admin/classes/<int:pk>/members/",
+        views.ClassMemberListView.as_view(),
+        name="admin-class-member-list",
+    ),
+    # PATCH 역할 변경 (leader · member)
+    path(
+        "admin/classes/<int:pk>/members/<int:user_id>/",
+        views.ClassMemberRoleView.as_view(),
+        name="admin-class-member-role",
+    ),
+]
+
+urlpatterns = (
+    signup_urlpatterns + feedback_urlpatterns + banned_word_urlpatterns + class_leader_urlpatterns
+)

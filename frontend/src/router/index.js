@@ -59,6 +59,12 @@ const router = createRouter({
       meta: { title: '금칙어 관리', access: ACCESS.ADMIN },
     },
     {
+      path: '/admin/class-leaders',
+      name: 'admin-class-leaders',
+      component: () => import('@/views/admin/ClassLeadersView.vue'),
+      meta: { title: '반장 지정', access: ACCESS.ROOT },
+    },
+    {
       path: '/admin/feedback',
       name: 'admin-feedback',
       component: () => import('@/views/admin/FeedbackView.vue'),

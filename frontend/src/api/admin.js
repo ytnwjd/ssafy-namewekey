@@ -49,3 +49,13 @@ export function createBannedWord({ word, classId }) {
 export function deleteBannedWord(id) {
   return client.delete(`/admin/banned-words/${id}/`)
 }
+
+/** 반 구성원 목록. 반장이 먼저 온다. 루트만. */
+export function fetchClassMembers(classId) {
+  return client.get(`/admin/classes/${classId}/members/`)
+}
+
+/** 반장 지정(leader) · 해제(member). 루트만. */
+export function updateClassMemberRole(classId, userId, role) {
+  return client.patch(`/admin/classes/${classId}/members/${userId}/`, { role })
+}

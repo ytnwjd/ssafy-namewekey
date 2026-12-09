@@ -1,4 +1,4 @@
-<!-- 관리자 화면 윗줄. 화면 사이를 오가는 탭과 내 역할 배지. 피드백 탭은 루트에게만 보인다. -->
+<!-- 관리자 화면 윗줄. 화면 사이를 오가는 탭과 내 역할 배지. 반장 · 피드백 탭은 루트에게만 보인다. -->
 <script setup>
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
@@ -12,7 +12,12 @@ const auth = useAuthStore()
 const tabs = computed(() => [
   { name: 'admin-signup-requests', label: '가입 승인' },
   { name: 'admin-banned-words', label: '금칙어' },
-  ...(auth.isRoot ? [{ name: 'admin-feedback', label: '피드백' }] : []),
+  ...(auth.isRoot
+    ? [
+        { name: 'admin-class-leaders', label: '반장' },
+        { name: 'admin-feedback', label: '피드백' },
+      ]
+    : []),
 ])
 
 const roleLabel = computed(() => adminRoleLabel(auth.user))
