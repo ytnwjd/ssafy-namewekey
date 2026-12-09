@@ -23,9 +23,32 @@ const router = createRouter({
       meta: { title: '홈' },
     },
     { path: '/wiki', name: 'wiki', component: comingSoon, meta: { title: '위키' } },
+    {
+      path: '/posts',
+      name: 'posts',
+      component: () => import('@/views/posts/PostListView.vue'),
+      meta: { title: '자료 공유' },
+    },
+    {
+      path: '/posts/new',
+      name: 'post-new',
+      component: () => import('@/views/posts/PostEditorView.vue'),
+      meta: { title: '자료 올리기' },
+    },
+    {
+      path: '/posts/:id(\\d+)',
+      name: 'post-detail',
+      component: () => import('@/views/posts/PostDetailView.vue'),
+      meta: { title: '자료 공유' },
+    },
+    {
+      path: '/posts/:id(\\d+)/edit',
+      name: 'post-edit',
+      component: () => import('@/views/posts/PostEditorView.vue'),
+      meta: { title: '자료 고치기' },
+    },
     { path: '/trends', name: 'trends', component: comingSoon, meta: { title: '트렌드' } },
     { path: '/jobs', name: 'jobs', component: comingSoon, meta: { title: '채용' } },
-    { path: '/posts', name: 'posts', component: comingSoon, meta: { title: '자료 공유' } },
     { path: '/chat', name: 'chat', component: comingSoon, meta: { title: '채팅' } },
     { path: '/companies', name: 'companies', component: comingSoon, meta: { title: '기업 위키' } },
     {
