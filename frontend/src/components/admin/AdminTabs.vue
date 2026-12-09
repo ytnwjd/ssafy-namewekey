@@ -11,6 +11,7 @@ const auth = useAuthStore()
 
 const tabs = computed(() => [
   { name: 'admin-signup-requests', label: '가입 승인' },
+  { name: 'admin-banned-words', label: '금칙어' },
   ...(auth.isRoot ? [{ name: 'admin-feedback', label: '피드백' }] : []),
 ])
 
@@ -69,7 +70,7 @@ const roleLabel = computed(() => adminRoleLabel(auth.user))
   outline-offset: -2px;
 }
 
-/* 탭이 없으면(반장) 배지만 오른쪽에 둔다 */
+/* 탭이 없으면 배지만 오른쪽에 둔다 */
 .role {
   margin: 6px 0 6px auto;
 }

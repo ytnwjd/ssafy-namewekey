@@ -38,4 +38,20 @@ feedback_urlpatterns = [
     ),
 ]
 
-urlpatterns = signup_urlpatterns + feedback_urlpatterns
+# 금칙어 관리. 반장은 자기 반 단어, 루트는 모든 반 단어까지
+banned_word_urlpatterns = [
+    # GET 목록 · POST 추가
+    path(
+        "admin/banned-words/",
+        views.BannedWordListCreateView.as_view(),
+        name="admin-banned-word-list",
+    ),
+    # DELETE 삭제
+    path(
+        "admin/banned-words/<int:pk>/",
+        views.BannedWordDeleteView.as_view(),
+        name="admin-banned-word-delete",
+    ),
+]
+
+urlpatterns = signup_urlpatterns + feedback_urlpatterns + banned_word_urlpatterns

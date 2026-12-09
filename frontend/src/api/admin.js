@@ -34,3 +34,18 @@ export function updateFeedback(id, { status, adminMemo }) {
 export function fetchFeedbackScreenshot(id, { signal } = {}) {
   return client.get(`/admin/feedback/${id}/screenshot/`, { responseType: 'blob', signal })
 }
+
+/** 금칙어 목록. 반장은 모든 반 단어와 자기 반 단어, 루트는 전체. */
+export function fetchBannedWords({ page }) {
+  return client.get('/admin/banned-words/', { params: { page } })
+}
+
+/** 금칙어 추가. classId는 루트만 쓰고, null이면 모든 반에 적용된다. */
+export function createBannedWord({ word, classId }) {
+  return client.post('/admin/banned-words/', { word, classId })
+}
+
+/** 금칙어 삭제. */
+export function deleteBannedWord(id) {
+  return client.delete(`/admin/banned-words/${id}/`)
+}
