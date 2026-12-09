@@ -10,7 +10,12 @@ import { fetchClassMembers, updateClassMemberRole } from '@/api/admin'
 import { fetchClasses } from '@/api/classes'
 import AdminTabs from '@/components/admin/AdminTabs.vue'
 import BaseBadge from '@/components/common/BaseBadge.vue'
-import { CLASS_LEADER_LIMIT, canAssignLeader, leaderSummary } from '@/utils/classLeaders'
+import {
+  CLASS_LEADER_LIMIT,
+  canAssignLeader,
+  isLeaderFull,
+  leaderSummary,
+} from '@/utils/classLeaders'
 import { formatDateTime, formatRelative } from '@/utils/date'
 
 const toast = useToast()
@@ -25,9 +30,7 @@ const target = ref(null)
 const savingId = ref(null)
 
 const summary = computed(() => leaderSummary(members.value))
-const isFull = computed(
-  () => !members.value.some((member) => canAssignLeader(member, members.value)),
-)
+const isFull = computed(() => isLeaderFull(members.value))
 
 let lastRequest = 0
 
