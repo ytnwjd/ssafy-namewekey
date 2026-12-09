@@ -5,6 +5,7 @@ from django.db.models import F
 from django.utils import timezone
 from rest_framework.exceptions import NotFound
 
+from apps.common.banned_words import check_banned_words
 from apps.common.exceptions import BusinessError
 from apps.wiki.models import WikiDocument, WikiRevision, WikiSection
 from apps.wiki.permissions import can_change_edit_scope, can_edit_section
@@ -75,6 +76,7 @@ def update_section(user, document, section_id, data):
 
     - 섹션 행을 잠가서 같은 version으로 두 명이 저장해도 한 명만 성공한다.
     - 제목 · 본문이 바뀌면 version+1, 편집 이력 저장, 문서 edit_count+1.
+    - 제목 · 본문 · 편집 요약에 금칙어가 있으면 400 BANNED_WORD_INCLUDED (문서 주인의 반 기준).
     - 편집 권한만 바뀌면 version은 그대로 둔다.
     - 아무것도 안 바뀌면 저장하지 않는다.
     """
@@ -108,6 +110,12 @@ def update_section(user, document, section_id, data):
     if not (content_changed or scope_changed):
         return section
 
+    summary = data.get("summary", "").strip()
+    if content_changed:
+        # 기업 위키는 반이 없어 모든 반 금칙어만 본다
+        classroom_id = document.owner.classroom_id if document.owner_id else None
+        check_banned_words(heading, data["body"], summary, classroom_id=classroom_id)
+
     section.edit_scope = edit_scope
     if content_changed:
         section.heading = heading
@@ -124,7 +132,7 @@ def update_section(user, document, section_id, data):
             heading=section.heading,
             body=section.body,
             editor=user,
-            summary=data.get("summary", "").strip(),
+            summary=summary,
         )
         WikiDocument.objects.filter(pk=document.pk).update(
             edit_count=F("edit_count") + 1, updated_at=timezone.now()

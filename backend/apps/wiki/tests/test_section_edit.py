@@ -11,6 +11,7 @@ from rest_framework_simplejwt.tokens import AccessToken
 
 from apps.accounts.models import Classroom, User
 from apps.common.exceptions import BusinessError
+from apps.common.models import BannedWord
 from apps.companies.models import Company
 from apps.wiki.models import WikiDocument, WikiRevision, WikiSection
 from apps.wiki.services import create_personal_wiki, update_section
@@ -257,6 +258,66 @@ def test_company_wiki_is_editable_by_any_class_but_scope_is_fixed(other_classroo
     assert edit(stranger, overview, body="개요").status_code == 200
     overview.refresh_from_db()
     assert edit(stranger, overview, edit_scope="class").status_code == 403
+
+
+# 금칙어
+
+
+@pytest.mark.parametrize("field", ["heading", "body", "summary"])
+def test_banned_word_blocks_save(owner, document, field):
+    BannedWord.objects.create(word="바보")
+    tmi = section(document, "tmi")
+
+    # 요약만 바뀌면 저장하지 않으므로 본문도 같이 고친다
+    response = edit(owner, tmi, **{"body": "새 본문", field: "나는 바 보"})
+
+    assert response.status_code == 400
+    assert error_code(response) == "BANNED_WORD_INCLUDED"
+    assert response.json()["details"] == {"word": "바보"}
+    tmi.refresh_from_db()
+    assert (tmi.version, tmi.revisions.count()) == (1, 1)
+
+
+def test_class_banned_word_applies_only_to_that_class(owner, document, other_classroom):
+    BannedWord.objects.create(word="다른반말", classroom=other_classroom)
+    BannedWord.objects.create(word="우리반말", classroom=owner.classroom)
+    tmi = section(document, "tmi")
+
+    assert edit(owner, tmi, body="다른반말").status_code == 200
+    tmi.refresh_from_db()
+    assert error_code(edit(owner, tmi, body="우리반말")) == "BANNED_WORD_INCLUDED"
+
+
+def test_inactive_banned_word_is_ignored(owner, document):
+    BannedWord.objects.create(word="바보", is_active=False)
+
+    assert edit(owner, section(document, "tmi"), body="바보").status_code == 200
+
+
+def test_company_wiki_checks_only_all_class_words(classroom):
+    company = Company.objects.create(name="테스트기업")
+    document = WikiDocument.objects.create(
+        doc_type=WikiDocument.DocType.COMPANY, title="테스트기업", company=company
+    )
+    overview = WikiSection.objects.create(
+        document=document, heading="기업 개요", edit_scope=WikiSection.EditScope.ALL
+    )
+    BannedWord.objects.create(word="반단어", classroom=classroom)
+    BannedWord.objects.create(word="전체단어")
+    editor = make_user("편집", classroom)
+
+    assert edit(editor, overview, body="반단어").status_code == 200
+    overview.refresh_from_db()
+    assert error_code(edit(editor, overview, body="전체단어")) == "BANNED_WORD_INCLUDED"
+
+
+def test_scope_only_change_skips_banned_word_check(owner, document):
+    tmi = section(document, "tmi")
+    WikiSection.objects.filter(pk=tmi.pk).update(body="바보")
+    tmi.refresh_from_db()
+    BannedWord.objects.create(word="바보")
+
+    assert edit(owner, tmi, edit_scope="owner").status_code == 200
 
 
 # 동시 편집
