@@ -15,6 +15,7 @@ import {
   HEADING_MAX,
   headingError,
   isDraftDirty,
+  keepMineOver,
   SUMMARY_MAX,
   toSectionPayload,
 } from '@/utils/wiki'
@@ -68,6 +69,7 @@ watch(
   },
 )
 
+/** 저장 요청 중에는 입력을 막아 응답이 온 뒤 사라지는 내용이 없게 한다. */
 async function save() {
   if (isSaving.value) {
     return
@@ -111,7 +113,7 @@ async function save() {
 
 /** 내가 쓴 내용을 유지하고 최신 version 위에 다시 저장할 수 있게 한다. */
 function keepMine() {
-  draft.value.version = conflict.value.version
+  draft.value = keepMineOver(draft.value, conflict.value)
   emit('refreshed', conflict.value)
   conflict.value = null
 }
@@ -141,6 +143,7 @@ function cancel() {
         <span class="label">섹션 제목</span>
         <InputText
           v-model="draft.heading"
+          :disabled="isSaving"
           :maxlength="HEADING_MAX"
           :invalid="Boolean(headingMessage)"
           aria-describedby="heading-error"
@@ -154,6 +157,7 @@ function cancel() {
         <span class="label">누가 고칠 수 있나요</span>
         <Select
           v-model="draft.editScope"
+          :disabled="isSaving"
           :options="EDIT_SCOPE_OPTIONS"
           option-label="label"
           option-value="value"
@@ -169,6 +173,7 @@ function cancel() {
       :toolbars="TOOLBARS"
       :footers="['markdownTotal']"
       :max-length="BODY_MAX"
+      :disabled="isSaving"
       :preview="true"
       no-mermaid
       no-katex
@@ -181,6 +186,7 @@ function cancel() {
       <span class="label">편집 요약 (선택)</span>
       <InputText
         v-model="draft.summary"
+        :disabled="isSaving"
         :maxlength="SUMMARY_MAX"
         placeholder="무엇을 고쳤는지 짧게 남겨 주세요. 예: 면접 후기 추가"
       />

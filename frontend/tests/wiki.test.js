@@ -7,6 +7,7 @@ import {
   headingError,
   initialOf,
   isDraftDirty,
+  keepMineOver,
   myWikiLocation,
   replaceSection,
   sectionAnchor,
@@ -86,6 +87,7 @@ describe('섹션 편집', () => {
       body: '명언',
       summary: '',
       editScope: 'class',
+      baseEditScope: 'class',
       version: 3,
     })
   })
@@ -121,6 +123,32 @@ describe('섹션 편집', () => {
 
     expect(toSectionPayload(draft, { canChangeScope: true }).editScope).toBe('owner')
     expect(toSectionPayload(draft)).not.toHaveProperty('editScope')
+  })
+
+  it('편집 권한을 바꾸지 않았으면 보내지 않는다 (다른 탭의 권한을 되돌리지 않게)', () => {
+    expect(toSectionPayload(createDraft(section), { canChangeScope: true })).not.toHaveProperty(
+      'editScope',
+    )
+  })
+
+  it('내 내용 유지하기: 권한을 안 바꿨으면 최신 권한을 따른다', () => {
+    const draft = { ...createDraft(section), body: '내 글' }
+    const latest = { ...section, editScope: 'owner', version: 5 }
+
+    const kept = keepMineOver(draft, latest)
+
+    expect(kept).toMatchObject({ body: '내 글', version: 5, editScope: 'owner' })
+    expect(toSectionPayload(kept, { canChangeScope: true })).not.toHaveProperty('editScope')
+  })
+
+  it('내 내용 유지하기: 내가 바꾼 권한은 그대로 둔다', () => {
+    const draft = { ...createDraft(section), editScope: 'owner' }
+    const latest = { ...section, body: '남이 고침', version: 4 }
+
+    const kept = keepMineOver(draft, latest)
+
+    expect(kept).toMatchObject({ editScope: 'owner', baseEditScope: 'class', version: 4 })
+    expect(toSectionPayload(kept, { canChangeScope: true }).editScope).toBe('owner')
   })
 
   it.each([

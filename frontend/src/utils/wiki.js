@@ -67,6 +67,8 @@ export function createDraft(section) {
     body: section.body ?? '',
     summary: '',
     editScope: section.editScope,
+    // 편집을 시작할 때(또는 충돌 뒤 최신으로 맞춘 뒤)의 권한. 내가 권한을 바꿨는지 알 때 쓴다
+    baseEditScope: section.editScope,
     version: section.version,
   }
 }
@@ -80,7 +82,7 @@ export function isDraftDirty(draft, section) {
   )
 }
 
-/** 저장 요청 본문. 권한을 바꿀 수 없는 사람은 editScope를 보내지 않는다. */
+/** 저장 요청 본문. editScope는 주인이 실제로 바꿨을 때만 보낸다. */
 export function toSectionPayload(draft, { canChangeScope = false } = {}) {
   const payload = {
     heading: draft.heading.trim(),
@@ -89,11 +91,26 @@ export function toSectionPayload(draft, { canChangeScope = false } = {}) {
     summary: draft.summary.trim(),
   }
 
-  if (canChangeScope) {
+  if (canChangeScope && draft.editScope !== draft.baseEditScope) {
     payload.editScope = draft.editScope
   }
 
   return payload
+}
+
+/**
+ * 충돌 뒤 "내 내용 유지하기". 제목 · 본문은 내 것을 두고 version은 최신으로 맞춘다.
+ * 편집 권한은 내가 바꾼 경우에만 내 것을 두고, 아니면 최신 권한을 따른다.
+ */
+export function keepMineOver(draft, latest) {
+  const changedScope = draft.editScope !== draft.baseEditScope
+
+  return {
+    ...draft,
+    version: latest.version,
+    editScope: changedScope ? draft.editScope : latest.editScope,
+    baseEditScope: latest.editScope,
+  }
 }
 
 /** 제목 입력 오류. 문제없으면 빈 문자열. */
