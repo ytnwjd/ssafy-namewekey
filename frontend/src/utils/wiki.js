@@ -137,3 +137,26 @@ export function replaceSection(sections, updated) {
     return hasChild ? { ...section, children: replaceSection(children, updated) } : section
   })
 }
+
+/** 이력에 보일 편집자 이름. 탈퇴했으면 "탈퇴한 사용자". */
+export function revisionEditorName(revision) {
+  return revision.editor?.name ?? '탈퇴한 사용자'
+}
+
+/** 이력 한 줄의 제목. 숨긴 버전은 제목이 없어서 안내 문구. */
+export function revisionHeading(revision) {
+  return revision.isHidden ? '숨긴 버전' : revision.heading
+}
+
+/** 이전 버전과 비교 화면 주소. 첫 버전이면 null. */
+export function compareLocation(documentId, revision) {
+  if (!revision.previousId) {
+    return null
+  }
+
+  return {
+    name: 'wiki-compare',
+    params: { id: documentId },
+    query: { from: revision.previousId, to: revision.id },
+  }
+}
