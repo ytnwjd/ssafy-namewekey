@@ -3,7 +3,8 @@
 from pathlib import PurePosixPath
 
 from django.core.files.storage import default_storage
-from django.db import transaction
+from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -15,6 +16,8 @@ from rest_framework.response import Response
 
 from apps.accounts.models import Classroom, User
 from apps.adminpanel.serializers import (
+    BannedWordCreateSerializer,
+    BannedWordSerializer,
     ClassMemberRoleSerializer,
     ClassMemberSerializer,
     FeedbackAdminSerializer,
@@ -24,8 +27,10 @@ from apps.adminpanel.serializers import (
     SignupRequestSerializer,
 )
 from apps.common.exceptions import BusinessError
-from apps.common.permissions import ClassScopedMixin, IsClassLeader, IsRootAdmin
+from apps.common.models import BannedWord
+from apps.common.permissions import ClassScopedMixin, IsClassLeader, IsRootAdmin, is_root
 from apps.feedback.models import Feedback
+from apps.wiki.services import create_personal_wiki
 
 # 반마다 둘 수 있는 반장 수
 CLASS_LEADER_LIMIT = 2
@@ -89,6 +94,10 @@ class SignupDecisionView(ClassScopedMixin, generics.GenericAPIView):
                     "updated_at",
                 ]
             )
+
+            # 승인과 같은 트랜잭션이라 위키를 못 만들면 승인도 되돌린다
+            if is_approved:
+                create_personal_wiki(user)
 
         return Response(SignupDecisionResponseSerializer(user).data)
 
@@ -168,6 +177,74 @@ class FeedbackScreenshotView(generics.GenericAPIView):
         response["Cache-Control"] = "private, no-store"
 
         return response
+
+
+class BannedWordListCreateView(generics.ListCreateAPIView):
+    """금칙어 목록 · 추가.
+
+    반장은 모든 반 단어(보기만)와 자기 반 단어를 보고, 자기 반 단어만 추가한다.
+    루트는 모든 단어를 보고, 모든 반 단어(class_id null)나 특정 반 단어를 추가한다.
+    """
+
+    permission_classes = [IsClassLeader]
+    queryset = BannedWord.objects.select_related("classroom", "created_by").order_by(
+        "-created_at", "-id"
+    )
+
+    def get_serializer_class(self):
+        """추가는 요청 모양이 다르다."""
+        return BannedWordCreateSerializer if self.request.method == "POST" else BannedWordSerializer
+
+    def get_queryset(self):
+        """반장은 모든 반 단어와 자기 반 단어만."""
+        queryset = super().get_queryset()
+        user = self.request.user
+        if getattr(self, "swagger_fake_view", False) or is_root(user):
+            return queryset
+        return queryset.filter(Q(classroom__isnull=True) | Q(classroom_id=user.classroom_id))
+
+    @extend_schema(
+        responses={
+            201: BannedWordSerializer,
+            409: OpenApiResponse(description="이미 있는 금칙어 (BANNED_WORD_DUPLICATED)"),
+        },
+    )
+    def post(self, request):
+        """금칙어를 추가한다. 같은 적용 범위에 같은 단어가 있으면 409."""
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        user = request.user
+        # 반장이 보낸 class_id는 무시하고 자기 반으로 넣는다
+        classroom = data["classroom"] if is_root(user) else user.classroom
+
+        duplicated = BusinessError("BANNED_WORD_DUPLICATED", "이미 등록된 금칙어예요.", 409)
+        if BannedWord.objects.filter(word=data["word"], classroom=classroom).exists():
+            raise duplicated
+
+        try:
+            # 동시에 같은 단어를 넣으면 unique 제약에 걸린다
+            with transaction.atomic():
+                banned_word = BannedWord.objects.create(
+                    word=data["word"], classroom=classroom, created_by=user
+                )
+        except IntegrityError as error:
+            raise duplicated from error
+
+        return Response(BannedWordSerializer(banned_word).data, status=201)
+
+
+class BannedWordDeleteView(generics.GenericAPIView):
+    """금칙어 삭제. 반장은 자기 반 단어만, 모든 반 단어는 루트만."""
+
+    permission_classes = [IsClassLeader]
+    queryset = BannedWord.objects.all()
+
+    @extend_schema(responses={200: OpenApiResponse(description="data: null")})
+    def delete(self, request, pk):
+        """지우고 data: null을 돌려준다. 다른 반 단어는 404, 모든 반 단어를 반장이 지우면 403."""
+        self.get_object().delete()
+        return Response(None)
 
 
 def class_members(classroom_id):
