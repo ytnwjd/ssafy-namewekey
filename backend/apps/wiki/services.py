@@ -75,9 +75,11 @@ def update_section(user, document, section_id, data):
     """섹션을 고친다. 고친 섹션을 돌려준다.
 
     - 섹션 행을 잠가서 같은 version으로 두 명이 저장해도 한 명만 성공한다.
+    - 숨긴 섹션과 숨긴 상위 섹션 아래의 하위 섹션은 고칠 수 없다.
     - 제목 · 본문이 바뀌면 version+1, 편집 이력 저장, 문서 edit_count+1.
     - 제목 · 본문 · 편집 요약에 금칙어가 있으면 400 BANNED_WORD_INCLUDED (문서 주인의 반 기준).
-    - 편집 권한만 바뀌면 version은 그대로 둔다.
+    - 편집 권한만 바뀌어도 version+1 (다른 탭의 이전 요청이 권한을 되돌리지 못하게).
+      편집 이력 · edit_count는 남기지 않아 이력의 version은 건너뛸 수 있다.
     - 아무것도 안 바뀌면 저장하지 않는다.
     """
     section = (
@@ -86,7 +88,12 @@ def update_section(user, document, section_id, data):
     if section is None:
         raise NotFound()
 
-    if section.is_hidden:
+    # 상위 섹션을 숨기면 조회 응답에서 하위 섹션도 빠지므로 편집도 같이 막는다
+    parent_hidden = (
+        section.parent_id is not None
+        and WikiSection.objects.filter(pk=section.parent_id, is_hidden=True).exists()
+    )
+    if section.is_hidden or parent_hidden:
         raise BusinessError(SECTION_FORBIDDEN, "숨긴 섹션은 고칠 수 없어요.", 403)
     if not can_edit_section(user, document, section):
         raise BusinessError(SECTION_FORBIDDEN, "이 섹션을 고칠 권한이 없어요.", 403)
@@ -95,6 +102,7 @@ def update_section(user, document, section_id, data):
     if edit_scope != section.edit_scope and not can_change_edit_scope(user, document):
         raise BusinessError(SECTION_FORBIDDEN, "편집 권한은 문서 주인만 바꿀 수 있어요.", 403)
 
+    # 화면이 가진 version이 최신이 아니면 그사이 내용이나 편집 권한이 바뀐 것이다
     if data["version"] != section.version:
         raise BusinessError(
             "WIKI_EDIT_CONFLICT",
@@ -117,13 +125,15 @@ def update_section(user, document, section_id, data):
         check_banned_words(heading, data["body"], summary, classroom_id=classroom_id)
 
     section.edit_scope = edit_scope
+    # 권한만 바뀌어도 version을 올려야 다른 탭의 이전 요청이 409로 막힌다
+    section.version += 1
     if content_changed:
         section.heading = heading
         section.body = data["body"]
-        section.version += 1
         section.last_edited_by = user
     section.save()
 
+    # 편집 이력 · edit_count는 내용이 바뀐 경우에만 남긴다
     if content_changed:
         WikiRevision.objects.create(
             section=section,

@@ -182,6 +182,22 @@ def test_hidden_section_cannot_be_edited(owner, document):
     assert error_code(response) == "WIKI_SECTION_FORBIDDEN"
 
 
+def test_child_of_hidden_parent_cannot_be_edited(owner, document):
+    job_status = section(document, "job_status")
+    child = WikiSection.objects.create(
+        document=document, parent=job_status, heading="하위", edit_scope="owner"
+    )
+    job_status.is_hidden = True
+    job_status.save()
+
+    response = edit(owner, child, body="숨긴 상위 아래")
+
+    assert response.status_code == 403
+    assert error_code(response) == "WIKI_SECTION_FORBIDDEN"
+    child.refresh_from_db()
+    assert child.body == ""
+
+
 def test_section_of_other_document_gets_404(classroom, owner, document):
     other_document = create_personal_wiki(make_user("다른", classroom))
     other_section = section(other_document, "quotes")
@@ -209,17 +225,40 @@ def test_pending_user_gets_403(classroom, document):
 # 편집 권한 바꾸기
 
 
-def test_owner_changes_edit_scope_without_new_version(owner, document):
+def test_owner_changes_edit_scope_with_new_version_but_no_revision(owner, document):
     quotes = section(document, "quotes")
 
     response = edit(owner, quotes, edit_scope="owner")
 
     assert response.status_code == 200
     data = response.json()["data"]
-    assert (data["edit_scope"], data["version"]) == ("owner", 1)
+    assert (data["edit_scope"], data["version"]) == ("owner", 2)
     assert WikiRevision.objects.filter(section=quotes).count() == 1
     document.refresh_from_db()
     assert document.edit_count == 0
+
+
+def test_stale_tab_cannot_revert_edit_scope(owner, document):
+    quotes = section(document, "quotes")
+    assert edit(owner, quotes, edit_scope="owner").status_code == 200
+
+    # 다른 탭은 아직 version 1 · class를 들고 있다
+    response = edit(owner, quotes, body="다른 탭에서 쓴 글", edit_scope="class")
+
+    assert response.status_code == 409
+    assert response.json()["details"]["section"]["edit_scope"] == "owner"
+    quotes.refresh_from_db()
+    assert (quotes.edit_scope, quotes.body) == ("owner", "")
+
+
+def test_revision_version_follows_section_version_after_scope_change(owner, document):
+    quotes = section(document, "quotes")
+    assert edit(owner, quotes, edit_scope="owner").status_code == 200
+    quotes.refresh_from_db()
+
+    assert edit(owner, quotes, body="새 어록").json()["data"]["version"] == 3
+    versions = WikiRevision.objects.filter(section=quotes).values_list("version", flat=True)
+    assert sorted(versions) == [1, 3]
 
 
 def test_classmate_cannot_change_edit_scope(classmate, document):
