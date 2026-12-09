@@ -1,35 +1,51 @@
-
 x-airflow: &airflow
   image: wekey-airflow-batch:2.10.5
   build: ./airflow
+
   environment:
+    # Airflow 기본 설정
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN_CMD: >-
       python -c 'import os, urllib.parse; print("postgresql+psycopg2://airflow:"
       + urllib.parse.quote(os.environ["NEWS_BATCH_METADATA_PASSWORD"], safe="")
       + "@airflow-db:5432/airflow", end="")'
+
     AIRFLOW__WEBSERVER__SECRET_KEY: ${NEWS_BATCH_WEBSERVER_SECRET_KEY:?Set Airflow webserver secret}
     AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
 
+    # Airflow 메타데이터 DB
     NEWS_BATCH_METADATA_PASSWORD: ${NEWS_BATCH_METADATA_PASSWORD:?Set metadata DB password}
+
+    # Spark 연결 설정
     NEWS_BATCH_SPARK_MASTER: spark://spark-master:7077
     NEWS_BATCH_SKILLS_PATH: /opt/news-batch/config/skills.yaml
     NEWS_BATCH_CATEGORIES_PATH: /opt/news-batch/config/categories.yaml
 
     # HDFS 연결 설정
     HDFS_URI: ${HDFS_URI:-hdfs://namenode:8020}
+    WEBHDFS_URL: ${WEBHDFS_URL:-http://namenode:9870}
+    HDFS_USER: ${HDFS_USER:-hadoop}
 
+    # 채용 공고 수집 설정
+    JOBS_SOURCE: ${JOBS_SOURCE:-fixture}
+    WORK24_API_KEY: ${WORK24_API_KEY:-}
+
+    # Python 모듈 경로
     PYTHONPATH: /opt/news-batch/jobs:/opt/news-batch/data
 
+    # 리포트 설정
     REPORT_DIR: /opt/airflow/reports
     REPORT_FONT_PATH: ${REPORT_FONT_PATH:-}
 
+    # GMS 설정
     GMS_API_KEY: ${GMS_API_KEY:-}
     GMS_BASE_URL: ${GMS_BASE_URL:-https://gms.ssafy.io/gmsapi/api.openai.com/v1}
     GMS_CHAT_MODEL: ${GMS_CHAT_MODEL:-gpt-6-luna}
     REPORT_COMMENTARY: ${REPORT_COMMENTARY:-on}
 
+    # 서비스 PostgreSQL 연결 설정
     POSTGRES_HOST: ${NEWS_BATCH_POSTGRES_HOST:-postgres}
     POSTGRES_PORT: ${NEWS_BATCH_POSTGRES_PORT:-5432}
     POSTGRES_DB: ${POSTGRES_DB:?Set news database name}
@@ -37,85 +53,137 @@ x-airflow: &airflow
     POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set news database password}
 
   volumes:
+    # Airflow DAG
     - ./airflow/dags:/opt/airflow/dags:ro
+
+    # Spark 작업
     - ./spark/jobs:/opt/news-batch/jobs:ro
+
+    # 기술 및 카테고리 사전
     - ${NEWS_BATCH_SKILLS_FILE:-./config/skills.yaml}:/opt/news-batch/config/skills.yaml:ro
     - ./config/categories.yaml:/opt/news-batch/config/categories.yaml:ro
+
+    # 데이터 파이프라인 공통 모듈
     - ./report:/opt/news-batch/data/report:ro
     - ./config/categories.yaml:/opt/news-batch/data/config/categories.yaml:ro
     - ./common:/opt/news-batch/data/common:ro
     - ./storage:/opt/news-batch/data/storage:ro
     - ./recommendation:/opt/news-batch/data/recommendation:ro
+
+    # 기술 매칭 모듈
     - ./spark/jobs/skill_matcher.py:/opt/news-batch/data/spark/jobs/skill_matcher.py:ro
+
+    # 채용 공고 수집 모듈
+    - ./collector:/opt/news-batch/data/collector:ro
+
+    # 채용 공고 Fixture
+    - ./tests/fixtures/jobs:/opt/news-batch/data/tests/fixtures/jobs:ro
+
+    # 리포트 및 로그 영속화
     - batch-reports:/opt/airflow/reports
     - batch-logs:/opt/airflow/logs
 
+
 services:
 
-  # Airflow 메타데이터 저장소
+  # Airflow 메타데이터 PostgreSQL
   airflow-db:
     image: postgres:16
+
     environment:
       POSTGRES_DB: airflow
       POSTGRES_USER: airflow
       POSTGRES_PASSWORD: ${NEWS_BATCH_METADATA_PASSWORD:?Set metadata DB password}
+
     volumes:
       - batch-metadata:/var/lib/postgresql/data
+
     healthcheck:
-      test: ["CMD", "pg_isready", "-h", "localhost", "-U", "airflow", "-d", "airflow"]
+      test:
+        - CMD
+        - pg_isready
+        - "-h"
+        - localhost
+        - "-U"
+        - airflow
+        - "-d"
+        - airflow
       interval: 5s
       timeout: 5s
       retries: 20
 
-  # Airflow 메타데이터 초기화
+
+  # Airflow 초기화
   airflow-init:
     <<: *airflow
+
     command: db migrate
+
     depends_on:
       airflow-db:
         condition: service_healthy
 
-  # Airflow 관리 UI
+
+  # Airflow Webserver
   airflow-webserver:
     <<: *airflow
+
     command: webserver
+
     depends_on:
       airflow-init:
         condition: service_completed_successfully
+
     ports:
       - "127.0.0.1:${NEWS_BATCH_AIRFLOW_PORT:-8080}:8080"
+
     healthcheck:
-      test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
+      test:
+        - CMD
+        - curl
+        - "--fail"
+        - http://localhost:8080/health
       interval: 10s
       timeout: 5s
       retries: 20
 
-  # DAG 스케줄링 및 작업 실행
+
+  # Airflow Scheduler
   airflow-scheduler:
     <<: *airflow
+
     command: scheduler
+
     depends_on:
       airflow-init:
         condition: service_completed_successfully
       spark-worker:
         condition: service_healthy
+
     networks:
       - default
       - wekey-net
       - news-db
+
     healthcheck:
-      test: ["CMD", "curl", "--fail", "http://localhost:8974/health"]
+      test:
+        - CMD
+        - curl
+        - "--fail"
+        - http://localhost:8974/health
       interval: 10s
       timeout: 5s
       retries: 20
 
-  # Spark 클러스터 관리
+
+  # Spark Master
   spark-master:
     image: apache/spark:3.5.4-scala2.12-java17-python3-ubuntu
+
     command:
       - /opt/spark/bin/spark-class
       - org.apache.spark.deploy.master.Master
-      - --host
+      - "--host"
       - spark-master
 
     environment:
@@ -128,22 +196,28 @@ services:
       - "127.0.0.1:${NEWS_BATCH_SPARK_MASTER_PORT:-8082}:8080"
 
     healthcheck:
-      test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('spark-master', 7077), 3).close()"]
+      test:
+        - CMD
+        - python3
+        - "-c"
+        - "import socket; socket.create_connection(('spark-master', 7077), 3).close()"
       interval: 5s
       timeout: 5s
       retries: 20
 
-  # Spark 데이터 처리 작업 실행
+
+  # Spark Worker
   spark-worker:
     image: apache/spark:3.5.4-scala2.12-java17-python3-ubuntu
+
     command:
       - /opt/spark/bin/spark-class
       - org.apache.spark.deploy.worker.Worker
-      - --cores
+      - "--cores"
       - "2"
-      - --memory
-      - 2g
-      - --webui-port
+      - "--memory"
+      - "2g"
+      - "--webui-port"
       - "8081"
       - spark://spark-master:7077
 
@@ -162,18 +236,24 @@ services:
       - "127.0.0.1:${NEWS_BATCH_SPARK_WORKER_PORT:-8083}:8081"
 
     healthcheck:
-      test: ["CMD", "python3", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8081/', timeout=3).close()"]
+      test:
+        - CMD
+        - python3
+        - "-c"
+        - "from urllib.request import urlopen; urlopen('http://localhost:8081/', timeout=3).close()"
       interval: 5s
       timeout: 5s
       retries: 20
 
-# 데이터 영속성
+
+# 데이터 영속화
 volumes:
   batch-reports:
   batch-logs:
   batch-metadata:
 
-# 서비스 간 통신 네트워크
+
+# 외부 Docker 네트워크
 networks:
   wekey-net:
     external: true
