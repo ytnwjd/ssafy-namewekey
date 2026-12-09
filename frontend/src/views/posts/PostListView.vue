@@ -413,6 +413,12 @@ h1 {
   list-style: none;
 }
 
+/* 다른 페이지 · 조건을 불러오는 동안 이전 목록을 흐리게 둔다 */
+.list[aria-busy='true'] {
+  opacity: 0.5;
+  transition: opacity 0.15s;
+}
+
 .item {
   display: flex;
   flex-direction: column;
