@@ -80,6 +80,8 @@ describe('프로필 헤더 글자', () => {
 
 describe('섹션 편집', () => {
   const section = { id: 1, heading: '어록', body: '명언', editScope: 'class', version: 3 }
+  // 편집을 시작한 draft에 바꾼 값만 덮어쓴다
+  const draftWith = (changes = {}) => ({ ...createDraft(section), ...changes })
 
   it('편집을 시작할 때 서버 값을 그대로 쓴다', () => {
     expect(createDraft(section)).toEqual({
@@ -104,11 +106,11 @@ describe('섹션 편집', () => {
     [{ body: '명언!' }, true],
     [{ editScope: 'owner' }, true],
   ])('바뀐 것 %o → %s', (changes, expected) => {
-    expect(isDraftDirty({ ...createDraft(section), ...changes }, section)).toBe(expected)
+    expect(isDraftDirty(draftWith(changes), section)).toBe(expected)
   })
 
   it('저장 본문은 제목 · 요약 앞뒤 공백을 지우고 본문은 그대로 둔다', () => {
-    const draft = { ...createDraft(section), heading: ' 명언 ', body: '  코드', summary: ' 추가 ' }
+    const draft = draftWith({ heading: ' 명언 ', body: '  코드', summary: ' 추가 ' })
 
     expect(toSectionPayload(draft)).toEqual({
       heading: '명언',
@@ -119,20 +121,33 @@ describe('섹션 편집', () => {
   })
 
   it('편집 권한은 바꿀 수 있는 사람만 보낸다', () => {
-    const draft = { ...createDraft(section), editScope: 'owner' }
+    const draft = draftWith({ editScope: 'owner' })
 
     expect(toSectionPayload(draft, { canChangeScope: true }).editScope).toBe('owner')
     expect(toSectionPayload(draft)).not.toHaveProperty('editScope')
   })
 
   it('편집 권한을 바꾸지 않았으면 보내지 않는다 (다른 탭의 권한을 되돌리지 않게)', () => {
-    expect(toSectionPayload(createDraft(section), { canChangeScope: true })).not.toHaveProperty(
-      'editScope',
-    )
+    expect(toSectionPayload(draftWith(), { canChangeScope: true })).not.toHaveProperty('editScope')
+  })
+
+  it('권한을 바꿨다가 처음 값으로 되돌리면 보내지 않는다', () => {
+    const draft = draftWith({ editScope: 'owner' })
+    draft.editScope = 'class'
+
+    expect(toSectionPayload(draft, { canChangeScope: true })).not.toHaveProperty('editScope')
+  })
+
+  it('내 내용 유지하기: version만 다르면 version만 최신으로 맞춘다', () => {
+    const draft = draftWith({ body: '내 글' })
+
+    const kept = keepMineOver(draft, { ...section, version: 4 })
+
+    expect(kept).toEqual({ ...draft, version: 4 })
   })
 
   it('내 내용 유지하기: 권한을 안 바꿨으면 최신 권한을 따른다', () => {
-    const draft = { ...createDraft(section), body: '내 글' }
+    const draft = draftWith({ body: '내 글' })
     const latest = { ...section, editScope: 'owner', version: 5 }
 
     const kept = keepMineOver(draft, latest)
@@ -142,7 +157,7 @@ describe('섹션 편집', () => {
   })
 
   it('내 내용 유지하기: 내가 바꾼 권한은 그대로 둔다', () => {
-    const draft = { ...createDraft(section), editScope: 'owner' }
+    const draft = draftWith({ editScope: 'owner' })
     const latest = { ...section, body: '남이 고침', version: 4 }
 
     const kept = keepMineOver(draft, latest)
