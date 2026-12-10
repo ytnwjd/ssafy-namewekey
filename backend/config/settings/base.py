@@ -151,6 +151,9 @@ SPECTACULAR_SETTINGS = {
         "ClassMemberRoleEnum": [("leader", "반장"), ("member", "일반")],
         # 스킬 category와 겹치지 않게 미리 이름을 정한다
         "FeedbackCategoryEnum": [("bug", "버그"), ("inconvenience", "불편"), ("idea", "제안")],
+        # 위키 섹션 편집 권한: 조회는 세 가지, 개인 위키 주인이 바꿀 때는 두 가지
+        "WikiEditScopeEnum": "apps.wiki.models.WikiSection.EditScope",
+        "WikiEditScopeChangeEnum": [("owner", "주인만"), ("class", "같은 반 누구나")],
         "PostStatusEnum": [("draft", "임시 저장"), ("published", "게시")],
         "PostCategoryEnum": [
             ("coding_test", "코테"),

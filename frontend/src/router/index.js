@@ -8,6 +8,7 @@ import {
 import { ACCESS, createAuthGuard } from '@/router/guard'
 import { useAuthStore } from '@/stores/auth'
 import { clearPageError, showPageError } from '@/utils/pageError'
+import { myWikiLocation } from '@/utils/wiki'
 import ErrorView from '@/views/error/ErrorView.vue'
 
 const SERVICE_NAME = '남의 WeKey'
@@ -22,7 +23,20 @@ const router = createRouter({
       component: () => import('@/views/main/MainView.vue'),
       meta: { title: '홈' },
     },
-    { path: '/wiki', name: 'wiki', component: comingSoon, meta: { title: '위키' } },
+    {
+      path: '/wiki',
+      name: 'wiki',
+      component: comingSoon,
+      meta: { title: '위키' },
+      // 내 위키가 있으면 바로 연다. 루트처럼 위키가 없으면 위키 첫 화면을 보여 준다
+      beforeEnter: () => myWikiLocation(useAuthStore().user) ?? true,
+    },
+    {
+      path: '/wiki/:id(\\d+)',
+      name: 'wiki-document',
+      component: () => import('@/views/wiki/WikiDocumentView.vue'),
+      meta: { title: '위키' },
+    },
     {
       path: '/posts',
       name: 'posts',

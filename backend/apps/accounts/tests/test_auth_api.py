@@ -17,6 +17,7 @@ from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
 from apps.accounts import login_limit, tokens
 from apps.accounts.models import Classroom, User
+from apps.wiki.services import create_personal_wiki
 
 pytestmark = pytest.mark.django_db
 
@@ -394,8 +395,16 @@ def test_me(status):
         "status": status,
         "role": "member",
         "profile_image": "",
+        "wiki_document_id": None,
         "class": {"id": classroom.pk, "name": "16기 대전 5반"},
     }
+
+
+def test_me_has_my_wiki_document_id():
+    classroom = Classroom.objects.get()
+    user = make_user(status="approved", classroom=classroom)
+    document = create_personal_wiki(user)
+    assert client_for(user).get(ME).json()["data"]["wiki_document_id"] == document.pk
 
 
 def test_root_has_no_class():
