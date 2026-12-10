@@ -45,7 +45,7 @@ else
   # Ubuntu 기본 저장소의 docker.io는 compose 플러그인이 오래돼서 Docker 공식 저장소를 등록한다
   curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
   chmod a+r /etc/apt/keyrings/docker.asc
-  
+
   # shellcheck disable=SC1091
   codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"
   echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu ${codename} stable" \
@@ -57,7 +57,11 @@ fi
 systemctl enable --now docker
 
 echo "==> 3/5 docker 그룹"
-if [[ "$TARGET_USER" != "root" ]]; then
+# Docker를 다른 방법으로 설치해 docker 그룹이 없을 수도 있어 먼저 만든다
+getent group docker >/dev/null || groupadd docker
+if [[ "$TARGET_USER" == "root" ]]; then
+  echo "root로 실행해 docker 그룹 추가를 건너뜁니다. 일반 계정에서 sudo bash로 실행하면 그 계정이 추가됩니다."
+else
   usermod -aG docker "$TARGET_USER"
   echo "$TARGET_USER 를 docker 그룹에 넣었습니다. 로그아웃 후 다시 접속해야 sudo 없이 docker를 씁니다."
 fi

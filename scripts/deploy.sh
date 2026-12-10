@@ -23,8 +23,17 @@ cd "$ROOT"
 export COMPOSE_FILE="docker-compose.yml:docker-compose.prod.yml"
 compose() { docker compose "$@"; }
 
-# .env에서 값 하나 읽기 (따옴표 없는 KEY=VALUE 기준)
-env_value() { grep -E "^$1=" .env | tail -n1 | cut -d= -f2-; }
+# .env에서 값 하나 읽기. 주석 줄은 무시하고, 같은 키가 여러 번이면 마지막 값을 쓴다
+# 앞뒤 공백과 감싼 따옴표('a' · "a")는 벗긴다. 비밀값은 이 함수로 읽어서 출력하지 않는다
+env_value() {
+  local v
+  v="$(grep -E "^[[:space:]]*$1[[:space:]]*=" .env | tail -n1 | cut -d= -f2- || true)"
+  v="${v#"${v%%[![:space:]]*}"}"
+  v="${v%"${v##*[![:space:]]}"}"
+  v="${v#[\"\']}"
+  v="${v%[\"\']}"
+  printf '%s' "$v"
+}
 
 log() { printf '\n==> %s\n' "$*"; }
 fail() { printf '\n배포 중단: %s\n' "$*" >&2; exit 1; }
@@ -36,8 +45,13 @@ cert_dir="${cert_dir:-/etc/wekey/certs}"
 # 인증서 폴더는 root만 읽을 수 있어서(700) sudo로 확인한다. -s: 파일이 있고 비어 있지 않음
 sudo test -s "$cert_dir/origin.pem" || fail "$cert_dir/origin.pem 이 없습니다."
 sudo test -s "$cert_dir/origin.key" || fail "$cert_dir/origin.key 가 없습니다."
+
+# 개인 키는 소유자만 읽을 수 있어야 한다 (그룹 · 다른 사용자 권한이 하나라도 있으면 중단)
+key_mode="$(sudo stat -c '%a' "$cert_dir/origin.key")"
+[[ "$key_mode" =~ ^[0-7]00$ ]] || fail "origin.key 권한이 $key_mode 입니다. sudo chmod 600 $cert_dir/origin.key 후 다시 실행해 주세요."
+
 # ALLOWED_HOSTS의 첫 값을 서비스 도메인으로 보고 마지막 상태 확인에 쓴다
-domain="$(env_value ALLOWED_HOSTS | cut -d, -f1)"
+domain="$(env_value ALLOWED_HOSTS | cut -d, -f1 | tr -d '[:space:]')"
 [[ -n "$domain" ]] || fail ".env의 ALLOWED_HOSTS가 비어 있습니다."
 # 빌드 전에 compose 파일 · .env 값이 제대로 합쳐지는지 먼저 확인한다
 compose config --quiet || fail "compose 설정 오류"
@@ -49,7 +63,13 @@ if [[ -n "$(compose ps -q postgres 2>/dev/null)" ]]; then
   file="backups/wekey-$(date +%Y%m%d-%H%M%S).sql.gz"
   # 컨테이너 안의 POSTGRES_USER · POSTGRES_DB를 그대로 쓴다
   compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"' | gzip > "$file"
+  # 압축 파일이 깨지지 않았고 덤프 끝 표시까지 들어 있는지 확인한다 (디스크 부족 등으로 잘린 백업 방지)
+  gzip -t "$file" || fail "백업 파일이 손상됐습니다: $file"
+  # grep -q를 파이프 끝에 두면 pipefail에서 앞 명령이 SIGPIPE로 실패할 수 있어 입력으로 넘긴다
+  grep -q "PostgreSQL database dump complete" < <(gzip -dc "$file" | tail -n 5) \
+    || fail "백업이 끝까지 저장되지 않았습니다: $file"
   echo "백업: $file ($(du -h "$file" | cut -f1))"
+  
   # 오래된 백업은 최근 BACKUP_KEEP개만 남긴다
   # shellcheck disable=SC2012  # 파일 이름은 이 스크립트가 만든 날짜 형식뿐이다
   ls -1t backups/wekey-*.sql.gz | tail -n +"$((BACKUP_KEEP + 1))" | xargs -r rm --
