@@ -1,11 +1,13 @@
 """채팅 WebSocket 연결 · 송수신.
 
 consumer는 다른 스레드에서 DB를 쓰므로 transaction=True로 실제로 저장한 데이터를 쓴다.
+serialized_rollback은 다른 동시성 테스트와 같이 돌 때 content type이 겹치지 않게 맞춘다.
 테스트에서는 Redis 대신 메모리 channel layer를 쓴다.
 """
 
 import pytest
 from asgiref.sync import async_to_sync
+from channels.db import database_sync_to_async
 from channels.layers import channel_layers
 from channels.routing import URLRouter
 from channels.testing import WebsocketCommunicator
@@ -18,7 +20,7 @@ from apps.chat.routing import websocket_urlpatterns
 from apps.chat.services import ensure_default_room, join_default_rooms
 from apps.common.models import BannedWord
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = pytest.mark.django_db(transaction=True, serialized_rollback=True)
 
 application = URLRouter(websocket_urlpatterns)
 
@@ -188,6 +190,66 @@ def test_banned_word_error_goes_only_to_sender(classroom, room):
         "client_id": "c-2",
     }
     assert nothing is True
+    assert not ChatMessage.objects.exists()
+
+
+# 연결 중 권한 변경
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        ({"is_active": False}, 4401),
+        ({"status": User.Status.PENDING}, 4403),
+        ("leave_room", 4403),
+    ],
+)
+def test_lost_permission_closes_on_next_send(classroom, room, change, code):
+    me = make_user("나", classroom)
+    friend = make_user("친구", classroom)
+
+    @database_sync_to_async
+    def revoke():
+        if change == "leave_room":
+            room.members.filter(user=me).delete()
+        else:
+            User.objects.filter(pk=me.pk).update(**change)
+
+    async def scenario():
+        mine = await connect(room.pk, token(me))
+        theirs = await connect(room.pk, token(friend))
+        await revoke()
+        await mine.send_json_to({"type": "chat.send", "content": "아직 돼?"})
+        closed = await mine.receive_output()
+        # 닫힌 뒤에는 방 메시지도 받지 않는다
+        await theirs.send_json_to({"type": "chat.send", "content": "안녕"})
+        await theirs.receive_json_from()
+        nothing = await mine.receive_nothing()
+        await theirs.disconnect()
+        return closed, nothing
+
+    closed, nothing = run(scenario)
+    assert closed == {"type": "websocket.close", "code": code}
+    assert nothing is True
+    assert list(ChatMessage.objects.values_list("content", flat=True)) == ["안녕"]
+
+
+def test_archived_room_keeps_connection_but_rejects_send(classroom, room):
+    me = make_user("나", classroom)
+
+    @database_sync_to_async
+    def archive():
+        ChatRoom.objects.filter(pk=room.pk).update(is_archived=True)
+
+    async def scenario():
+        communicator = await connect(room.pk, token(me))
+        await archive()
+        await communicator.send_json_to({"type": "chat.send", "content": "닫혔어?"})
+        error = await communicator.receive_json_from()
+        await communicator.disconnect()
+        return error
+
+    assert run(scenario)["code"] == "CHAT_ROOM_ARCHIVED"
     assert not ChatMessage.objects.exists()
 
 
