@@ -6,6 +6,8 @@ from apps.jobs.views import (
     JobPostingDetailView,
     JobPostingListView,
     JobRecommendationListView,
+    JobScrapListView,
+    JobScrapView,
 )
 
 urlpatterns = [
@@ -20,8 +22,18 @@ urlpatterns = [
         name="job-recommendation-list",
     ),
     path(
+        "jobs/scraps/",
+        JobScrapListView.as_view(),
+        name="job-scrap-list",
+    ),
+    path(
         "jobs/<int:pk>/",
         JobPostingDetailView.as_view(),
         name="job-posting-detail",
+    ),
+    path(
+        "jobs/<int:pk>/scrap/",
+        JobScrapView.as_view(),
+        name="job-scrap-detail",
     ),
 ]

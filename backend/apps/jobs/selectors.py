@@ -87,3 +87,23 @@ def order_job_postings(queryset, ordering="latest"):
         )
 
     return queryset.order_by("-posted_at", "-id")
+
+
+def get_scrapped_job_postings(user):
+    """현재 사용자가 스크랩한 공고만 반환한다."""
+
+    scraps = JobScrap.objects.filter(
+        user_id=user.pk,
+        job_posting_id=OuterRef("pk"),
+    )
+
+    return (
+        get_job_postings(user, active_only=False)
+        .filter(is_scrapped=True)
+        .annotate(
+            scrap_id=Subquery(scraps.values("id")[:1]),
+            memo=Subquery(scraps.values("memo")[:1]),
+            scrapped_at=Subquery(scraps.values("created_at")[:1]),
+        )
+        .order_by("-scrapped_at", "-id")
+    )

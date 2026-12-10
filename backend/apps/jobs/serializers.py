@@ -2,7 +2,7 @@
 
 from rest_framework import serializers
 
-from apps.jobs.models import JobPosting, JobPostingSkill
+from apps.jobs.models import JobPosting, JobPostingSkill, JobScrap
 
 
 class JobSearchParamsSerializer(serializers.Serializer):
@@ -107,5 +107,45 @@ class JobPostingDetailSerializer(JobRecommendationSerializer):
             "career_max",
             "education",
             "required_skills",
+        )
+        read_only_fields = fields
+
+
+class JobScrapMemoSerializer(serializers.Serializer):
+    """스크랩 메모 입력 검증."""
+
+    memo = serializers.CharField(
+        max_length=2000,
+        allow_blank=True,
+    )
+
+
+class JobScrapSerializer(serializers.ModelSerializer):
+    """사용자 스크랩 응답."""
+
+    class Meta:
+        model = JobScrap
+        fields = (
+            "id",
+            "job_posting_id",
+            "memo",
+            "created_at",
+            "updated_at",
+        )
+        read_only_fields = fields
+
+
+class JobScrapListSerializer(JobPostingListSerializer):
+    """스크랩한 채용 공고 목록."""
+
+    scrap_id = serializers.IntegerField(read_only=True)
+    memo = serializers.CharField(read_only=True)
+    scrapped_at = serializers.DateTimeField(read_only=True)
+
+    class Meta(JobPostingListSerializer.Meta):
+        fields = JobPostingListSerializer.Meta.fields + (
+            "scrap_id",
+            "memo",
+            "scrapped_at",
         )
         read_only_fields = fields
