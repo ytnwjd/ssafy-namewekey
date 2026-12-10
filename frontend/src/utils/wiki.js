@@ -1,0 +1,139 @@
+/** 위키 화면에서 쓰는 계산. */
+
+/** 보유 기술 숙련도. 서버는 경험 없음(0)을 빼고 보낸다. */
+export const SKILL_LEVEL_LABEL = { 1: '미숙', 2: '숙련' }
+
+/** 상단 메뉴 "위키"를 누르면 갈 곳. 내 위키가 있으면 그 문서, 없으면(루트 등) 위키 첫 화면. */
+export function myWikiLocation(user) {
+  const id = user?.wikiDocumentId
+
+  return id ? { name: 'wiki-document', params: { id: String(id) } } : null
+}
+
+/** 섹션으로 바로 가는 주소 조각. */
+export function sectionAnchor(sectionId) {
+  return `section-${sectionId}`
+}
+
+/** 목차. 상위 섹션 아래에 하위 섹션을 한 단계 들여 쓴다. */
+export function buildToc(sections = []) {
+  return sections.flatMap((section, index) => {
+    const number = `${index + 1}`
+
+    return [
+      { id: section.id, number, heading: section.heading, depth: 0 },
+      ...(section.children ?? []).map((child, childIndex) => ({
+        id: child.id,
+        number: `${number}.${childIndex + 1}`,
+        heading: child.heading,
+        depth: 1,
+      })),
+    ]
+  })
+}
+
+/** 마지막으로 고친 사람 이름. 탈퇴했으면 "탈퇴한 사용자". */
+export function editorName(lastEdit) {
+  if (!lastEdit) {
+    return ''
+  }
+
+  return lastEdit.editor?.name ?? '탈퇴한 사용자'
+}
+
+/** 프로필 사진이 없을 때 쓸 첫 글자. */
+export function initialOf(name = '') {
+  return name.trim().charAt(0) || '?'
+}
+
+/** 개인 위키 주인이 고를 수 있는 편집 권한. 다른 반은 볼 수 없으니 all은 없다. */
+export const EDIT_SCOPE_OPTIONS = [
+  { value: 'class', label: '같은 반 누구나' },
+  { value: 'owner', label: '나만' },
+]
+
+/** 편집 권한 이름. */
+export const EDIT_SCOPE_LABEL = { owner: '주인만', class: '같은 반', all: '누구나' }
+
+/** 제목 · 본문 길이 제한 (서버와 같음). */
+export const HEADING_MAX = 100
+export const BODY_MAX = 20000
+export const SUMMARY_MAX = 200
+
+/** 편집을 시작할 때의 입력값. */
+export function createDraft(section) {
+  return {
+    heading: section.heading,
+    body: section.body ?? '',
+    summary: '',
+    editScope: section.editScope,
+    // 편집을 시작할 때(또는 충돌 뒤 최신으로 맞춘 뒤)의 권한. 내가 권한을 바꿨는지 알 때 쓴다
+    baseEditScope: section.editScope,
+    version: section.version,
+  }
+}
+
+/** 저장하지 않은 변경이 있는지. 편집 요약만 쓴 것은 변경으로 보지 않는다. */
+export function isDraftDirty(draft, section) {
+  return (
+    draft.heading.trim() !== section.heading ||
+    draft.body !== (section.body ?? '') ||
+    draft.editScope !== section.editScope
+  )
+}
+
+/** 저장 요청 본문. editScope는 주인이 실제로 바꿨을 때만 보낸다. */
+export function toSectionPayload(draft, { canChangeScope = false } = {}) {
+  const payload = {
+    heading: draft.heading.trim(),
+    body: draft.body,
+    version: draft.version,
+    summary: draft.summary.trim(),
+  }
+
+  if (canChangeScope && draft.editScope !== draft.baseEditScope) {
+    payload.editScope = draft.editScope
+  }
+
+  return payload
+}
+
+/**
+ * 충돌 뒤 "내 내용 유지하기". 제목 · 본문은 내 것을 두고 version은 최신으로 맞춘다.
+ * 편집 권한은 내가 바꾼 경우에만 내 것을 두고, 아니면 최신 권한을 따른다.
+ */
+export function keepMineOver(draft, latest) {
+  const changedScope = draft.editScope !== draft.baseEditScope
+
+  return {
+    ...draft,
+    version: latest.version,
+    editScope: changedScope ? draft.editScope : latest.editScope,
+    baseEditScope: latest.editScope,
+  }
+}
+
+/** 제목 입력 오류. 문제없으면 빈 문자열. */
+export function headingError(heading) {
+  const value = heading.trim()
+
+  if (!value) {
+    return '제목을 입력하세요.'
+  }
+
+  return value.length > HEADING_MAX ? `제목은 ${HEADING_MAX}자까지 쓸 수 있어요.` : ''
+}
+
+/** 섹션 목록에서 같은 id의 섹션을 바꾼다. 서버 응답에는 children이 없어서 하위 섹션 목록은 그대로 남는다. */
+export function replaceSection(sections, updated) {
+  return sections.map((section) => {
+    if (section.id === updated.id) {
+      return { ...section, ...updated }
+    }
+
+    const children = section.children ?? []
+    const hasChild = children.some((child) => child.id === updated.id)
+
+    return hasChild ? { ...section, children: replaceSection(children, updated) } : section
+  })
+}

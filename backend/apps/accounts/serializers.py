@@ -1,8 +1,10 @@
 """인증 · 내 정보 · 반 목록 serializer."""
 
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.accounts.models import Classroom, User
+from apps.wiki.models import WikiDocument
 
 
 class EmailField(serializers.EmailField):
@@ -36,15 +38,26 @@ class ClassBriefSerializer(serializers.ModelSerializer):
 class MeSerializer(serializers.ModelSerializer):
     """헤더 · 인증 가드가 쓰는 내 기본 정보."""
 
+    wiki_document_id = serializers.SerializerMethodField()
+
     class Meta:
         model = User
-        fields = ["id", "name", "email", "status", "role", "profile_image"]
+        fields = ["id", "name", "email", "status", "role", "profile_image", "wiki_document_id"]
 
     def get_fields(self):
         """class는 파이썬 예약어라 여기서 추가한다. 루트는 null."""
         fields = super().get_fields()
         fields["class"] = ClassBriefSerializer(source="classroom", read_only=True, allow_null=True)
         return fields
+
+    @extend_schema_field(serializers.IntegerField(allow_null=True))
+    def get_wiki_document_id(self, user):
+        """내 개인 위키 id. 승인 전 · 루트처럼 위키가 없으면 null."""
+        return (
+            WikiDocument.objects.filter(owner=user, deleted_at__isnull=True)
+            .values_list("id", flat=True)
+            .first()
+        )
 
 
 class LoginResponseSerializer(serializers.Serializer):
