@@ -12,3 +12,13 @@ export async function fetchJobRoles() {
 export async function searchSkills(query, { signal } = {}) {
   return toList(await client.get('/skills/', { params: { q: query }, skipAuth: true, signal }))
 }
+
+/** 마이페이지 기본 정보. */
+export function fetchMyProfile({ signal } = {}) {
+  return client.get('/users/me/profile/', { signal })
+}
+
+/** 기본 정보 수정. 보낸 필드만 바뀌고 바뀐 기본 정보 전체가 온다. */
+export function updateMyProfile(changes) {
+  return client.patch('/users/me/profile/', changes)
+}

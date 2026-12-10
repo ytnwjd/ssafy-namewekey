@@ -11,9 +11,9 @@ from apps.accounts.serializers import EmailField
 from apps.accounts.validators import password_error_messages
 from apps.common.exceptions import BusinessError
 from apps.profiles.models import JobRole, Skill, UserDesiredRole, UserSkill
+from apps.profiles.serializers import MAX_DESIRED_ROLES, find_by_slug
 
 MAX_SKILLS = 30
-MAX_DESIRED_ROLES = 3
 
 
 class EmailDuplicated(BusinessError):
@@ -30,16 +30,6 @@ class SignupSkillSerializer(serializers.Serializer):
 
     skill_slug = serializers.CharField(max_length=50)
     level = serializers.ChoiceField(choices=UserSkill.Level.choices)
-
-
-def _find_by_slug(queryset, slugs, label):
-    """slug 순서대로 객체를 찾는다. 겹치거나 없는 값이 있으면 400."""
-    if len(set(slugs)) != len(slugs):
-        raise serializers.ValidationError(f"같은 {label}을 두 번 고를 수 없어요.")
-    found = {item.slug: item for item in queryset.filter(slug__in=slugs)}
-    if len(found) != len(slugs):
-        raise serializers.ValidationError(f"선택할 수 없는 {label}이 있어요.")
-    return [found[slug] for slug in slugs]
 
 
 class SignupFormSerializer(serializers.Serializer):
@@ -64,7 +54,7 @@ class SignupFormSerializer(serializers.Serializer):
     def validate_skills(self, value):
         """slug를 스킬로 바꾼다. 개념(concept)은 공고 매칭용이라 고를 수 없다."""
         skills = Skill.objects.exclude(category=Skill.Category.CONCEPT)
-        found = _find_by_slug(skills, [item["skill_slug"] for item in value], "기술")
+        found = find_by_slug(skills, [item["skill_slug"] for item in value], "기술")
         return [
             {"skill": skill, "level": item["level"]}
             for skill, item in zip(found, value, strict=True)
@@ -72,7 +62,7 @@ class SignupFormSerializer(serializers.Serializer):
 
     def validate_desired_roles(self, value):
         """slug를 직군으로 바꾼다."""
-        return _find_by_slug(JobRole.objects.all(), value, "직군")
+        return find_by_slug(JobRole.objects.all(), value, "직군")
 
     def validate_terms_agreed(self, value):
         """필수 약관에 동의해야 가입할 수 있다."""
