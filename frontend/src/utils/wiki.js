@@ -137,3 +137,36 @@ export function replaceSection(sections, updated) {
     return hasChild ? { ...section, children: replaceSection(children, updated) } : section
   })
 }
+
+/** 구성원 카드에 보여 줄 기술 수. 나머지는 "+n"으로 줄인다. */
+export const MEMBER_SKILL_LIMIT = 3
+
+/** 카드에 보여 줄 기술과 남은 개수. */
+export function memberSkills(skills = [], limit = MEMBER_SKILL_LIMIT) {
+  return { shown: skills.slice(0, limit), rest: Math.max(skills.length - limit, 0) }
+}
+
+/** 주소의 ?q=&page=를 목록 조건으로 읽는다. 잘못된 page는 1. */
+export function parseMemberQuery(query = {}) {
+  // 주소는 사용자가 직접 고칠 수 있어서 이상한 값이 와도 1페이지로 돌린다
+  const page = Number.parseInt(query.page, 10)
+
+  return {
+    q: typeof query.q === 'string' ? query.q.trim() : '',
+    page: Number.isInteger(page) && page > 0 ? page : 1,
+  }
+}
+
+/** 목록 조건을 주소로. 기본값(빈 검색어 · 1페이지)은 뺀다. */
+export function toMemberQuery({ q = '', page = 1 } = {}) {
+  const query = {}
+
+  if (q.trim()) {
+    query.q = q.trim()
+  }
+  if (page > 1) {
+    query.page = String(page)
+  }
+
+  return query
+}

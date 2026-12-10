@@ -9,3 +9,12 @@ export async function fetchWikiDocument(id, { signal } = {}) {
 export async function updateWikiSection(documentId, sectionId, payload) {
   return client.patch(`/wiki-documents/${documentId}/sections/${sectionId}/`, payload)
 }
+
+/** 반 구성원의 개인 위키 목록 (최근 편집순, page 20개씩). 루트만 classId로 반을 고른다. */
+export async function fetchWikiMembers({ q, classId, page, signal } = {}) {
+  return client.get('/wiki-documents/', {
+    // 빈 값은 undefined로 보내 쿼리에서 빠지게 한다 (classId는 client가 class_id로 바꿈)
+    params: { q: q || undefined, classId: classId ?? undefined, page },
+    signal,
+  })
+}
