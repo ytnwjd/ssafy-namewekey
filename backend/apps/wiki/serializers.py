@@ -191,6 +191,13 @@ def _visible_heading(revision):
     return None if revision.is_hidden else revision.heading
 
 
+def _visible_summary(revision):
+    """편집 요약은 본문과 같은 기준으로 가린다. 요약에 숨긴 내용이 적혀 있을 수 있다."""
+    if revision.is_hidden or revision.section.is_hidden:
+        return None
+    return revision.summary
+
+
 class WikiRevisionSerializer(serializers.ModelSerializer):
     """편집 이력 한 줄. 본문은 보내지 않는다 (비교 API에서 받는다).
 
@@ -199,6 +206,7 @@ class WikiRevisionSerializer(serializers.ModelSerializer):
 
     section_heading = serializers.CharField(source="section.heading")
     heading = serializers.SerializerMethodField()
+    summary = serializers.SerializerMethodField()
     editor = WikiEditorSerializer(allow_null=True)
     previous_id = serializers.IntegerField(allow_null=True)
 
@@ -222,12 +230,18 @@ class WikiRevisionSerializer(serializers.ModelSerializer):
         """그 버전의 섹션 제목. 숨긴 버전은 null."""
         return _visible_heading(revision)
 
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_summary(self, revision):
+        """편집 요약. 숨긴 버전 · 숨긴 섹션의 버전은 null."""
+        return _visible_summary(revision)
+
 
 class WikiRevisionDetailSerializer(serializers.ModelSerializer):
-    """비교할 버전 하나. 숨긴 버전 · 숨긴 섹션의 버전은 본문이 null."""
+    """비교할 버전 하나. 숨긴 버전 · 숨긴 섹션의 버전은 본문 · 편집 요약이 null."""
 
     heading = serializers.SerializerMethodField()
     body = serializers.SerializerMethodField()
+    summary = serializers.SerializerMethodField()
     editor = WikiEditorSerializer(allow_null=True)
 
     class Meta:
@@ -254,6 +268,11 @@ class WikiRevisionDetailSerializer(serializers.ModelSerializer):
         if revision.is_hidden or revision.section.is_hidden:
             return None
         return revision.body
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_summary(self, revision):
+        """본문과 같은 기준으로 null."""
+        return _visible_summary(revision)
 
 
 class WikiCompareSectionSerializer(serializers.ModelSerializer):

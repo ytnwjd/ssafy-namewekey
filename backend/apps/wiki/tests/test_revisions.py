@@ -154,14 +154,25 @@ def test_withdrawn_editor_is_null(document, owner, classroom):
     assert rows[0]["editor"] is None
 
 
-def test_hidden_revision_has_no_heading(document, owner):
+def test_hidden_revision_has_no_heading_or_summary(document, owner):
     tmi = section(document, "tmi")
-    edit(owner, document, tmi, "숨길 내용")
+    edit(owner, document, tmi, "숨길 내용", summary="숨길 내용 추가")
     WikiRevision.objects.filter(pk=latest(tmi).pk).update(is_hidden=True)
 
     row = results(client_for(owner).get(revisions_url(document.pk, section_id=tmi.pk)))[0]
 
     assert (row["is_hidden"], row["heading"], row["section_heading"]) == (True, None, "TMI")
+    assert row["summary"] is None
+
+
+def test_summary_of_hidden_section_is_null(document, owner):
+    tmi = section(document, "tmi")
+    edit(owner, document, tmi, "숨길 내용", summary="숨길 내용 추가")
+    WikiSection.objects.filter(pk=tmi.pk).update(is_hidden=True)
+
+    row = results(client_for(owner).get(revisions_url(document.pk, section_id=tmi.pk)))[0]
+
+    assert (row["is_hidden"], row["summary"]) == (False, None)
 
 
 def test_children_of_hidden_section_are_left_out(document, owner):
@@ -224,18 +235,18 @@ def test_compare_returns_both_versions(document, owner, classmate):
 
 def test_compare_hides_body_of_hidden_version_and_hidden_section(document, owner):
     tmi = section(document, "tmi")
-    edit(owner, document, tmi, "숨길 내용")
+    edit(owner, document, tmi, "숨길 내용", summary="숨길 내용 추가")
     old, new = tmi.revisions.get(version=1), tmi.revisions.get(version=2)
     WikiRevision.objects.filter(pk=new.pk).update(is_hidden=True)
     client = client_for(owner)
 
     data = client.get(compare_url(document.pk, old.pk, new.pk)).json()["data"]
-    assert (data["to"]["heading"], data["to"]["body"]) == (None, None)
+    assert (data["to"]["heading"], data["to"]["body"], data["to"]["summary"]) == (None, None, None)
     assert data["from"]["body"] == old.body
 
     WikiSection.objects.filter(pk=tmi.pk).update(is_hidden=True)
     data = client.get(compare_url(document.pk, old.pk, new.pk)).json()["data"]
-    assert data["from"]["body"] is None
+    assert (data["from"]["body"], data["from"]["summary"]) == (None, None)
     assert data["section"]["is_hidden"] is True
 
 
