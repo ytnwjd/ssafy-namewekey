@@ -3,6 +3,9 @@
 받는 이벤트: chat.send {content, client_id}
 보내는 이벤트: chat.message {message, client_id} (방 전체)
             chat.error {code, message, details, client_id} (보낸 사람만)
+
+권한은 연결할 때와 메시지를 보낼 때마다 확인한다. 연결 중에 비활성 · 승인 취소 ·
+방에서 빠짐이 생기면 다음 전송에서 연결을 닫는다.
 """
 
 from urllib.parse import parse_qs
@@ -40,6 +43,24 @@ def user_from_token(token):
     return User.objects.filter(pk=user_id, is_active=True).first()
 
 
+def close_code_for(user, room_id):
+    """지금 이 방에서 말할 수 있으면 (None, 방), 아니면 (닫는 코드, None).
+
+    연결할 때와 보낼 때 같은 기준으로 판단한다.
+    """
+    if user is None:
+        return CLOSE_UNAUTHORIZED, None
+
+    # 승인 전이면 방을 찾지도 않는다. bigint보다 큰 id는 DB 에러가 나므로 거른다
+    room = None
+    if user.status == User.Status.APPROVED and room_id <= MAX_BIGINT:
+        room = member_room(user, room_id)
+
+    if room is None:
+        return CLOSE_FORBIDDEN, None
+    return None, room
+
+
 class ChatConsumer(JsonWebsocketConsumer):
     """채팅방 하나에 대한 연결."""
 
@@ -57,22 +78,11 @@ class ChatConsumer(JsonWebsocketConsumer):
         query = parse_qs(self.scope["query_string"].decode())
         user = user_from_token(query.get("token", [""])[0])
 
-        if user is None:
-            self.close(code=CLOSE_UNAUTHORIZED)
+        code, room = close_code_for(user, self.scope["url_route"]["kwargs"]["room_id"])
+        if code:
+            self.close(code=code)
             return
 
-        # 승인 전이면 방을 찾지도 않는다. bigint보다 큰 id는 DB 에러가 나므로 거른다
-        room_id = self.scope["url_route"]["kwargs"]["room_id"]
-        room = None
-
-        if user.status == User.Status.APPROVED and room_id <= MAX_BIGINT:
-            room = member_room(user, room_id)
-
-        if room is None:
-            self.close(code=CLOSE_FORBIDDEN)
-            return
-
-        # 연결하는 동안 확인한 사용자 · 방을 이 연결 내내 쓴다
         self.user = user
         self.room = room
         self.group = room_group(room.pk)
@@ -102,7 +112,15 @@ class ChatConsumer(JsonWebsocketConsumer):
             )
             return
 
-        # 저장 · 금칙어 검사는 REST와 같은 서비스 함수를 쓴다
+        # 연결한 뒤 바뀌었을 수 있으니 사용자 · 방을 새로 읽는다 (비활성 · 승인 취소 · 방에서 빠짐)
+        user = User.objects.filter(pk=self.user.pk, is_active=True).first()
+        code, room = close_code_for(user, self.room.pk)
+        if code:
+            self.leave(code)
+            return
+        self.user, self.room = user, room
+
+        # 저장 · 금칙어 검사는 REST와 같은 서비스 함수를 쓴다. 닫힌 방은 여기서 400으로 거른다
         try:
             message = send_message(self.user, self.room, content.get("content"))
         except BusinessError as error:
@@ -118,6 +136,13 @@ class ChatConsumer(JsonWebsocketConsumer):
                 "client_id": client_id,
             },
         )
+
+    def leave(self, code):
+        """권한이 사라진 연결을 방에서 빼고 닫는다. 이후 방 메시지도 받지 않는다."""
+        async_to_sync(self.channel_layer.group_discard)(self.group, self.channel_name)
+        self.group = None
+        self.room = None
+        self.close(code=code)
 
     def chat_broadcast(self, event):
         """방 그룹에 온 새 메시지를 이 연결로 보낸다."""
