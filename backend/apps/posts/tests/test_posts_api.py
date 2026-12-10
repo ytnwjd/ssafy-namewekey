@@ -1,6 +1,12 @@
 """자료 공유 작성 · 목록 · 상세 · 수정 · 삭제 API 테스트."""
 
+import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
 import pytest
+from django.db import connection, transaction
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import AccessToken
@@ -316,6 +322,87 @@ def test_cannot_unpublish(users):
     assert response.json()["code"] == "POST_ALREADY_PUBLISHED"
 
 
+def test_update_writes_only_sent_fields(users):
+    post = make_post(users["author"])
+
+    with CaptureQueriesContext(connection) as queries:
+        client_for(users["author"]).patch(detail_url(post.pk), {"title": "새 제목"}, format="json")
+
+    # 다른 요청이 바꿀 수 있는 값(조회 수 · 숨김 · 삭제)은 UPDATE에 들어가지 않는다
+    update = next(q["sql"] for q in queries if q["sql"].startswith('UPDATE "post"'))
+    assert '"title"' in update and '"updated_at"' in update
+    for column in ("view_count", "is_hidden", "deleted_at", "like_count", "body"):
+        assert f'"{column}"' not in update
+
+
+def hold_lock_then(post_pk, change, barrier):
+    """글 행을 먼저 잠근 채로 잠시 기다렸다가 바꾼다 (관리자 숨김 · 다른 삭제 흉내)."""
+    try:
+        with transaction.atomic():
+            Post.objects.select_for_update().get(pk=post_pk)
+            barrier.wait(timeout=10)
+            time.sleep(0.3)
+            Post.objects.filter(pk=post_pk).update(**change)
+    finally:
+        connection.close()
+
+
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
+@pytest.mark.parametrize(
+    ("change", "status"),
+    [({"is_hidden": True}, 403), ({"deleted_at": timezone.now()}, 404)],
+)
+def test_update_waits_for_hide_or_delete_and_does_not_undo_it(users, change, status):
+    post = make_post(users["author"], view_count=5)
+    barrier = Barrier(2)
+
+    def edit():
+        try:
+            barrier.wait(timeout=10)
+            return (
+                client_for(users["author"])
+                .patch(detail_url(post.pk), {"title": "늦은 수정"}, format="json")
+                .status_code
+            )
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(2) as pool:
+        pool.submit(hold_lock_then, post.pk, change, barrier)
+        result = pool.submit(edit).result()
+
+    # 수정은 숨김 · 삭제가 끝난 뒤의 상태로 판단하고, 그 값을 되돌리지 않는다
+    assert result == status
+    post.refresh_from_db()
+    assert post.title == "글"
+    for field, value in change.items():
+        assert getattr(post, field) == value
+
+
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
+def test_update_keeps_view_count_raised_meanwhile(users):
+    post = make_post(users["author"], view_count=5)
+    barrier = Barrier(2)
+
+    def edit():
+        try:
+            barrier.wait(timeout=10)
+            return (
+                client_for(users["author"])
+                .patch(detail_url(post.pk), {"title": "새 제목"}, format="json")
+                .status_code
+            )
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(2) as pool:
+        pool.submit(hold_lock_then, post.pk, {"view_count": 6}, barrier)
+        assert pool.submit(edit).result() == 200
+
+    post.refresh_from_db()
+    assert (post.title, post.view_count) == ("새 제목", 6)
+
+
 @pytest.mark.parametrize("editor", ["friend", "leader", "root"])
 def test_only_author_updates(users, editor):
     post = make_post(users["author"])
@@ -355,6 +442,24 @@ def test_delete_by_author_or_admin(users, deleter):
     assert response.json()["data"] is None
     post.refresh_from_db()
     assert post.deleted_at is not None
+
+
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
+def test_concurrent_deletes_delete_once(users):
+    post = make_post(users["author"])
+    barrier = Barrier(2)
+
+    def delete(user):
+        try:
+            barrier.wait(timeout=10)
+            return client_for(user).delete(detail_url(post.pk)).status_code
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(2) as pool:
+        statuses = sorted(pool.map(delete, [users["author"], users["leader"]]))
+
+    assert statuses == [200, 404]
 
 
 @pytest.mark.parametrize(("deleter", "status"), [("friend", 403), ("other_leader", 404)])
