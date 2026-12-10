@@ -1,3 +1,4 @@
+import { MAX_SCREENSHOT_BYTES, SCREENSHOT_TYPES } from '@/utils/feedbackForm'
 import { firstMessage, MAX_DESIRED_ROLES } from '@/utils/signupForm'
 
 export const MAX_HEADLINE = 100
@@ -78,4 +79,20 @@ export function toProfileFailure(error) {
   const hasFields = Object.keys(fields).length > 0
 
   return { fields, message: hasFields ? '' : error.message }
+}
+
+// 서버와 같은 기준 (PNG · JPG · WebP, 5MB). 피드백 스크린샷과 같다
+export const PROFILE_IMAGE_ACCEPT = SCREENSHOT_TYPES.join(',')
+
+/** 고른 사진을 올리기 전에 검사한다. 문제가 없으면 빈 문자열. */
+export function validateProfileImage(file) {
+  if (!SCREENSHOT_TYPES.includes(file.type)) {
+    return 'PNG · JPG · WebP 이미지만 올릴 수 있어요.'
+  }
+
+  if (file.size > MAX_SCREENSHOT_BYTES) {
+    return '프로필 사진은 5MB 이하만 올릴 수 있어요.'
+  }
+
+  return ''
 }

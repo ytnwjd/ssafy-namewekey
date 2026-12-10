@@ -64,7 +64,10 @@ const userInitial = computed(() => userName.value[1] ?? userName.value[0])
         :class="{ 'is-active': isActiveMenu('/mypage', route.path) }"
         aria-label="마이페이지"
       >
-        <span class="avatar" aria-hidden="true">{{ userInitial }}</span>
+        <span class="avatar" aria-hidden="true">
+          <img v-if="auth.user.profileImage" :src="auth.user.profileImage" alt="" />
+          <template v-else>{{ userInitial }}</template>
+        </span>
         <span class="user-name">{{ userName }}</span>
       </RouterLink>
       <template v-else>
@@ -189,8 +192,15 @@ const userInitial = computed(() => userName.value[1] ?? userName.value[0])
   width: 32px;
   height: 32px;
   border-radius: var(--radius-pill);
+  overflow: hidden;
   background: var(--color-surface-green);
   color: var(--color-primary-strong);
+}
+
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 /* 좁은 화면: 메뉴를 둘째 줄로 내리고 옆으로 넘긴다 */

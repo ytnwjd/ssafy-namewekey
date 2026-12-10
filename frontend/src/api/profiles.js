@@ -22,3 +22,17 @@ export function fetchMyProfile({ signal } = {}) {
 export function updateMyProfile(changes) {
   return client.patch('/users/me/profile/', changes)
 }
+
+/** 프로필 사진 변경. 서버가 256px 정사각 WebP로 바꿔 저장하고 바뀐 기본 정보 전체를 돌려준다. */
+export function uploadProfileImage(file) {
+  const formData = new FormData()
+
+  formData.append('image', file)
+
+  return client.put('/users/me/profile-image/', formData)
+}
+
+/** 프로필 사진 삭제. 이름 첫 글자 아바타로 돌아간다. */
+export function deleteProfileImage() {
+  return client.delete('/users/me/profile-image/')
+}
