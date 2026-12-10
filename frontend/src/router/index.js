@@ -43,6 +43,12 @@ const router = createRouter({
     { path: '/chat', name: 'chat', component: comingSoon, meta: { title: '채팅' } },
     { path: '/companies', name: 'companies', component: comingSoon, meta: { title: '기업 위키' } },
     {
+      path: '/mypage',
+      name: 'mypage',
+      component: () => import('@/views/mypage/MypageProfileView.vue'),
+      meta: { title: '마이페이지' },
+    },
+    {
       path: '/login',
       name: 'login',
       component: () => import('@/views/auth/LoginView.vue'),
