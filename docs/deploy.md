@@ -25,6 +25,10 @@
 방화벽은 GCP VPC 방화벽으로 22 · 80 · 443만 연다. compose에서 publish하는 포트는 web의 80 · 443뿐이고
 postgres · redis · backend는 내부 네트워크만 쓴다. 새 서비스에 `ports:`를 추가하지 않는다.
 
+Cloudflare를 거치지 않는 직접 접속까지 막기 위해, 추후 GCP 방화벽 규칙에서 80 · 443의 소스 IP를
+[Cloudflare IP 대역](https://www.cloudflare.com/ips/)으로만 제한한다. 이렇게 하면 서버 IP로는 열리지 않고
+도메인으로만 열린다. 대역이 바뀌면 규칙도 같이 고쳐야 한다.
+
 ### 2. Cloudflare
 
 1. DNS → Records → Add record: Type `A`, Name `wekey`, IPv4 = 고정 IP, **Proxied**
@@ -33,6 +37,7 @@ postgres · redis · backend는 내부 네트워크만 쓴다. 새 서비스에 
 4. SSL/TLS → 원본 서버 → **인증서 만들기**: 호스트 이름 `wekey.<도메인>`, 15년
    - 원본 인증서 → `origin.pem`, 개인 키 → `origin.key`
    - **개인 키는 이 화면에서만 볼 수 있다.** 커밋 · Notion · 메신저에 올리지 않는다
+5. 보안 → WAF → 사용자 지정 규칙: URI 경로가 `/django-admin`으로 시작하고 IP가 관리자 IP가 아니면 차단
 
 ### 3. 서버 준비
 
@@ -48,7 +53,8 @@ exit   # 다시 접속해야 docker 그룹이 적용된다
 
 `server-setup.sh`가 하는 일: 시간대(Asia/Seoul), Docker 설치, docker 그룹, swap 2GB, 인증서 폴더(`/etc/wekey/certs`).
 
-인증서 넣기 (Cloudflare 화면 내용을 붙여 넣기):
+인증서 넣기 (Cloudflare 화면 내용을 붙여 넣기). `echo "..." >` 처럼 명령에 키를 직접 쓰면 셸 기록
+(`~/.bash_history`)에 남으므로 편집기로 붙여 넣는다:
 
 ```bash
 sudo nano /etc/wekey/certs/origin.pem
@@ -74,6 +80,9 @@ nano .env
 | `COMPOSE_FILE` | 주석 풀기: `docker-compose.yml:docker-compose.prod.yml` |
 | `CERT_DIR` | 기본 `/etc/wekey/certs`면 그대로 |
 
+> **`COMPOSE_FILE`을 꼭 넣는다.** 빠지면 서버에서 `docker compose up`이나 `restart`를 직접 칠 때 http 설정으로
+> 떠서 443이 닫히고 Cloudflare에서 521이 난다. `deploy.sh`는 이 값과 상관없이 항상 운영 설정을 쓴다.
+
 ### 5. 첫 배포
 
 ```bash
@@ -88,6 +97,9 @@ docker compose exec backend python manage.py createsuperuser   # 루트 계정
 
 관리자 화면에서 반(16기 대전 5반)을 만들고, 반 채팅방이 생겼는지 확인한다.
 팀원 가입 → 관리자 승인 흐름을 한 번 돌려 본다.
+
+운영 계정 규칙: 루트 계정은 공유하지 않고 사람마다 따로 만든다. 
+비밀번호는 다른 서비스와 겹치지 않는 값으로 하고 비밀번호 관리자에만 보관한다.
 
 ## 재배포
 
@@ -122,11 +134,33 @@ docker compose exec backend python manage.py shell
 docker system df          # 디스크 확인
 ```
 
+백업은 VM 디스크(`backups/`)에만 있어서 VM이 사라지면 같이 사라진다. 
+발표 전 · 큰 배포 전에는 내 컴퓨터로도 받아 둔다 (내 컴퓨터에서 실행):
+
+```bash
+gcloud compute scp <VM 이름>:~/wekey/backups/<파일>.sql.gz . --zone asia-northeast3-a
+```
+
 DB 백업 되살리기 (서비스를 멈추고 할 것):
 
 ```bash
 gunzip -c backups/<파일>.sql.gz | docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 ```
+
+## 되돌리기 (롤백)
+
+새 배포에서 문제가 생기면 이전 커밋으로 코드를 돌리고 다시 띄운다.
+
+```bash
+cd ~/wekey
+git log --oneline -5                 # 되돌아갈 커밋 확인
+git switch --detach <이전 커밋>
+bash scripts/deploy.sh --no-pull     # 백업 → 빌드 → 재시작 (pull 없이)
+```
+
+- 새 배포에 DB 마이그레이션이 있었다면 코드만 돌리면 안 맞을 수 있다. 그때는 배포 직전 백업(`backups/`의
+  가장 최근 파일)을 위의 되살리기 명령으로 넣는다.
+- 원인을 고친 커밋이 `master`에 머지되면 `git switch master` 후 평소처럼 `deploy.sh`를 실행한다.
 
 ## 문제 해결
 
@@ -146,3 +180,6 @@ gunzip -c backups/<파일>.sql.gz | docker compose exec -T postgres sh -c 'psql 
 - 로컬에서 `docker compose up`은 여전히 http(80)만 쓴다 (`nginx/nginx.conf`). 운영만 `docker-compose.prod.yml`이
   `nginx/nginx-https.conf`로 바꿔 끼운다. 경로 규칙은 `nginx/snippets/`에서 같이 쓴다.
 - Cloudflare 뒤라 nginx 로그의 접속 IP는 Cloudflare IP다. 실제 IP는 `CF-Connecting-IP` 헤더에 있다.
+  지금 백엔드는 접속 IP를 쓰는 기능이 없어 따로 설정하지 않았다. IP 기반 제한이나 로그가 필요해지면 nginx에
+  `set_real_ip_from <Cloudflare 대역>` + `real_ip_header CF-Connecting-IP`를 넣는다. 이 헤더는 누구나 보낼 수 있으므로
+  **Cloudflare 대역에서 온 요청일 때만** 믿도록 `set_real_ip_from`을 반드시 같이 쓴다.
