@@ -1,5 +1,5 @@
 <script setup>
-import { Bookmark, ChevronRight, MapPin } from '@lucide/vue'
+import { Star, ChevronRight, MapPin } from '@lucide/vue'
 import Button from 'primevue/button'
 import { RouterLink } from 'vue-router'
 
@@ -25,11 +25,13 @@ defineEmits(['toggle-scrap'])
 <template>
   <BaseCard as="article" interactive>
     <div class="card-heading">
-      <span class="company">{{ job.companyName }}</span>
+      <span class="company">
+        {{ job.company?.name || job.companyNameRaw || job.companyName }}
+      </span>
 
       <div class="actions">
         <BaseBadge v-if="hasMatchScore(job)" variant="green">
-          매칭 {{ job.matchScore }}점
+          <span class="match-score">매칭 {{ job.matchScore }}점</span>
         </BaseBadge>
 
         <Button
@@ -41,9 +43,10 @@ defineEmits(['toggle-scrap'])
           :aria-label="`${job.title} ${job.isScrapped ? '스크랩 해제' : '스크랩 등록'}`"
           @click="$emit('toggle-scrap', job)"
         >
-          <Bookmark
+          <Star
             :size="20"
-            :fill="job.isScrapped ? 'currentColor' : 'none'"
+            class="scrap-icon"
+            :class="{ 'is-scrapped': job.isScrapped }"
             aria-hidden="true"
           />
         </Button>
@@ -58,12 +61,15 @@ defineEmits(['toggle-scrap'])
 
     <div class="metadata">
       <span v-if="job.location" class="location">
-        <MapPin :size="14" aria-hidden="true" />
+        <MapPin :size="16" aria-hidden="true" />
         {{ job.location }}
       </span>
 
       <span>{{ careerLabel(job.careerType) }}</span>
-      <span v-if="job.salaryText">{{ job.salaryText }}</span>
+
+      <span v-if="job.salaryText">
+        {{ job.salaryText }}
+      </span>
     </div>
 
     <div v-if="job.keywords?.length" class="skills">
@@ -73,7 +79,9 @@ defineEmits(['toggle-scrap'])
     <slot />
 
     <footer class="card-footer">
-      <span class="deadline">{{ deadlineLabel(job) }}</span>
+      <span class="deadline">
+        {{ deadlineLabel(job) }}
+      </span>
 
       <RouterLink class="detail-link" :to="{ name: 'job-detail', params: { id: job.id } }">
         상세 보기
@@ -100,8 +108,10 @@ defineEmits(['toggle-scrap'])
 }
 
 .company {
+  min-width: 0;
   color: var(--color-text-sub);
   font-size: 14px;
+  line-height: 20px;
   overflow-wrap: anywhere;
 }
 
@@ -110,11 +120,28 @@ defineEmits(['toggle-scrap'])
   gap: 8px;
 }
 
+.match-score {
+  font-variant-numeric: tabular-nums;
+}
+
+.scrap-icon {
+  color: var(--color-text-sub);
+  fill: none;
+  transition:
+    color 0.15s ease,
+    fill 0.15s ease;
+}
+
+.scrap-icon.is-scrapped {
+  color: var(--color-highlight);
+  fill: var(--color-highlight);
+}
+
 .title {
   margin: 0;
-  font-size: 18px;
-  font-weight: 700;
-  line-height: 26px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
   overflow-wrap: anywhere;
 }
 
@@ -131,7 +158,8 @@ defineEmits(['toggle-scrap'])
   flex-wrap: wrap;
   gap: 12px;
   color: var(--color-text-sub);
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 20px;
 }
 
 .location {
@@ -141,7 +169,7 @@ defineEmits(['toggle-scrap'])
 .skills {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 
 .card-footer {
@@ -149,17 +177,23 @@ defineEmits(['toggle-scrap'])
   gap: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--color-border);
-  font-size: 13px;
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .deadline {
   color: var(--color-text-sub);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 .detail-link {
+  flex-shrink: 0;
   gap: 4px;
   color: var(--color-primary-strong);
+  font-size: 14px;
   font-weight: 600;
+  line-height: 20px;
   text-decoration: none;
 }
 

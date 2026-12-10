@@ -1,6 +1,6 @@
 import client from '@/api/client'
 
-// 채용 공고 목록 조회
+// 전체 채용 공고 조회
 export function fetchJobPostings(params = {}, { signal } = {}) {
   return client.get('/jobs/', { params, signal })
 }
@@ -10,22 +10,22 @@ export function fetchJobPosting(id, { signal } = {}) {
   return client.get(`/jobs/${id}/`, { signal })
 }
 
-// 개인 맞춤 추천 공고 조회
+// 맞춤 추천 공고 조회
 export function fetchJobRecommendations(params = {}, { signal } = {}) {
-  return client.get('/jobs/recommendations/', { params, signal })
+  return client.get('/jobs/recommended/', { params, signal })
 }
 
-// 사용자 스크랩 목록 조회
+// 내 스크랩 목록 조회
 export function fetchJobScraps(params = {}, { signal } = {}) {
-  return client.get('/jobs/scraps/', { params, signal })
+  return client.get('/users/me/scraps/', { params, signal })
 }
 
-// 채용 공고 스크랩 등록
+// 스크랩 등록
 export function createJobScrap(id) {
   return client.post(`/jobs/${id}/scrap/`)
 }
 
-// 채용 공고 스크랩 해제
+// 스크랩 해제
 export function deleteJobScrap(id) {
   return client.delete(`/jobs/${id}/scrap/`)
 }
