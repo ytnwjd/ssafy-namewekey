@@ -127,8 +127,12 @@ onBeforeUnmount(() => controller?.abort())
             >
               그때 제목: {{ revision.heading }}
             </p>
+            <!-- 숨긴 버전 · 숨긴 섹션은 서버가 요약을 null로 보낸다 -->
             <p class="summary" :class="{ 'is-empty': !revision.summary }">
-              {{ revision.summary || (revision.previousId ? '편집 요약 없음' : '처음 만듦') }}
+              <template v-if="revision.summary === null">숨겨서 편집 요약을 볼 수 없어요</template>
+              <template v-else>
+                {{ revision.summary || (revision.previousId ? '편집 요약 없음' : '처음 만듦') }}
+              </template>
             </p>
             <p class="meta">
               <span>{{ revisionEditorName(revision) }}</span>
