@@ -299,6 +299,17 @@ def test_send_message_writes_outbox_without_content(me, room):
     assert room.last_message_at == message.created_at
 
 
+def test_last_message_at_never_moves_back(me, room):
+    # 나중에 쓴 메시지가 먼저 커밋돼서 방 시각이 이미 더 최신인 경우
+    later = timezone.now() + timezone.timedelta(minutes=1)
+    ChatRoom.objects.filter(pk=room.pk).update(last_message_at=later)
+
+    send_message(me, room, "늦게 커밋된 메시지")
+
+    room.refresh_from_db()
+    assert room.last_message_at == later
+
+
 @pytest.mark.parametrize("content", ["", "   ", None, 3, "가" * 1001])
 def test_invalid_content_is_rejected(me, room, content):
     with pytest.raises(BusinessError) as error:

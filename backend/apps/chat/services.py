@@ -4,6 +4,7 @@ import uuid
 from datetime import UTC
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.chat.models import ChatMessage, ChatOutbox, ChatRoom, ChatRoomMember
@@ -122,8 +123,11 @@ def send_message(user, room, content):
 
     message = ChatMessage.objects.create(room=room, sender=user, content=content)
 
-    # 목록 정렬용. save()가 아니라 update라 다른 필드를 덮어쓰지 않는다
-    ChatRoom.objects.filter(pk=room.pk).update(last_message_at=message.created_at)
+    # 목록 정렬용. save()가 아니라 update라 다른 필드를 덮어쓰지 않는다.
+    # 동시에 보낸 메시지가 늦게 커밋돼도 시각이 뒤로 가지 않게, 더 최신일 때만 바꾼다
+    ChatRoom.objects.filter(
+        Q(last_message_at__isnull=True) | Q(last_message_at__lt=message.created_at), pk=room.pk
+    ).update(last_message_at=message.created_at)
 
     # 메시지와 같은 트랜잭션에 쓴다 → 메시지가 저장됐으면 이벤트도 반드시 남는다.
     # Kafka 발행은 outbox를 읽는 발행기가 따로 맡는다 (M3에서 진행)
