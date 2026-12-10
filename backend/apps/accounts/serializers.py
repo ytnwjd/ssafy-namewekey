@@ -4,6 +4,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.accounts.models import Classroom, User
+from apps.profiles.images import ProfileImageField
 from apps.wiki.models import WikiDocument
 
 
@@ -38,6 +39,7 @@ class ClassBriefSerializer(serializers.ModelSerializer):
 class MeSerializer(serializers.ModelSerializer):
     """헤더 · 인증 가드가 쓰는 내 기본 정보."""
 
+    profile_image = ProfileImageField()
     wiki_document_id = serializers.SerializerMethodField()
 
     class Meta:

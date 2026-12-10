@@ -8,6 +8,7 @@ from rest_framework import serializers
 
 from apps.accounts.models import User
 from apps.companies.models import Company
+from apps.profiles.images import ProfileImageField
 from apps.profiles.models import UserSkill
 from apps.wiki.models import WikiDocument, WikiSection
 from apps.wiki.permissions import can_edit_section
@@ -31,6 +32,7 @@ class WikiSkillSerializer(serializers.Serializer):
 class WikiOwnerSerializer(serializers.ModelSerializer):
     """프로필 헤더. 희망 직군은 우선순위순, 기술은 경험 없음(0)을 빼고 숙련도 높은 순."""
 
+    profile_image = ProfileImageField()
     desired_roles = serializers.SerializerMethodField()
     skills = serializers.SerializerMethodField()
 

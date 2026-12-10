@@ -9,6 +9,7 @@ from rest_framework import serializers
 
 from apps.accounts.models import User
 from apps.accounts.serializers import ClassBriefSerializer
+from apps.profiles.images import ProfileImageField, make_profile_image
 from apps.profiles.models import JobRole, Skill, UserDesiredRole
 
 MAX_DESIRED_ROLES = 3
@@ -77,6 +78,7 @@ class MySkillSerializer(serializers.Serializer):
 class MyProfileSerializer(serializers.ModelSerializer):
     """마이페이지 기본 정보. 이름 · 이메일 · 반 · 보유 기술은 여기서 바꾸지 않는다."""
 
+    profile_image = ProfileImageField()
     desired_roles = serializers.SerializerMethodField()
     skills = serializers.SerializerMethodField()
 
@@ -160,3 +162,12 @@ class MyProfileUpdateSerializer(serializers.Serializer):
                     for priority, role in enumerate(roles, start=1)
                 )
         return user
+
+
+class ProfileImageUploadSerializer(serializers.Serializer):
+    """프로필 사진 변경 요청. 검사를 통과하면 저장할 WebP 바이트로 바꾼다."""
+
+    image = serializers.FileField(help_text="PNG · JPG · WebP, 5MB 이하")
+
+    def validate_image(self, file):
+        return make_profile_image(file)
