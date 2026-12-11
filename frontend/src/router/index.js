@@ -89,6 +89,12 @@ const router = createRouter({
 
     // 로그인 · 가입 (로그인 전) · 승인 대기 (승인 전)
     {
+      path: '/mypage',
+      name: 'mypage',
+      component: () => import('@/views/mypage/MypageProfileView.vue'),
+      meta: { title: '마이페이지' },
+    },
+    {
       path: '/login',
       name: 'login',
       component: () => import('@/views/auth/LoginView.vue'),
