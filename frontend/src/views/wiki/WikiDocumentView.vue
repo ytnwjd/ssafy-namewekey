@@ -1,9 +1,10 @@
 <!-- 위키 문서. 프로필 헤더 · 목차 · 섹션 본문, 고칠 수 있는 섹션은 그 자리에서 편집한다. -->
 <script setup>
+import { History } from '@lucide/vue'
 import Button from 'primevue/button'
 import { useToast } from 'primevue/usetoast'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 
 import { fetchWikiDocument } from '@/api/wiki'
 import WikiProfileHeader from '@/components/wiki/WikiProfileHeader.vue'
@@ -162,6 +163,11 @@ onBeforeUnmount(() => controller?.abort())
     />
     <h1 v-else class="title">{{ wiki.title }}</h1>
 
+    <RouterLink :to="{ name: 'wiki-history', params: { id: wiki.id } }" class="history-link">
+      <History :size="14" aria-hidden="true" />
+      문서 전체 편집 이력
+    </RouterLink>
+
     <div class="layout">
       <nav v-if="toc.length" class="toc" aria-label="목차">
         <p class="toc-title">목차</p>
@@ -212,6 +218,21 @@ onBeforeUnmount(() => controller?.abort())
 </template>
 
 <style scoped>
+.history-link {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-end;
+  gap: 4px;
+  margin-top: -16px;
+  color: var(--color-text-sub);
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.history-link:hover {
+  color: var(--color-primary-strong);
+}
+
 .wiki {
   display: flex;
   flex-direction: column;
