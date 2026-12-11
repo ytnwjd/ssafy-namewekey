@@ -25,7 +25,7 @@ const router = createRouter({
       meta: { title: '홈' },
     },
 
-    // 위키
+    // 위키: 내 위키 바로가기 · 문서 · 편집 이력 · 버전 비교
     {
       path: '/wiki',
       name: 'wiki',
@@ -39,6 +39,18 @@ const router = createRouter({
       name: 'wiki-document',
       component: () => import('@/views/wiki/WikiDocumentView.vue'),
       meta: { title: '위키' },
+    },
+    {
+      path: '/wiki/:id(\\d+)/history',
+      name: 'wiki-history',
+      component: () => import('@/views/wiki/WikiHistoryView.vue'),
+      meta: { title: '편집 이력' },
+    },
+    {
+      path: '/wiki/:id(\\d+)/compare',
+      name: 'wiki-compare',
+      component: () => import('@/views/wiki/WikiCompareView.vue'),
+      meta: { title: '버전 비교' },
     },
 
     // 아직 준비 중인 메뉴 (화면을 만들면 위로 옮긴다)
