@@ -1,6 +1,10 @@
 """마이페이지 기본 정보 조회 · 수정 API."""
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, BrokenBarrierError
+
 import pytest
+from django.db import connection
 from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import AccessToken
@@ -143,6 +147,44 @@ def test_patch_all_fields(user):
         ("frontend", 2),
         ("ai", 3),
     ]
+
+
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
+def test_concurrent_role_updates_run_one_by_one(user, monkeypatch):
+    """같은 사람이 희망 직군을 동시에 두 번 바꿔도 둘 다 200, 결과는 한 요청의 값이다.
+
+    지운 뒤 다시 넣기 직전에 두 요청이 만나도록 기다리게 한다. 잠금이 있으면 뒤 요청은
+    사용자 행에서 기다리므로 만나지 못하고 1초 뒤 앞 요청이 먼저 끝난다.
+    """
+    barrier = Barrier(2)
+    bulk_create = UserDesiredRole.objects.bulk_create
+
+    def meet_then_create(*args, **kwargs):
+        try:
+            barrier.wait(timeout=1)
+        except BrokenBarrierError:
+            pass
+        return bulk_create(*args, **kwargs)
+
+    monkeypatch.setattr(UserDesiredRole.objects, "bulk_create", meet_then_create)
+
+    def patch(slugs):
+        try:
+            return client_for(user).patch(URL, {"desired_roles": slugs}, format="json").status_code
+        finally:
+            connection.close()
+
+    requests = [["backend"], ["data", "ai"]]
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(patch, requests))
+
+    assert results == [200, 200]
+    saved = list(
+        UserDesiredRole.objects.filter(user=user)
+        .order_by("priority")
+        .values_list("job_role__slug", flat=True)
+    )
+    assert saved in requests
 
 
 def test_reorder_roles(user):

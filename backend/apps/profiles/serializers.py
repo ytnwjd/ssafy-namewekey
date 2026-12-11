@@ -145,9 +145,14 @@ class MyProfileUpdateSerializer(serializers.Serializer):
         return find_by_slug(JobRole.objects.all(), value, "직군")
 
     def update(self, user, validated_data):
-        """사용자 필드와 희망 직군을 한 트랜잭션으로 저장한다."""
+        """사용자 필드와 희망 직군을 한 트랜잭션으로 저장한다.
+
+        사용자 행을 먼저 잠가서, 같은 사람의 수정 요청이 동시에 와도 하나씩 처리한다.
+        잠그지 않으면 두 요청이 모두 희망 직군을 지운 뒤 다시 넣다가 유니크에 걸려 500이 난다.
+        """
         roles = validated_data.pop("desired_roles", None)
         with transaction.atomic():
+            User.objects.select_for_update().filter(pk=user.pk).exists()
             for field, value in validated_data.items():
                 setattr(user, field, value)
             if validated_data:
