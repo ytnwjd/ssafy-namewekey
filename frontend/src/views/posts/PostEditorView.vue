@@ -19,8 +19,10 @@ import {
   createPostDraft,
   isPostDraftDirty,
   TAG_MAX,
+  TAGS_FULL_MESSAGE,
   TAGS_MAX,
   TITLE_MAX,
+  toPostPatch,
   toPostPayload,
   validatePostDraft,
 } from '@/utils/posts'
@@ -141,14 +143,19 @@ async function save(status) {
     return
   }
 
-  // 입력칸에 남은 태그도 같이 저장한다
-  if (tagInput.value.trim()) {
-    commitTag()
-  }
-
   showErrors.value = true
   serverErrors.value = {}
   saveError.value = ''
+
+  // 입력칸에 남은 태그도 같이 저장한다. 이미 꽉 찼으면 말없이 버리지 않고 알린다
+  if (tagInput.value.trim()) {
+    if (draft.value.tags.length >= TAGS_MAX) {
+      serverErrors.value = { tags: [TAGS_FULL_MESSAGE] }
+      return
+    }
+    commitTag()
+  }
+
   if (Object.keys(validatePostDraft(draft.value)).length) {
     return
   }
@@ -156,8 +163,13 @@ async function save(status) {
   isSaving.value = true
 
   try {
-    const payload = toPostPayload(draft.value, status)
-    const saved = isNew.value ? await createPost(payload) : await updatePost(post.value.id, payload)
+    // 수정은 바꾼 필드만 보낸다. 다른 화면에서 고친 내용을 옛 값으로 덮지 않게
+    const saved = isNew.value
+      ? await createPost(toPostPayload(draft.value, status))
+      : await updatePost(
+          post.value.id,
+          toPostPatch(draft.value, original.value, status, post.value.status),
+        )
 
     // 저장한 값을 처음 값으로 삼는다. 이제 바뀐 내용이 없으니 이동할 때 "나갈까요?"를 묻지 않는다
     reset(saved)

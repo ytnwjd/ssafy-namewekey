@@ -4,6 +4,7 @@ export const TITLE_MAX = 150
 export const BODY_MAX = 50000
 export const TAG_MAX = 30
 export const TAGS_MAX = 10
+export const TAGS_FULL_MESSAGE = `태그는 ${TAGS_MAX}개까지 달 수 있어요.`
 export const PAGE_SIZE = 20
 
 export const CATEGORY_OPTIONS = [
@@ -116,7 +117,7 @@ export function validatePostDraft(draft) {
   else if (draft.title.trim().length > TITLE_MAX) {
     errors.title = `제목은 ${TITLE_MAX}자까지 쓸 수 있어요.`
   }
-  if (draft.tags.length > TAGS_MAX) errors.tags = `태그는 ${TAGS_MAX}개까지 달 수 있어요.`
+  if (draft.tags.length > TAGS_MAX) errors.tags = TAGS_FULL_MESSAGE
 
   return errors
 }
@@ -130,6 +131,22 @@ export function toPostPayload(draft, status) {
     tags: draft.tags,
     status,
   }
+}
+
+/**
+ * 수정 요청 본문. 불러온 값과 달라진 필드만 보낸다.
+ * 다른 화면에서 같은 글을 고쳤을 때, 여기서 안 건드린 필드를 옛 값으로 덮지 않으려는 것.
+ * 상태는 임시 저장 글을 게시할 때처럼 바뀔 때만 보낸다.
+ */
+export function toPostPatch(draft, original, status, currentStatus) {
+  const next = toPostPayload(draft, status)
+  const before = toPostPayload(original, currentStatus)
+
+  return Object.fromEntries(
+    Object.entries(next).filter(
+      ([field, value]) => JSON.stringify(value) !== JSON.stringify(before[field]),
+    ),
+  )
 }
 
 /** 처음 값과 달라졌는지 (나가기 전 확인용) */

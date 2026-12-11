@@ -11,6 +11,7 @@ import {
   TAGS_MAX,
   toListParams,
   toListQuery,
+  toPostPatch,
   toPostPayload,
   validatePostDraft,
 } from '@/utils/posts'
@@ -101,6 +102,29 @@ describe('편집 값', () => {
       tags: ['a'],
       status: 'draft',
     })
+  })
+
+  it('수정 요청은 바뀐 필드만 보낸다', () => {
+    const original = { category: 'tech', title: '제목', body: '본문', tags: ['a'] }
+
+    // 제목만 고치면 본문은 보내지 않는다 (다른 화면에서 고친 본문을 덮지 않게)
+    expect(
+      toPostPatch({ ...original, title: '새 제목 ' }, original, 'published', 'published'),
+    ).toEqual({ title: '새 제목' })
+    expect(
+      toPostPatch({ ...original, tags: ['a', 'b'] }, original, 'published', 'published'),
+    ).toEqual({ tags: ['a', 'b'] })
+    // 앞뒤 공백만 바꾼 제목은 바뀐 게 아니다
+    expect(
+      toPostPatch({ ...original, title: ' 제목 ' }, original, 'published', 'published'),
+    ).toEqual({})
+  })
+
+  it('임시 저장 글을 게시할 때만 상태를 보낸다', () => {
+    const original = { category: 'tech', title: '제목', body: '', tags: [] }
+
+    expect(toPostPatch(original, original, 'published', 'draft')).toEqual({ status: 'published' })
+    expect(toPostPatch(original, original, 'draft', 'draft')).toEqual({})
   })
 
   it('바뀐 값이 있는지 본다', () => {
