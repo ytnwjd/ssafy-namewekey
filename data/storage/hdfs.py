@@ -1,0 +1,79 @@
+import os
+
+import requests
+
+
+WEBHDFS_URL = os.environ.get(
+    "WEBHDFS_URL",
+    "http://namenode:9870",
+).rstrip("/")
+
+HDFS_USER = os.environ.get(
+    "HDFS_USER",
+    "hadoop",
+)
+
+
+def make_directory(path):
+    """HDFS 디렉터리를 생성한다."""
+
+    response = requests.put(
+        f"{WEBHDFS_URL}/webhdfs/v1{path}",
+        params={
+            "op": "MKDIRS",
+            "user.name": HDFS_USER,
+        },
+        timeout=30,
+    )
+
+    response.raise_for_status()
+
+    if not response.json().get("boolean"):
+        raise RuntimeError(
+            f"HDFS directory creation failed: {path}"
+        )
+
+
+def write_file(path, content):
+    """WebHDFS를 이용하여 파일을 저장한다."""
+
+    parent_path = path.rsplit("/", 1)[0]
+
+    make_directory(parent_path)
+
+    # 1. NameNode에 파일 생성 요청
+    response = requests.put(
+        f"{WEBHDFS_URL}/webhdfs/v1{path}",
+        params={
+            "op": "CREATE",
+            "user.name": HDFS_USER,
+            "overwrite": "true",
+            "replication": 1,
+        },
+        allow_redirects=False,
+        timeout=30,
+    )
+
+    if response.status_code != 307:
+        raise RuntimeError(
+            f"HDFS CREATE failed: {response.status_code}"
+        )
+
+    # 2. NameNode가 알려준 DataNode로 데이터 전송
+    datanode_url = response.headers["Location"]
+
+    response = requests.put(
+        datanode_url,
+        data=content.encode("utf-8"),
+        headers={
+            "Content-Type": "application/octet-stream",
+        },
+        timeout=60,
+    )
+
+    if response.status_code != 201:
+        raise RuntimeError(
+            f"HDFS write failed: {response.status_code}"
+        )
+
+    return path

@@ -30,6 +30,7 @@ from apps.adminpanel.serializers import (
     SignupDecisionResponseSerializer,
     SignupRequestSerializer,
 )
+from apps.chat.services import join_default_rooms
 from apps.common.exceptions import BusinessError
 from apps.common.models import BannedWord
 from apps.common.permissions import ClassScopedMixin, IsClassLeader, IsRootAdmin, is_root
@@ -100,9 +101,10 @@ class SignupDecisionView(ClassScopedMixin, generics.GenericAPIView):
                 ]
             )
 
-            # 승인과 같은 트랜잭션이라 위키를 못 만들면 승인도 되돌린다
+            # 승인과 같은 트랜잭션이라 위키 · 채팅방 참여에 실패하면 승인도 되돌린다
             if is_approved:
                 create_personal_wiki(user)
+                join_default_rooms(user)
 
         return Response(SignupDecisionResponseSerializer(user).data)
 
