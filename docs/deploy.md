@@ -59,8 +59,10 @@ exit   # 다시 접속해야 docker 그룹이 적용된다
 ```bash
 sudo nano /etc/wekey/certs/origin.pem
 sudo nano /etc/wekey/certs/origin.key
-sudo chmod 600 /etc/wekey/certs/origin.*
+sudo chmod 600 /etc/wekey/certs/origin.pem /etc/wekey/certs/origin.key
 ```
+
+인증서 폴더는 root만 열 수 있어서 일반 계정 셸에서는 `origin.*` 같은 `*`가 펼쳐지지 않는다. 파일 이름을 그대로 적는다.
 
 ### 4. `.env`
 

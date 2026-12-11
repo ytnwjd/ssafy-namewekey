@@ -90,7 +90,7 @@ cat <<MSG
   2. Cloudflare Origin 인증서를 ${CERT_DIR}/origin.pem, 개인 키를 ${CERT_DIR}/origin.key 로 저장
        sudo nano ${CERT_DIR}/origin.pem
        sudo nano ${CERT_DIR}/origin.key
-       sudo chmod 600 ${CERT_DIR}/origin.*
+       sudo chmod 600 ${CERT_DIR}/origin.pem ${CERT_DIR}/origin.key   # 폴더가 root 전용이라 origin.* 처럼 * 는 안 펼쳐짐
   3. 레포 폴더에서 cp .env.example .env 후 값 채우기 (docs/deploy.md 참고)
   4. bash scripts/deploy.sh
 MSG
