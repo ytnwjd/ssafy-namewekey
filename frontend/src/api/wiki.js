@@ -18,3 +18,26 @@ export async function fetchWikiMembers({ q, classId, page, signal } = {}) {
     signal,
   })
 }
+
+/** 편집 이력. 최근 편집부터 30개씩. sectionId를 주면 그 섹션만, cursor는 앞 응답 next에서 꺼낸 값. */
+export async function fetchWikiRevisions(documentId, { sectionId, cursor, signal } = {}) {
+  const params = {}
+
+  if (sectionId) {
+    params.sectionId = sectionId
+  }
+
+  if (cursor) {
+    params.cursor = cursor
+  }
+
+  return client.get(`/wiki-documents/${documentId}/revisions/`, { params, signal })
+}
+
+/** 같은 섹션 두 버전 비교. 숨긴 버전 · 숨긴 섹션의 버전은 body가 null. */
+export async function fetchWikiCompare(documentId, fromId, toId, { signal } = {}) {
+  return client.get(`/wiki-documents/${documentId}/revisions/compare/`, {
+    params: { from: fromId, to: toId },
+    signal,
+  })
+}
