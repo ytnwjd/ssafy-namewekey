@@ -11,7 +11,7 @@ os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings.prod")
 # 모델을 쓰는 consumer를 import하기 전에 앱을 먼저 초기화한다
 django_asgi_app = get_asgi_application()
 
-websocket_urlpatterns = []
+from apps.chat.routing import websocket_urlpatterns  # noqa: E402
 
 application = ProtocolTypeRouter(
     {
