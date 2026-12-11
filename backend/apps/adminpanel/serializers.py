@@ -7,6 +7,7 @@ from apps.accounts.serializers import ClassBriefSerializer
 from apps.common.banned_words import normalize_word
 from apps.common.models import BannedWord
 from apps.feedback.models import Feedback
+from apps.main.models import Notice
 
 
 class SignupRequestSerializer(serializers.ModelSerializer):
@@ -159,3 +160,66 @@ class ClassMemberRoleSerializer(serializers.Serializer):
     role = serializers.ChoiceField(
         choices=[User.Role.LEADER, User.Role.MEMBER], help_text="leader 지정 · member 해제"
     )
+
+
+NOTICE_BODY_MAX = 5000
+
+
+class NoticeAdminSerializer(serializers.ModelSerializer):
+    """공지 관리 목록의 한 줄. 등록 · 수정 응답도 같은 모양이다. class가 null이면 모든 반 공지."""
+
+    author = UserBriefSerializer(read_only=True, allow_null=True)
+
+    class Meta:
+        model = Notice
+        fields = [
+            "id",
+            "title",
+            "body",
+            "is_pinned",
+            "is_active",
+            "author",
+            "created_at",
+            "updated_at",
+        ]
+
+    def get_fields(self):
+        """class는 파이썬 예약어라 여기서 추가한다."""
+        fields = super().get_fields()
+        fields["class"] = ClassBriefSerializer(source="classroom", read_only=True, allow_null=True)
+        return fields
+
+
+class NoticeCreateSerializer(serializers.Serializer):
+    """공지 등록 요청. 반장은 class_id를 보내도 자기 반으로 들어간다."""
+
+    class_id = serializers.PrimaryKeyRelatedField(
+        queryset=Classroom.objects.all(),
+        source="classroom",
+        allow_null=True,
+        required=False,
+        default=None,
+        help_text="루트만. null이면 모든 반 공지",
+    )
+    title = serializers.CharField(max_length=150)
+    body = serializers.CharField(
+        max_length=NOTICE_BODY_MAX, allow_blank=True, trim_whitespace=False, default=""
+    )
+    is_pinned = serializers.BooleanField(default=False)
+
+
+class NoticeUpdateSerializer(serializers.Serializer):
+    """공지 수정 · 내리기 요청. 보낸 필드만 바꾼다. 공지 범위(class)는 바꾸지 않는다."""
+
+    title = serializers.CharField(max_length=150, required=False)
+    body = serializers.CharField(
+        max_length=NOTICE_BODY_MAX, allow_blank=True, trim_whitespace=False, required=False
+    )
+    is_pinned = serializers.BooleanField(required=False)
+    is_active = serializers.BooleanField(required=False, help_text="false = 내림")
+
+
+class NoticeAdminParamsSerializer(serializers.Serializer):
+    """공지 관리 목록 쿼리."""
+
+    is_active = serializers.BooleanField(required=False, allow_null=True, default=None)
