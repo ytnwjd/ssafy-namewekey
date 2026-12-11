@@ -1,0 +1,100 @@
+
+services:
+  # HDFS 볼륨 권한 초기화
+  hdfs-init:
+    image: apache/hadoop:3.4.1
+    user: root
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        chown hadoop:$$(id -gn hadoop) /data/name /data/data
+        chmod 750 /data/name /data/data
+        echo "HDFS volume initialization completed"
+    volumes:
+      - hdfs-namenode:/data/name
+      - hdfs-datanode:/data/data
+    restart: "no"
+
+  # HDFS 메타데이터 관리
+  namenode:
+    image: apache/hadoop:3.4.1
+    hostname: namenode
+    restart: unless-stopped
+
+    depends_on:
+      hdfs-init:
+        condition: service_completed_successfully
+
+    # 최초 실행 시에만 NameNode 포맷
+    command:
+      - bash
+      - -ec
+      - |
+        if [ ! -f /data/name/current/VERSION ]; then
+          if [ -n "$$(ls -A /data/name)" ]; then
+            echo "ERROR: NameNode directory is not empty"
+            exit 1
+          fi
+
+          echo "Formatting NameNode..."
+          hdfs namenode -format -nonInteractive
+        else
+          echo "Existing NameNode metadata found"
+        fi
+
+        exec hdfs namenode
+
+    environment:
+      CORE-SITE.XML_fs.defaultFS: hdfs://namenode:8020
+      HDFS-SITE.XML_dfs.namenode.name.dir: /data/name
+      HDFS-SITE.XML_dfs.replication: "1"
+      HDFS-SITE.XML_dfs.permissions.enabled: "false"
+
+    volumes:
+      - hdfs-namenode:/data/name
+
+    ports:
+      - "127.0.0.1:${HDFS_UI_PORT:-9870}:9870"
+
+    networks:
+      - wekey-net
+
+    healthcheck:
+      test: ["CMD-SHELL", "hdfs dfsadmin -safemode get"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 30s
+
+  # HDFS 실제 데이터 블록 저장
+  datanode:
+    image: apache/hadoop:3.4.1
+    hostname: datanode
+    command: ["hdfs", "datanode"]
+    restart: unless-stopped
+
+    depends_on:
+      namenode:
+        condition: service_healthy
+
+    environment:
+      CORE-SITE.XML_fs.defaultFS: hdfs://namenode:8020
+      HDFS-SITE.XML_dfs.datanode.data.dir: /data/data
+      HDFS-SITE.XML_dfs.replication: "1"
+
+    volumes:
+      - hdfs-datanode:/data/data
+
+    networks:
+      - wekey-net
+
+# HDFS 데이터 영속성 확보
+volumes:
+  hdfs-namenode:
+  hdfs-datanode:
+
+# Airflow, Spark와 공유할 네트워크
+networks:
+  wekey-net:
+    external: true
+    name: ${NEWS_BATCH_SPARK_NETWORK:-wekey-net}

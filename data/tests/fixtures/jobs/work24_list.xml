@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<wantedRoot>
+    <total>6</total>
+    <startPage>1</startPage>
+    <display>6</display>
+
+    <wanted>
+        <wantedAuthNo>FIXTURE001</wantedAuthNo>
+        <company>테스트기업A</company>
+        <title>Python Kafka Spark 데이터 엔지니어 채용</title>
+        <region>서울</region>
+        <career>신입</career>
+        <salTpNm>연봉</salTpNm>
+        <sal>3500만원</sal>
+        <regDt>26-12-10</regDt>
+        <closeDt>26-12-31</closeDt>
+        <wantedInfoUrl>https://example.com/jobs/1</wantedInfoUrl>
+    </wanted>
+
+    <wanted>
+        <wantedAuthNo>FIXTURE002</wantedAuthNo>
+        <company>테스트기업B</company>
+        <title>Java Spring Boot 백엔드 개발자</title>
+        <region>대전</region>
+        <career>신입</career>
+        <salTpNm>연봉</salTpNm>
+        <sal>3800만원</sal>
+        <regDt>26-12-10</regDt>
+        <closeDt>26-12-31</closeDt>
+        <wantedInfoUrl>https://example.com/jobs/2</wantedInfoUrl>
+    </wanted>
+
+    <wanted>
+        <wantedAuthNo>FIXTURE003</wantedAuthNo>
+        <company>테스트기업C</company>
+        <title>Python PyTorch AI 엔지니어</title>
+        <region>경기</region>
+        <career>경력</career>
+        <salTpNm>연봉</salTpNm>
+        <sal>4500만원</sal>
+        <regDt>26-12-10</regDt>
+        <closeDt>26-12-31</closeDt>
+        <wantedInfoUrl>https://example.com/jobs/3</wantedInfoUrl>
+    </wanted>
+
+    <wanted>
+        <wantedAuthNo>FIXTURE004</wantedAuthNo>
+        <company>테스트기업D</company>
+        <title>Vue JavaScript 프론트엔드 개발자</title>
+        <region>서울</region>
+        <career>신입</career>
+        <salTpNm>연봉</salTpNm>
+        <sal>3400만원</sal>
+        <regDt>26-12-10</regDt>
+        <closeDt>26-12-31</closeDt>
+        <wantedInfoUrl>https://example.com/jobs/4</wantedInfoUrl>
+    </wanted>
+
+    <wanted>
+        <wantedAuthNo>FIXTURE005</wantedAuthNo>
+        <company>테스트기업E</company>
+        <title>Docker Kubernetes AWS DevOps 엔지니어</title>
+        <region>대전</region>
+        <career>경력</career>
+        <salTpNm>연봉</salTpNm>
+        <sal>5000만원</sal>
+        <regDt>26-12-10</regDt>
+        <closeDt>26-12-31</closeDt>
+        <wantedInfoUrl>https://example.com/jobs/5</wantedInfoUrl>
+    </wanted>
+
+    <wanted>
+        <wantedAuthNo>FIXTURE001</wantedAuthNo>
+        <company>테스트기업A</company>
+        <title>Python Kafka Spark 데이터 엔지니어 채용</title>
+        <region>서울</region>
+        <career>신입</career>
+        <salTpNm>연봉</salTpNm>
+        <sal>3500만원</sal>
+        <regDt>26-12-10</regDt>
+        <closeDt>26-12-31</closeDt>
+        <wantedInfoUrl>https://example.com/jobs/1</wantedInfoUrl>
+    </wanted>
+</wantedRoot>
