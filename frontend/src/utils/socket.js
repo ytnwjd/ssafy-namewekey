@@ -1,0 +1,12 @@
+/** WebSocket 주소. 개발은 Vite가, 운영은 nginx가 /ws를 백엔드로 넘긴다. */
+export function socketUrl(path, { token, location = window.location } = {}) {
+  const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+  const query = token ? `?token=${encodeURIComponent(token)}` : ''
+
+  return `${protocol}//${location.host}${path}${query}`
+}
+
+/** 다시 연결하기 전 기다릴 시간. 1초부터 두 배씩, 최대 10초. */
+export function reconnectDelay(attempt) {
+  return Math.min(1000 * 2 ** attempt, 10_000)
+}
