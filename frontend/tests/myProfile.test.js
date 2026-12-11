@@ -5,6 +5,7 @@ import {
   toProfileFailure,
   toProfileForm,
   validateProfileForm,
+  validateProfileImage,
 } from '@/utils/myProfile'
 
 const profile = {
@@ -108,5 +109,17 @@ describe('toProfileFailure', () => {
 
   it('칸이 없으면 전체 문구를 쓴다', () => {
     expect(toProfileFailure({ message: '서버 오류' })).toEqual({ fields: {}, message: '서버 오류' })
+  })
+})
+
+describe('validateProfileImage', () => {
+  it('PNG · JPG · WebP 5MB 이하만 통과', () => {
+    expect(validateProfileImage({ type: 'image/png', size: 1000 })).toBe('')
+    expect(validateProfileImage({ type: 'image/webp', size: 5 * 1024 * 1024 })).toBe('')
+  })
+
+  it('다른 형식이나 큰 파일은 막는다', () => {
+    expect(validateProfileImage({ type: 'image/gif', size: 1000 })).toBeTruthy()
+    expect(validateProfileImage({ type: 'image/jpeg', size: 5 * 1024 * 1024 + 1 })).toBeTruthy()
   })
 })

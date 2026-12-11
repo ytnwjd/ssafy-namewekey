@@ -1,4 +1,7 @@
-<!-- 마이페이지 기본 정보. 한 줄 소개 · GitHub · 희망 직군 · 시연 동의를 고친다. 이름 · 반은 읽기만. -->
+<!--
+  마이페이지 기본 정보. 한 줄 소개 · GitHub · 희망 직군 · 시연 동의를 고친다. 이름 · 반은 읽기만.
+  프로필 사진은 폼 저장과 따로, 고르면 바로 올라간다.
+-->
 <script setup>
 import { CircleAlert } from '@lucide/vue'
 import Button from 'primevue/button'
@@ -7,19 +10,30 @@ import InputText from 'primevue/inputtext'
 import { useToast } from 'primevue/usetoast'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 
-import { fetchJobRoles, fetchMyProfile, updateMyProfile } from '@/api/profiles'
+import {
+  deleteProfileImage,
+  fetchJobRoles,
+  fetchMyProfile,
+  updateMyProfile,
+  uploadProfileImage,
+} from '@/api/profiles'
 import BaseCard from '@/components/common/BaseCard.vue'
 import BaseTag from '@/components/common/BaseTag.vue'
+import { useAuthStore } from '@/stores/auth'
 import {
   MAX_HEADLINE,
+  PROFILE_IMAGE_ACCEPT,
   toProfileChanges,
   toProfileFailure,
   toProfileForm,
   validateProfileForm,
+  validateProfileImage,
 } from '@/utils/myProfile'
 import { MAX_DESIRED_ROLES, SKILL_LEVELS, toggleRole } from '@/utils/signupForm'
+import { initialOf } from '@/utils/wiki'
 
 const toast = useToast()
+const auth = useAuthStore()
 
 const profile = ref(null)
 const jobRoles = ref([])
@@ -28,6 +42,10 @@ const loadError = ref('')
 const isSaving = ref(false)
 const failure = ref('')
 const fieldErrors = ref({})
+
+const fileInput = ref(null)
+const imageAction = ref('') // 'upload' | 'delete' | ''
+const imageError = ref('')
 
 // 저장된 값. 바뀐 필드만 보내고, 바뀐 게 없으면 저장 버튼을 끈다
 const original = ref(toProfileForm({}))
@@ -115,6 +133,54 @@ async function save() {
   }
 }
 
+// 사진만 바꾼다. 아직 저장하지 않은 폼 입력은 그대로 둔다
+function applyImage(data) {
+  profile.value = { ...profile.value, profileImage: data.profileImage }
+
+  // 헤더 아바타도 바로 바꾼다
+  if (auth.user) {
+    auth.setUser({ ...auth.user, profileImage: data.profileImage })
+  }
+}
+
+async function runImageAction(action, request, message) {
+  imageAction.value = action
+  imageError.value = ''
+
+  try {
+    applyImage(await request())
+    toast.add({ severity: 'success', summary: message, life: 3000 })
+  } catch (error) {
+    imageError.value = toProfileFailure(error).fields.image ?? error.message
+  } finally {
+    imageAction.value = ''
+  }
+}
+
+function pickImage(event) {
+  const [file] = event.target.files
+
+  // 같은 파일을 다시 골라도 change가 오게 비운다
+  event.target.value = ''
+
+  if (!file) {
+    return
+  }
+
+  const error = validateProfileImage(file)
+
+  if (error) {
+    imageError.value = error
+    return
+  }
+
+  runImageAction('upload', () => uploadProfileImage(file), '프로필 사진을 바꿨어요.')
+}
+
+function removeImage() {
+  runImageAction('delete', deleteProfileImage, '프로필 사진을 지웠어요.')
+}
+
 onMounted(load)
 onBeforeUnmount(() => controller?.abort())
 </script>
@@ -133,6 +199,51 @@ onBeforeUnmount(() => controller?.abort())
 
     <form v-else-if="profile" class="layout" novalidate @submit.prevent="save">
       <BaseCard as="section" title="기본 정보" title-tag="h2">
+        <div class="photo">
+          <div class="avatar" aria-hidden="true">
+            <img v-if="profile.profileImage" :src="profile.profileImage" alt="" />
+            <span v-else>{{ initialOf(profile.name) }}</span>
+          </div>
+          <div class="photo-body">
+            <div class="photo-actions">
+              <Button
+                type="button"
+                :label="profile.profileImage ? '사진 변경' : '사진 올리기'"
+                size="small"
+                severity="secondary"
+                variant="outlined"
+                :loading="imageAction === 'upload'"
+                :disabled="Boolean(imageAction)"
+                @click="fileInput.click()"
+              />
+              <Button
+                v-if="profile.profileImage"
+                type="button"
+                label="삭제"
+                size="small"
+                severity="secondary"
+                variant="text"
+                :loading="imageAction === 'delete'"
+                :disabled="Boolean(imageAction)"
+                @click="removeImage"
+              />
+              <input
+                ref="fileInput"
+                class="file-input"
+                type="file"
+                :accept="PROFILE_IMAGE_ACCEPT"
+                tabindex="-1"
+                aria-hidden="true"
+                @change="pickImage"
+              />
+            </div>
+            <span v-if="imageError" class="field-error" role="alert">{{ imageError }}</span>
+            <span v-else class="hint"
+              >PNG · JPG · WebP, 5MB 이하. 가운데를 정사각형으로 잘라요.</span
+            >
+          </div>
+        </div>
+
         <dl class="readonly">
           <div>
             <dt>이름</dt>
@@ -309,6 +420,49 @@ h1 {
   display: flex;
   flex-direction: column;
   gap: 20px;
+}
+
+.photo {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--color-surface-green);
+  color: var(--color-primary-strong);
+  font-size: 28px;
+  font-weight: 700;
+}
+
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.photo-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.photo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.file-input {
+  display: none;
 }
 
 .readonly {
