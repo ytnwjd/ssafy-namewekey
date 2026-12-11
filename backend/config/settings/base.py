@@ -154,6 +154,14 @@ SPECTACULAR_SETTINGS = {
         # 위키 섹션 편집 권한: 조회는 세 가지, 개인 위키 주인이 바꿀 때는 두 가지
         "WikiEditScopeEnum": "apps.wiki.models.WikiSection.EditScope",
         "WikiEditScopeChangeEnum": [("owner", "주인만"), ("class", "같은 반 누구나")],
+        "PostStatusEnum": [("draft", "임시 저장"), ("published", "게시")],
+        "PostCategoryEnum": [
+            ("coding_test", "코테"),
+            ("interview", "면접"),
+            ("cover_letter", "자소서"),
+            ("tech", "기술"),
+            ("etc", "기타"),
+        ],
     },
     "POSTPROCESSING_HOOKS": [
         "drf_spectacular.hooks.postprocess_schema_enums",

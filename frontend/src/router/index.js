@@ -50,11 +50,34 @@ const router = createRouter({
       component: () => import('@/views/wiki/WikiCompareView.vue'),
       meta: { title: '버전 비교' },
     },
+    {
+      path: '/posts',
+      name: 'posts',
+      component: () => import('@/views/posts/PostListView.vue'),
+      meta: { title: '자료 공유' },
+    },
+    {
+      path: '/posts/new',
+      name: 'post-new',
+      component: () => import('@/views/posts/PostEditorView.vue'),
+      meta: { title: '자료 올리기' },
+    },
+    {
+      path: '/posts/:id(\\d+)',
+      name: 'post-detail',
+      component: () => import('@/views/posts/PostDetailView.vue'),
+      meta: { title: '자료 공유' },
+    },
+    {
+      path: '/posts/:id(\\d+)/edit',
+      name: 'post-edit',
+      component: () => import('@/views/posts/PostEditorView.vue'),
+      meta: { title: '자료 고치기' },
+    },
 
     // 아직 준비 중인 메뉴 (화면을 만들면 위로 옮긴다)
     { path: '/trends', name: 'trends', component: comingSoon, meta: { title: '트렌드' } },
     { path: '/jobs', name: 'jobs', component: comingSoon, meta: { title: '채용' } },
-    { path: '/posts', name: 'posts', component: comingSoon, meta: { title: '자료 공유' } },
     {
       // 방을 바꿔도 화면을 다시 만들지 않도록 방 id는 선택 파라미터로 둔다
       path: '/chat/:roomId(\\d+)?',
