@@ -5,7 +5,8 @@
 """
 
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import BooleanField, F, Q
+from django.db.models.expressions import RawSQL
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework.exceptions import NotFound, PermissionDenied
@@ -17,7 +18,7 @@ from apps.common.exceptions import BusinessError
 from apps.common.pagination import PageNumberPagination
 from apps.common.permissions import MAX_BIGINT, is_root
 from apps.posts.models import Post
-from apps.posts.permissions import can_delete_post, can_edit_post, can_view_post
+from apps.posts.permissions import can_delete_post, can_edit_post, can_view_post, is_author
 from apps.posts.serializers import (
     PostDetailSerializer,
     PostListParamsSerializer,
@@ -83,7 +84,14 @@ class PostListCreateView(APIView):
         if params.get("category"):
             posts = posts.filter(category=params["category"])
         if params.get("tag"):
-            posts = posts.filter(tags__contains=[params["tag"]])
+            # 태그는 저장할 때 대소문자를 무시하고 합치므로, 거를 때도 대소문자를 무시한다
+            posts = posts.alias(
+                has_tag=RawSQL(
+                    "EXISTS (SELECT 1 FROM unnest(post.tags) AS tag WHERE lower(tag) = lower(%s))",
+                    [params["tag"]],
+                    output_field=BooleanField(),
+                )
+            ).filter(has_tag=True)
         if params.get("q"):
             q = params["q"]
             posts = posts.filter(Q(title__icontains=q) | Q(body__icontains=q))
@@ -118,10 +126,11 @@ class PostDetailView(APIView):
 
     @extend_schema(responses=PostDetailSerializer)
     def get(self, request, pk):
-        """상세. 게시된 글은 볼 때마다 조회 수가 1 오른다."""
+        """상세. 게시된 글은 볼 때마다 조회 수가 1 오른다 (작성자 본인이 볼 때는 세지 않는다)."""
         post = get_visible_post(request.user, pk)
 
-        if post.status == Post.Status.PUBLISHED:
+        # 작성자는 고치기 화면을 열 때도 이 API를 부르므로 세지 않는다
+        if post.status == Post.Status.PUBLISHED and not is_author(request.user, post):
             # 동시에 여러 명이 봐도 빠지지 않게 DB에서 더한다
             Post.objects.filter(pk=post.pk).update(view_count=F("view_count") + 1)
             post.view_count += 1

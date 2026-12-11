@@ -165,6 +165,11 @@ class PostListParamsSerializer(serializers.Serializer):
 
     category = serializers.ChoiceField(choices=Post.Category.choices, required=False)
     tag = serializers.CharField(max_length=TAG_MAX, required=False)
+
+    def validate_tag(self, tag):
+        """저장할 때처럼 앞의 #과 공백을 뺀다."""
+        return tag.lstrip("#").strip()
+
     q = serializers.CharField(max_length=100, required=False)
     ordering = serializers.ChoiceField(
         choices=["-published_at", "-like_count"], default="-published_at"

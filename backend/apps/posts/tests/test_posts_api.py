@@ -190,6 +190,10 @@ def test_list_filters(users):
     client = client_for(users["friend"])
     assert list_titles(client, category="interview") == ["면접 후기"]
     assert list_titles(client, tag="DP") == ["DP 풀이"]
+    # 태그는 대소문자 · 앞의 #을 무시하고 거른다
+    assert list_titles(client, tag="dp") == ["DP 풀이"]
+    assert list_titles(client, tag="#Dp") == ["DP 풀이"]
+    assert list_titles(client, tag="D") == []
     assert list_titles(client, q="그리디") == ["면접 후기"]
     assert list_titles(client, q="dp") == ["DP 풀이"]
 
@@ -245,6 +249,17 @@ def test_detail_counts_view(users):
     assert data["view_count"] == 1
     assert data["can_edit"] is False
     assert data["can_delete"] is False
+
+
+def test_author_view_is_not_counted(users):
+    """작성자가 보거나 고치기 화면을 열 때는 조회 수가 오르지 않는다."""
+    post = make_post(users["author"])
+
+    response = client_for(users["author"]).get(detail_url(post.pk))
+
+    assert response.json()["data"]["view_count"] == 0
+    post.refresh_from_db()
+    assert post.view_count == 0
 
 
 @pytest.mark.parametrize(
