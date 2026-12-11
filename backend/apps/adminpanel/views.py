@@ -22,6 +22,10 @@ from apps.adminpanel.serializers import (
     ClassMemberSerializer,
     FeedbackAdminSerializer,
     FeedbackUpdateSerializer,
+    NoticeAdminParamsSerializer,
+    NoticeAdminSerializer,
+    NoticeCreateSerializer,
+    NoticeUpdateSerializer,
     SignupDecisionRequestSerializer,
     SignupDecisionResponseSerializer,
     SignupRequestSerializer,
@@ -31,6 +35,7 @@ from apps.common.exceptions import BusinessError
 from apps.common.models import BannedWord
 from apps.common.permissions import ClassScopedMixin, IsClassLeader, IsRootAdmin, is_root
 from apps.feedback.models import Feedback
+from apps.main.models import Notice
 from apps.wiki.services import create_personal_wiki
 
 # 반마다 둘 수 있는 반장 수
@@ -317,3 +322,84 @@ class ClassMemberRoleView(generics.GenericAPIView):
                 member.save(update_fields=["role", "updated_at"])
 
         return Response(ClassMemberSerializer(member).data)
+
+
+@extend_schema(
+    parameters=[
+        OpenApiParameter("class_id", int, description="루트만. 없으면 모든 반"),
+        NoticeAdminParamsSerializer,
+    ],
+)
+class NoticeListCreateView(ClassScopedMixin, generics.ListCreateAPIView):
+    """공지 관리 목록 · 등록.
+
+    반장은 모든 반 공지(보기만)와 자기 반 공지를 보고, 자기 반 공지만 등록한다.
+    루트는 모든 공지를 보고(?class_id=로 반 고르기), 모든 반 공지(class_id null)도 등록한다.
+    """
+
+    permission_classes = [IsClassLeader]
+    queryset = Notice.objects.select_related("classroom", "author")
+
+    def get_serializer_class(self):
+        """등록은 요청 모양이 다르다."""
+        return NoticeCreateSerializer if self.request.method == "POST" else NoticeAdminSerializer
+
+    def get_queryset(self):
+        """게시 중 먼저 → 고정 먼저 → 최신순."""
+        queryset = Notice.objects.select_related("classroom", "author")
+        if getattr(self, "swagger_fake_view", False):
+            return queryset.none()
+
+        user = self.request.user
+        if is_root(user):
+            class_id = self._get_class_id_param()
+            if class_id is not None:
+                queryset = queryset.filter(classroom_id=class_id)
+        else:
+            # 반장은 모든 반 공지도 본다 (고치지는 못한다)
+            queryset = queryset.filter(
+                Q(classroom__isnull=True) | Q(classroom_id=user.classroom_id)
+            )
+
+        params = NoticeAdminParamsSerializer(data=self.request.query_params)
+        params.is_valid(raise_exception=True)
+        if params.validated_data["is_active"] is not None:
+            queryset = queryset.filter(is_active=params.validated_data["is_active"])
+
+        return queryset.order_by("-is_active", "-is_pinned", "-created_at", "-id")
+
+    @extend_schema(responses={201: NoticeAdminSerializer})
+    def post(self, request):
+        """공지를 등록한다."""
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        user = request.user
+        classroom = data.pop("classroom")
+        # 반장이 보낸 class_id는 무시하고 자기 반으로 넣는다
+        if not is_root(user):
+            classroom = user.classroom
+
+        notice = Notice.objects.create(classroom=classroom, author=user, **data)
+        return Response(NoticeAdminSerializer(notice).data, status=201)
+
+
+class NoticeUpdateView(generics.GenericAPIView):
+    """공지 수정 · 내리기. 반장은 자기 반 공지만, 모든 반 공지는 루트만."""
+
+    permission_classes = [IsClassLeader]
+    queryset = Notice.objects.select_related("classroom", "author")
+    serializer_class = NoticeUpdateSerializer
+
+    @extend_schema(responses=NoticeAdminSerializer)
+    def patch(self, request, pk):
+        """보낸 필드만 바꾼다. 다른 반 공지는 404, 모든 반 공지를 반장이 고치면 403."""
+        notice = self.get_object()
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        for field, value in serializer.validated_data.items():
+            setattr(notice, field, value)
+        notice.save()
+
+        return Response(NoticeAdminSerializer(notice).data)

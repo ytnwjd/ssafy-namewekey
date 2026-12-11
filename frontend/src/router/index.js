@@ -8,7 +8,6 @@ import {
 import { ACCESS, createAuthGuard } from '@/router/guard'
 import { useAuthStore } from '@/stores/auth'
 import { clearPageError, showPageError } from '@/utils/pageError'
-import { myWikiLocation } from '@/utils/wiki'
 import ErrorView from '@/views/error/ErrorView.vue'
 
 const SERVICE_NAME = '남의 WeKey'
@@ -25,14 +24,13 @@ const router = createRouter({
       meta: { title: '홈' },
     },
 
-    // 위키: 내 위키 바로가기 · 문서 · 편집 이력 · 버전 비교
+    // 위키: 구성원 목록 · 문서 · 편집 이력 · 버전 비교
     {
       path: '/wiki',
       name: 'wiki',
-      component: comingSoon,
+      // 반 구성원 위키 목록 (내 위키는 목록 위 버튼으로 간다)
+      component: () => import('@/views/wiki/WikiMemberListView.vue'),
       meta: { title: '위키' },
-      // 내 위키가 있으면 바로 연다. 루트처럼 위키가 없으면 위키 첫 화면을 보여 준다
-      beforeEnter: () => myWikiLocation(useAuthStore().user) ?? true,
     },
     {
       path: '/wiki/:id(\\d+)',
@@ -121,6 +119,12 @@ const router = createRouter({
       name: 'admin-banned-words',
       component: () => import('@/views/admin/BannedWordsView.vue'),
       meta: { title: '금칙어 관리', access: ACCESS.ADMIN },
+    },
+    {
+      path: '/admin/notices',
+      name: 'admin-notices',
+      component: () => import('@/views/admin/NoticesView.vue'),
+      meta: { title: '공지 관리', access: ACCESS.ADMIN },
     },
     {
       path: '/admin/class-leaders',

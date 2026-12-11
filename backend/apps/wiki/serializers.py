@@ -7,6 +7,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.accounts.models import User
+from apps.accounts.serializers import ClassBriefSerializer
 from apps.common.permissions import MAX_BIGINT
 from apps.companies.models import Company
 from apps.profiles.models import UserSkill
@@ -184,6 +185,52 @@ class WikiSectionUpdateSerializer(serializers.Serializer):
     edit_scope = serializers.ChoiceField(
         choices=[WikiSection.EditScope.OWNER, WikiSection.EditScope.CLASS], required=False
     )
+
+
+class WikiMemberEditorSerializer(serializers.Serializer):
+    """목록의 마지막 편집. 쿼리셋에서 annotate한 값으로 만든다."""
+
+    editor = WikiEditorSerializer(allow_null=True)
+    edited_at = serializers.DateTimeField()
+
+
+class WikiMemberSerializer(serializers.ModelSerializer):
+    """구성원 목록의 개인 위키 카드 하나.
+
+    owner는 조회 API의 프로필 헤더와 같은 모양이다.
+    last_edit.editor는 마지막 편집 이력을 쓴 사람 (탈퇴했으면 null).
+    """
+
+    owner = WikiOwnerSerializer()
+    last_edit = serializers.SerializerMethodField()
+
+    class Meta:
+        model = WikiDocument
+        fields = ["id", "title", "owner", "edit_count", "view_count", "is_hidden", "last_edit"]
+
+    def get_fields(self):
+        """class는 파이썬 예약어라 여기서 추가한다 (루트가 여러 반을 볼 때 구분용)."""
+        fields = super().get_fields()
+        fields["class"] = ClassBriefSerializer(source="classroom", read_only=True, allow_null=True)
+        return fields
+
+    @extend_schema_field(WikiMemberEditorSerializer)
+    def get_last_edit(self, document):
+        """마지막 편집 시각은 문서 수정 시각 (내용을 고칠 때만 바뀐다)."""
+        # 고친 사람이 탈퇴해 editor_id가 비었으면 editor는 null (화면에서 "탈퇴한 사용자")
+        editor = None
+        if document.last_editor_id is not None:
+            editor = {"id": document.last_editor_id, "name": document.last_editor_name}
+        return WikiMemberEditorSerializer({"editor": editor, "edited_at": document.updated_at}).data
+
+
+class WikiMemberParamsSerializer(serializers.Serializer):
+    """구성원 목록 검색 조건."""
+
+    q = serializers.CharField(required=False, allow_blank=True, max_length=50)
+    class_id = serializers.IntegerField(required=False, min_value=1, help_text="루트만")
+    page = serializers.IntegerField(required=False, min_value=1)
+    page_size = serializers.IntegerField(required=False, min_value=1, max_value=100)
 
 
 def _visible_heading(revision):

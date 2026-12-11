@@ -70,6 +70,18 @@ class_leader_urlpatterns = [
     ),
 ]
 
+# 공지 관리. 반장은 자기 반 공지, 루트는 모든 반 공지까지
+notice_urlpatterns = [
+    # GET 목록 (?class_id=는 루트만, ?is_active=) · POST 등록
+    path("admin/notices/", views.NoticeListCreateView.as_view(), name="admin-notice-list"),
+    # PATCH 수정 · 내리기
+    path("admin/notices/<int:pk>/", views.NoticeUpdateView.as_view(), name="admin-notice-update"),
+]
+
 urlpatterns = (
-    signup_urlpatterns + feedback_urlpatterns + banned_word_urlpatterns + class_leader_urlpatterns
+    signup_urlpatterns
+    + feedback_urlpatterns
+    + banned_word_urlpatterns
+    + class_leader_urlpatterns
+    + notice_urlpatterns
 )
