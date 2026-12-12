@@ -4,6 +4,7 @@ import { Search, RotateCcw } from '@lucide/vue'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
 import Select from 'primevue/select'
+import { CAREER_OPTIONS, CLOSED_OPTIONS, DEFAULT_JOB_FILTERS, ORDERING_OPTIONS } from '@/utils/jobs'
 
 const props = defineProps({
   modelValue: {
@@ -22,15 +23,7 @@ const props = defineProps({
 
 const emit = defineEmits(['apply'])
 
-const defaultFilters = {
-  q: '',
-  location: '',
-  careerType: '',
-  jobRole: '',
-  skills: '',
-  isClosed: '',
-  ordering: '-posted_at',
-}
+const defaultFilters = DEFAULT_JOB_FILTERS
 
 const draft = ref({ ...defaultFilters, ...props.modelValue })
 
@@ -42,28 +35,11 @@ watch(
   { deep: true },
 )
 
-const careerOptions = [
-  { label: '전체 경력', value: '' },
-  { label: '신입', value: 'new' },
-  { label: '경력', value: 'experienced' },
-  { label: '경력 무관', value: 'any' },
-]
-
-const closedOptions = [
-  { label: '전체 공고', value: '' },
-  { label: '채용 중', value: false },
-  { label: '채용 마감', value: true },
-]
-
-const orderingOptions = [
-  { label: '최신순', value: '-posted_at' },
-  { label: '마감일순', value: 'deadline_at' },
-  { label: '매칭 점수순', value: '-match_score' },
-]
-
 function applyFilters() {
   emit('apply', {
     ...draft.value,
+    isClosed: props.isRecommended ? props.modelValue.isClosed : draft.value.isClosed,
+    ordering: props.isRecommended ? props.modelValue.ordering : draft.value.ordering,
     q: draft.value.q.trim(),
     location: draft.value.location.trim(),
     skills: draft.value.skills
@@ -108,7 +84,7 @@ function resetFilters() {
 
       <Select
         v-model="draft.careerType"
-        :options="careerOptions"
+        :options="CAREER_OPTIONS"
         option-label="label"
         option-value="value"
         aria-label="경력"
@@ -118,13 +94,14 @@ function resetFilters() {
 
       <InputText
         v-model="draft.skills"
-        placeholder="기술 스택 (python, kafka)"
+        placeholder="포함할 기술 (python, kafka)"
         aria-label="기술 스택"
       />
 
       <Select
+        v-if="!isRecommended"
         v-model="draft.isClosed"
-        :options="closedOptions"
+        :options="CLOSED_OPTIONS"
         option-label="label"
         option-value="value"
         aria-label="채용 상태"
@@ -133,7 +110,7 @@ function resetFilters() {
       <Select
         v-if="!isRecommended"
         v-model="draft.ordering"
-        :options="orderingOptions"
+        :options="ORDERING_OPTIONS"
         option-label="label"
         option-value="value"
         aria-label="정렬 기준"

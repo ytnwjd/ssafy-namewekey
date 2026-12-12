@@ -1,11 +1,22 @@
 """채용 공고 조회 및 사용자별 매칭 정보."""
 
-from django.db.models import Exists, F, OuterRef, Q, Subquery
+from django.db.models import (
+    BooleanField,
+    Case,
+    Exists,
+    F,
+    OuterRef,
+    Q,
+    Subquery,
+    Value,
+    When,
+)
 from django.utils import timezone
 
 from apps.jobs.models import (
     JobMatchScore,
     JobPosting,
+    JobPostingSkill,
     JobScrap,
 )
 
@@ -23,7 +34,18 @@ def get_job_postings(user, *, active_only=True):
         job_posting_id=OuterRef("pk"),
     )
 
+    now = timezone.now()
+
     queryset = JobPosting.objects.annotate(
+        is_closed=Case(
+            When(
+                is_always_open=False,
+                deadline_at__lt=now,
+                then=Value(True),
+            ),
+            default=Value(False),
+            output_field=BooleanField(),
+        ),
         match_score=Subquery(match_scores.values("score")[:1]),
         matched_skill_slugs=Subquery(match_scores.values("matched_skill_slugs")[:1]),
         missing_skill_slugs=Subquery(match_scores.values("missing_skill_slugs")[:1]),
@@ -33,11 +55,10 @@ def get_job_postings(user, *, active_only=True):
     )
 
     if active_only:
-        now = timezone.now()
-
         queryset = queryset.filter(
             posted_at__lte=now,
-        ).filter(Q(is_always_open=True) | Q(deadline_at__isnull=True) | Q(deadline_at__gte=now))
+            is_closed=False,
+        )
 
     return queryset
 
@@ -63,8 +84,23 @@ def filter_job_postings(queryset, params):
     if job_role := params.get("job_role"):
         queryset = queryset.filter(job_roles__contains=[job_role])
 
+    skills = list(params.get("skills", []))
+
+    # 기존 단일 skill 파라미터도 지원한다.
     if skill := params.get("skill"):
-        queryset = queryset.filter(posting_skills__skill__slug=skill)
+        skills.append(skill)
+
+    # 모든 기술을 포함하는 공고만 조회한다.
+    # EXISTS를 사용하여 JOIN에 의한 중복 행을 방지한다.
+    for slug in dict.fromkeys(skills):
+        queryset = queryset.filter(
+            Exists(
+                JobPostingSkill.objects.filter(
+                    job_posting_id=OuterRef("pk"),
+                    skill__slug=slug,
+                )
+            )
+        )
 
     return queryset
 
@@ -81,6 +117,7 @@ def order_job_postings(queryset, ordering="latest"):
 
     if ordering == "deadline":
         return queryset.order_by(
+            "is_always_open",
             F("deadline_at").asc(nulls_last=True),
             "-posted_at",
             "-id",
@@ -89,7 +126,7 @@ def order_job_postings(queryset, ordering="latest"):
     return queryset.order_by("-posted_at", "-id")
 
 
-def get_scrapped_job_postings(user):
+def get_scrapped_job_postings(user, ordering="-created_at"):
     """현재 사용자가 스크랩한 공고만 반환한다."""
 
     scraps = JobScrap.objects.filter(
@@ -97,7 +134,7 @@ def get_scrapped_job_postings(user):
         job_posting_id=OuterRef("pk"),
     )
 
-    return (
+    queryset = (
         get_job_postings(user, active_only=False)
         .filter(is_scrapped=True)
         .annotate(
@@ -105,5 +142,14 @@ def get_scrapped_job_postings(user):
             memo=Subquery(scraps.values("memo")[:1]),
             scrapped_at=Subquery(scraps.values("created_at")[:1]),
         )
-        .order_by("-scrapped_at", "-id")
     )
+
+    if ordering == "deadline_at":
+        return queryset.order_by(
+            "is_always_open",
+            F("deadline_at").asc(nulls_last=True),
+            "-scrapped_at",
+            "-id",
+        )
+
+    return queryset.order_by("-scrapped_at", "-id")

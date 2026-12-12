@@ -59,3 +59,20 @@ export function fetchClassMembers(classId) {
 export function updateClassMemberRole(classId, userId, role) {
   return client.patch(`/admin/classes/${classId}/members/${userId}/`, { role })
 }
+
+/** 공지 관리 목록. 반장은 모든 반 공지와 자기 반 공지, 루트는 전체 (classId로 반 고르기). */
+export function fetchAdminNotices({ isActive, classId, page }) {
+  return client.get('/admin/notices/', {
+    params: { isActive: isActive ?? undefined, classId: classId ?? undefined, page },
+  })
+}
+
+/** 공지 등록. classId는 루트만 쓰고, null이면 모든 반 공지. */
+export function createNotice({ classId, title, body, isPinned }) {
+  return client.post('/admin/notices/', { classId, title, body, isPinned })
+}
+
+/** 공지 수정 · 고정 · 내리기. 보낸 값만 바뀐다. */
+export function updateNotice(id, changes) {
+  return client.patch(`/admin/notices/${id}/`, changes)
+}

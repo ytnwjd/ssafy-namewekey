@@ -23,6 +23,26 @@ export const ORDERING_OPTIONS = [
   { label: '매칭 점수순', value: 'match' },
 ]
 
+export const DEFAULT_JOB_FILTERS = Object.freeze({
+  q: '',
+  location: '',
+  careerType: '',
+  jobRole: '',
+  skills: '',
+  isClosed: false,
+  ordering: 'latest',
+})
+
+export const CLOSED_OPTIONS = [
+  { label: '채용 중', value: false },
+  { label: '채용 마감', value: true },
+]
+
+export const SCRAP_ORDERING_OPTIONS = [
+  { label: '최근 스크랩순', value: '-created_at' },
+  { label: '마감일순', value: 'deadline_at' },
+]
+
 export function careerLabel(value) {
   return CAREER_OPTIONS.find((option) => option.value === value)?.label || value || '미기재'
 }
@@ -32,6 +52,10 @@ export function jobRoleLabel(value) {
 }
 
 export function deadlineLabel(job) {
+  if (job.isClosed === true) {
+    return '채용 마감'
+  }
+
   if (job.isAlwaysOpen) {
     return '상시 채용'
   }
@@ -40,7 +64,7 @@ export function deadlineLabel(job) {
     return '마감일 미정'
   }
 
-  if (new Date(job.deadlineAt).getTime() < Date.now()) {
+  if (typeof job.isClosed !== 'boolean' && new Date(job.deadlineAt).getTime() < Date.now()) {
     return '채용 마감'
   }
 

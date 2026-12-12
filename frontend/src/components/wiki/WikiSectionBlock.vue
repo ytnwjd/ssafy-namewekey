@@ -1,10 +1,11 @@
 <!-- 위키 섹션 하나. 본문은 Markdown으로 그리고, 숨긴 섹션은 본문 대신 안내를 보여 준다. -->
 <script setup>
-import { Lock, Pencil } from '@lucide/vue'
+import { History, Lock, Pencil } from '@lucide/vue'
 import { MdPreview } from 'md-editor-v3'
 import 'md-editor-v3/lib/preview.css'
 import Button from 'primevue/button'
 import { defineAsyncComponent } from 'vue'
+import { RouterLink } from 'vue-router'
 
 import { EDIT_SCOPE_LABEL, sectionAnchor } from '@/utils/wiki'
 
@@ -45,6 +46,16 @@ defineEmits(['edit', 'saved', 'cancel', 'refreshed'])
         <Lock :size="12" aria-hidden="true" />
         {{ EDIT_SCOPE_LABEL.owner }}
       </span>
+
+      <RouterLink
+        v-if="!isEditing"
+        class="history"
+        :to="{ name: 'wiki-history', params: { id: documentId }, query: { section: section.id } }"
+        :aria-label="`${section.heading} 편집 이력`"
+      >
+        <History :size="14" aria-hidden="true" />
+        이력
+      </RouterLink>
 
       <Button
         v-if="section.canEdit && !isEditing"
@@ -131,8 +142,21 @@ defineEmits(['edit', 'saved', 'cancel', 'refreshed'])
   font-size: 12px;
 }
 
-.edit {
+.history {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   margin-left: auto;
+  color: var(--color-text-sub);
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.history:hover {
+  color: var(--color-primary-strong);
+}
+
+.edit {
   gap: 4px;
 }
 

@@ -8,7 +8,6 @@ import {
 import { ACCESS, createAuthGuard } from '@/router/guard'
 import { useAuthStore } from '@/stores/auth'
 import { clearPageError, showPageError } from '@/utils/pageError'
-import { myWikiLocation } from '@/utils/wiki'
 import ErrorView from '@/views/error/ErrorView.vue'
 
 const SERVICE_NAME = '남의 WeKey'
@@ -17,19 +16,21 @@ const comingSoon = () => import('@/views/common/ComingSoonView.vue')
 const router = createRouter({
   history: createWebHistory(),
   routes: [
+    // 홈
     {
       path: '/',
       name: 'main',
       component: () => import('@/views/main/MainView.vue'),
       meta: { title: '홈' },
     },
+
+    // 위키: 구성원 목록 · 문서 · 편집 이력 · 버전 비교
     {
       path: '/wiki',
       name: 'wiki',
-      component: comingSoon,
+      // 반 구성원 위키 목록 (내 위키는 목록 위 버튼으로 간다)
+      component: () => import('@/views/wiki/WikiMemberListView.vue'),
       meta: { title: '위키' },
-      // 내 위키가 있으면 바로 연다. 루트처럼 위키가 없으면 위키 첫 화면을 보여 준다
-      beforeEnter: () => myWikiLocation(useAuthStore().user) ?? true,
     },
     {
       path: '/wiki/:id(\\d+)',
@@ -37,6 +38,44 @@ const router = createRouter({
       component: () => import('@/views/wiki/WikiDocumentView.vue'),
       meta: { title: '위키' },
     },
+    {
+      path: '/wiki/:id(\\d+)/history',
+      name: 'wiki-history',
+      component: () => import('@/views/wiki/WikiHistoryView.vue'),
+      meta: { title: '편집 이력' },
+    },
+    {
+      path: '/wiki/:id(\\d+)/compare',
+      name: 'wiki-compare',
+      component: () => import('@/views/wiki/WikiCompareView.vue'),
+      meta: { title: '버전 비교' },
+    },
+    {
+      path: '/posts',
+      name: 'posts',
+      component: () => import('@/views/posts/PostListView.vue'),
+      meta: { title: '자료 공유' },
+    },
+    {
+      path: '/posts/new',
+      name: 'post-new',
+      component: () => import('@/views/posts/PostEditorView.vue'),
+      meta: { title: '자료 올리기' },
+    },
+    {
+      path: '/posts/:id(\\d+)',
+      name: 'post-detail',
+      component: () => import('@/views/posts/PostDetailView.vue'),
+      meta: { title: '자료 공유' },
+    },
+    {
+      path: '/posts/:id(\\d+)/edit',
+      name: 'post-edit',
+      component: () => import('@/views/posts/PostEditorView.vue'),
+      meta: { title: '자료 고치기' },
+    },
+
+    // 아직 준비 중인 메뉴 (화면을 만들면 위로 옮긴다)
     { path: '/trends', name: 'trends', component: comingSoon, meta: { title: '트렌드' } },
     {
       path: '/jobs',
@@ -50,9 +89,22 @@ const router = createRouter({
       component: () => import('@/views/jobs/JobDetailView.vue'),
       meta: { title: '채용 공고 상세' },
     },
-    { path: '/posts', name: 'posts', component: comingSoon, meta: { title: '자료 공유' } },
-    { path: '/chat', name: 'chat', component: comingSoon, meta: { title: '채팅' } },
+    {
+      // 방을 바꿔도 화면을 다시 만들지 않도록 방 id는 선택 파라미터로 둔다
+      path: '/chat/:roomId(\\d+)?',
+      name: 'chat',
+      component: () => import('@/views/chat/ChatView.vue'),
+      meta: { title: '채팅' },
+    },
     { path: '/companies', name: 'companies', component: comingSoon, meta: { title: '기업 위키' } },
+
+    // 로그인 · 가입 (로그인 전) · 승인 대기 (승인 전)
+    {
+      path: '/mypage',
+      name: 'mypage',
+      component: () => import('@/views/mypage/MypageProfileView.vue'),
+      meta: { title: '마이페이지' },
+    },
     {
       path: '/login',
       name: 'login',
@@ -71,6 +123,8 @@ const router = createRouter({
       component: () => import('@/views/auth/PendingView.vue'),
       meta: { title: '가입 승인', access: ACCESS.UNAPPROVED },
     },
+
+    // 관리자: 반장 · 루트 (ACCESS.ADMIN) / 루트만 (ACCESS.ROOT)
     {
       path: '/admin/signup-requests',
       name: 'admin-signup-requests',
@@ -84,6 +138,12 @@ const router = createRouter({
       meta: { title: '금칙어 관리', access: ACCESS.ADMIN },
     },
     {
+      path: '/admin/notices',
+      name: 'admin-notices',
+      component: () => import('@/views/admin/NoticesView.vue'),
+      meta: { title: '공지 관리', access: ACCESS.ADMIN },
+    },
+    {
       path: '/admin/class-leaders',
       name: 'admin-class-leaders',
       component: () => import('@/views/admin/ClassLeadersView.vue'),
@@ -95,6 +155,8 @@ const router = createRouter({
       component: () => import('@/views/admin/FeedbackView.vue'),
       meta: { title: '피드백 관리', access: ACCESS.ROOT },
     },
+
+    // 없는 주소 (맨 마지막에 둬야 다른 경로를 가리지 않는다)
     {
       path: '/:pathMatch(.*)*',
       name: 'not-found',

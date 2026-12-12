@@ -56,8 +56,24 @@ const userInitial = computed(() => userName.value[1] ?? userName.value[0])
         size="small"
         @click="feedback.open({ category: 'idea' })"
       />
-      <span class="avatar" aria-hidden="true">{{ userInitial }}</span>
-      <span class="user-name">{{ userName }}</span>
+      <!-- 승인된 사용자는 이름을 눌러 마이페이지로 간다 -->
+      <RouterLink
+        v-if="auth.isApproved"
+        :to="{ name: 'mypage' }"
+        class="profile-link"
+        :class="{ 'is-active': isActiveMenu('/mypage', route.path) }"
+        aria-label="마이페이지"
+      >
+        <span class="avatar" aria-hidden="true">
+          <img v-if="auth.user.profileImage" :src="auth.user.profileImage" alt="" />
+          <template v-else>{{ userInitial }}</template>
+        </span>
+        <span class="user-name">{{ userName }}</span>
+      </RouterLink>
+      <template v-else>
+        <span class="avatar" aria-hidden="true">{{ userInitial }}</span>
+        <span class="user-name">{{ userName }}</span>
+      </template>
       <Button
         label="로그아웃"
         severity="secondary"
@@ -147,6 +163,27 @@ const userInitial = computed(() => userName.value[1] ?? userName.value[0])
   text-overflow: ellipsis;
 }
 
+.profile-link {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 6px 2px 2px;
+  border-radius: var(--radius-pill);
+  color: var(--color-text);
+  text-decoration: none;
+}
+
+.profile-link:hover,
+.profile-link.is-active {
+  color: var(--color-primary-strong);
+}
+
+.profile-link:focus-visible {
+  outline: 2px solid var(--color-primary-strong);
+  outline-offset: 2px;
+}
+
 .avatar {
   flex: none;
   display: flex;
@@ -155,8 +192,15 @@ const userInitial = computed(() => userName.value[1] ?? userName.value[0])
   width: 32px;
   height: 32px;
   border-radius: var(--radius-pill);
+  overflow: hidden;
   background: var(--color-surface-green);
   color: var(--color-primary-strong);
+}
+
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 /* 좁은 화면: 메뉴를 둘째 줄로 내리고 옆으로 넘긴다 */

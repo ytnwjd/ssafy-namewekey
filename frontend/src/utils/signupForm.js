@@ -78,7 +78,7 @@ export function toSignupRequest(form) {
   }
 }
 
-function firstMessage(value) {
+export function firstMessage(value) {
   if (typeof value === 'string') {
     return value
   }

@@ -7,9 +7,12 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.accounts.models import User
+from apps.accounts.serializers import ClassBriefSerializer
+from apps.common.permissions import MAX_BIGINT
 from apps.companies.models import Company
+from apps.profiles.images import ProfileImageField
 from apps.profiles.models import UserSkill
-from apps.wiki.models import WikiDocument, WikiSection
+from apps.wiki.models import WikiDocument, WikiRevision, WikiSection
 from apps.wiki.permissions import can_edit_section
 
 
@@ -31,6 +34,7 @@ class WikiSkillSerializer(serializers.Serializer):
 class WikiOwnerSerializer(serializers.ModelSerializer):
     """프로필 헤더. 희망 직군은 우선순위순, 기술은 경험 없음(0)을 빼고 숙련도 높은 순."""
 
+    profile_image = ProfileImageField()
     desired_roles = serializers.SerializerMethodField()
     skills = serializers.SerializerMethodField()
 
@@ -183,3 +187,180 @@ class WikiSectionUpdateSerializer(serializers.Serializer):
     edit_scope = serializers.ChoiceField(
         choices=[WikiSection.EditScope.OWNER, WikiSection.EditScope.CLASS], required=False
     )
+
+
+class WikiMemberEditorSerializer(serializers.Serializer):
+    """목록의 마지막 편집. 쿼리셋에서 annotate한 값으로 만든다."""
+
+    editor = WikiEditorSerializer(allow_null=True)
+    edited_at = serializers.DateTimeField()
+
+
+class WikiMemberSerializer(serializers.ModelSerializer):
+    """구성원 목록의 개인 위키 카드 하나.
+
+    owner는 조회 API의 프로필 헤더와 같은 모양이다.
+    last_edit.editor는 마지막 편집 이력을 쓴 사람 (탈퇴했으면 null).
+    """
+
+    owner = WikiOwnerSerializer()
+    last_edit = serializers.SerializerMethodField()
+
+    class Meta:
+        model = WikiDocument
+        fields = ["id", "title", "owner", "edit_count", "view_count", "is_hidden", "last_edit"]
+
+    def get_fields(self):
+        """class는 파이썬 예약어라 여기서 추가한다 (루트가 여러 반을 볼 때 구분용)."""
+        fields = super().get_fields()
+        fields["class"] = ClassBriefSerializer(source="classroom", read_only=True, allow_null=True)
+        return fields
+
+    @extend_schema_field(WikiMemberEditorSerializer)
+    def get_last_edit(self, document):
+        """마지막 편집 시각은 문서 수정 시각 (내용을 고칠 때만 바뀐다)."""
+        # 고친 사람이 탈퇴해 editor_id가 비었으면 editor는 null (화면에서 "탈퇴한 사용자")
+        editor = None
+        if document.last_editor_id is not None:
+            editor = {"id": document.last_editor_id, "name": document.last_editor_name}
+        return WikiMemberEditorSerializer({"editor": editor, "edited_at": document.updated_at}).data
+
+
+class WikiMemberParamsSerializer(serializers.Serializer):
+    """구성원 목록 검색 조건."""
+
+    q = serializers.CharField(required=False, allow_blank=True, max_length=50)
+    class_id = serializers.IntegerField(required=False, min_value=1, help_text="루트만")
+    page = serializers.IntegerField(required=False, min_value=1)
+    page_size = serializers.IntegerField(required=False, min_value=1, max_value=100)
+
+
+def _visible_heading(revision):
+    """숨긴 버전은 제목도 보내지 않는다 (숨긴 이유가 제목에 있을 수 있다)."""
+    return None if revision.is_hidden else revision.heading
+
+
+def _visible_summary(revision):
+    """편집 요약은 본문과 같은 기준으로 가린다. 요약에 숨긴 내용이 적혀 있을 수 있다."""
+    if revision.is_hidden or revision.section.is_hidden:
+        return None
+    return revision.summary
+
+
+class WikiRevisionSerializer(serializers.ModelSerializer):
+    """편집 이력 한 줄. 본문은 보내지 않는다 (비교 API에서 받는다).
+
+    previous_id는 같은 섹션의 바로 앞 버전 id (첫 버전이면 null). 쿼리셋에서 annotate한다.
+    """
+
+    section_heading = serializers.CharField(source="section.heading")
+    heading = serializers.SerializerMethodField()
+    summary = serializers.SerializerMethodField()
+    editor = WikiEditorSerializer(allow_null=True)
+    previous_id = serializers.IntegerField(allow_null=True)
+
+    class Meta:
+        model = WikiRevision
+        fields = [
+            "id",
+            "section_id",
+            "section_heading",
+            "version",
+            "heading",
+            "summary",
+            "editor",
+            "is_hidden",
+            "previous_id",
+            "created_at",
+        ]
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_heading(self, revision):
+        """그 버전의 섹션 제목. 숨긴 버전은 null."""
+        return _visible_heading(revision)
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_summary(self, revision):
+        """편집 요약. 숨긴 버전 · 숨긴 섹션의 버전은 null."""
+        return _visible_summary(revision)
+
+
+class WikiRevisionDetailSerializer(serializers.ModelSerializer):
+    """비교할 버전 하나. 숨긴 버전 · 숨긴 섹션의 버전은 본문 · 편집 요약이 null."""
+
+    heading = serializers.SerializerMethodField()
+    body = serializers.SerializerMethodField()
+    summary = serializers.SerializerMethodField()
+    editor = WikiEditorSerializer(allow_null=True)
+
+    class Meta:
+        model = WikiRevision
+        fields = [
+            "id",
+            "version",
+            "heading",
+            "body",
+            "summary",
+            "editor",
+            "is_hidden",
+            "created_at",
+        ]
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_heading(self, revision):
+        """숨긴 버전은 null."""
+        return _visible_heading(revision)
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_body(self, revision):
+        """숨긴 버전이거나 지금 섹션이 숨겨져 있으면 null (이력으로 숨긴 본문을 볼 수 없게)."""
+        if revision.is_hidden or revision.section.is_hidden:
+            return None
+        return revision.body
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_summary(self, revision):
+        """본문과 같은 기준으로 null."""
+        return _visible_summary(revision)
+
+
+class WikiCompareSectionSerializer(serializers.ModelSerializer):
+    """비교하는 섹션의 지금 상태."""
+
+    class Meta:
+        model = WikiSection
+        fields = ["id", "heading", "is_hidden"]
+
+
+class WikiCompareSerializer(serializers.Serializer):
+    """버전 비교 응답 {section, from, to}. diff는 화면에서 계산한다."""
+
+    section = WikiCompareSectionSerializer()
+    to = WikiRevisionDetailSerializer()
+
+    def get_fields(self):
+        """from은 예약어라 클래스 속성으로 못 쓰니 여기서 넣는다."""
+        fields = super().get_fields()
+        return {
+            "section": fields["section"],
+            "from": WikiRevisionDetailSerializer(),
+            "to": fields["to"],
+        }
+
+
+class WikiRevisionListParamsSerializer(serializers.Serializer):
+    """편집 이력 목록 조건. section_id를 주면 그 섹션 이력만."""
+
+    section_id = serializers.IntegerField(min_value=1, max_value=MAX_BIGINT, required=False)
+
+
+class WikiCompareParamsSerializer(serializers.Serializer):
+    """비교할 두 버전 (wiki_revision id)."""
+
+    to = serializers.IntegerField(min_value=1, max_value=MAX_BIGINT)
+
+    def get_fields(self):
+        """from은 예약어라 클래스 속성으로 못 쓰니 여기서 넣는다."""
+        fields = super().get_fields()
+        fields["from"] = serializers.IntegerField(min_value=1, max_value=MAX_BIGINT)
+        return fields

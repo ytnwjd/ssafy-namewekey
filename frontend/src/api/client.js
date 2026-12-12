@@ -47,7 +47,9 @@ function isPlain(value) {
   return prototype === Object.prototype || prototype === null
 }
 
-const toCamel = (value) => (isPlain(value) ? humps.camelizeKeys(value, convertSnakeKey) : value)
+/** 서버 응답(snake_case)을 화면 모양(camelCase)으로. WebSocket 메시지에도 쓴다. */
+export const toCamel = (value) =>
+  isPlain(value) ? humps.camelizeKeys(value, convertSnakeKey) : value
 
 // FormData · Blob · 문자열은 건드리지 않는다.
 const toSnake = (value) => (isPlain(value) ? humps.decamelizeKeys(value, convertCamelKey) : value)

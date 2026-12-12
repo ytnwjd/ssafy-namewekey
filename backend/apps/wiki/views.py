@@ -1,18 +1,29 @@
 """위키 API 뷰."""
 
-from django.db.models import F, Prefetch
-from drf_spectacular.utils import extend_schema
+from django.db.models import F, OuterRef, Prefetch, Q, Subquery
+from drf_spectacular.utils import OpenApiParameter, extend_schema
+from rest_framework import generics
 from rest_framework.exceptions import NotFound
+from rest_framework.generics import ListAPIView
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.common.permissions import MAX_BIGINT
+from apps.accounts.models import User
+from apps.common.exceptions import BusinessError
+from apps.common.pagination import CursorPagination
+from apps.common.permissions import MAX_BIGINT, ClassScopedMixin, is_root
 from apps.profiles.models import UserDesiredRole, UserSkill
 from apps.wiki.models import WikiDocument, WikiRevision
 from apps.wiki.permissions import can_view_document
 from apps.wiki.serializers import (
     WikiChildSectionSerializer,
+    WikiCompareParamsSerializer,
+    WikiCompareSerializer,
     WikiDocumentSerializer,
+    WikiMemberParamsSerializer,
+    WikiMemberSerializer,
+    WikiRevisionListParamsSerializer,
+    WikiRevisionSerializer,
     WikiSectionUpdateSerializer,
 )
 from apps.wiki.services import section_payload, update_section
@@ -31,6 +42,79 @@ def get_visible_document(user, pk, queryset=None):
     return document
 
 
+def owner_profile_prefetches():
+    """프로필 헤더(희망 직군 · 기술)를 한 번에 읽는 prefetch."""
+    return [
+        Prefetch(
+            "owner__desired_roles",
+            queryset=UserDesiredRole.objects.select_related("job_role"),
+        ),
+        Prefetch("owner__user_skills", queryset=UserSkill.objects.select_related("skill")),
+    ]
+
+
+def member_documents():
+    """목록에 나올 수 있는 개인 위키 (프로필 · 마지막 편집한 사람을 같이 읽는다)."""
+    # 문서마다 가장 최근 편집 이력 하나 (아래 Subquery에서 [:1]로 맨 앞만 쓴다)
+    latest = WikiRevision.objects.filter(document=OuterRef("pk")).order_by("-created_at", "-id")
+    return (
+        WikiDocument.objects.filter(
+            # 기업 위키는 빼고, 지금 활동 중인(승인 · 활성) 사람의 위키만
+            doc_type=WikiDocument.DocType.PERSONAL,
+            deleted_at__isnull=True,
+            owner__is_active=True,
+            owner__status=User.Status.APPROVED,
+        )
+        .select_related("owner", "classroom")
+        .prefetch_related(*owner_profile_prefetches())
+        # 마지막으로 고친 사람을 카드마다 따로 조회하지 않게 한 쿼리에 붙인다 (N+1 방지)
+        .annotate(
+            last_editor_id=Subquery(latest.values("editor_id")[:1]),
+            last_editor_name=Subquery(latest.values("editor__name")[:1]),
+        )
+    )
+
+
+@extend_schema(tags=["wiki"])
+class WikiMemberListView(ClassScopedMixin, ListAPIView):
+    """반 구성원의 개인 위키 목록. 최근 편집순.
+
+    - 같은 반 개인 위키만. 루트는 ?class_id=로 반을 고르고, 안 고르면 모든 반
+    - 숨긴 문서는 주인 · 루트에게만, 탈퇴(비활성) · 승인 전 사용자의 문서는 빼고
+    - ?q=로 이름 검색
+    """
+
+    serializer_class = WikiMemberSerializer
+    # ClassScopedMixin이 이 queryset을 사용자 반(루트는 ?class_id=)으로 거른다
+    queryset = member_documents()
+
+    @extend_schema(parameters=[WikiMemberParamsSerializer])
+    def get(self, request, *args, **kwargs):
+        """카드 목록 (page 기본 20개)."""
+        # 검색 조건을 먼저 검사해 잘못된 값은 400 VALIDATION_ERROR로 돌려준다
+        params = WikiMemberParamsSerializer(data=request.query_params)
+        params.is_valid(raise_exception=True)
+        self.params = params.validated_data
+        return super().get(request, *args, **kwargs)
+
+    def get_queryset(self):
+        """같은 반(ClassScopedMixin)의 볼 수 있는 개인 위키."""
+        documents = super().get_queryset()
+
+        user = self.request.user
+        # 숨긴 위키는 주인 본인과 루트만 목록에서 본다
+        if not is_root(user):
+            documents = documents.filter(Q(is_hidden=False) | Q(owner=user))
+
+        q = getattr(self, "params", {}).get("q", "").strip()
+        if q:
+            documents = documents.filter(owner__name__icontains=q)
+
+        # 최근 편집순: updated_at은 내용을 고칠 때만 바뀐다 (조회 수 증가는 update()라 안 바뀜)
+        # 같은 시각이면 나중에 만든 문서가 위로 (페이지가 넘어가도 순서가 흔들리지 않게)
+        return documents.order_by("-updated_at", "-id")
+
+
 @extend_schema(tags=["wiki"])
 class WikiDocumentDetailView(APIView):
     """위키 문서 조회. 볼 때마다 조회 수가 1 오른다."""
@@ -39,11 +123,7 @@ class WikiDocumentDetailView(APIView):
     def get(self, request, pk):
         """프로필 헤더(개인) · 기업 정보(기업)와 섹션 목록을 돌려준다."""
         queryset = WikiDocument.objects.select_related("owner", "company").prefetch_related(
-            Prefetch(
-                "owner__desired_roles",
-                queryset=UserDesiredRole.objects.select_related("job_role"),
-            ),
-            Prefetch("owner__user_skills", queryset=UserSkill.objects.select_related("skill")),
+            *owner_profile_prefetches()
         )
         document = get_visible_document(request.user, pk, queryset)
 
@@ -91,3 +171,98 @@ class WikiSectionDetailView(APIView):
 
         section = update_section(request.user, document, section_id, serializer.validated_data)
         return Response(section_payload(request.user, document, section))
+
+
+def visible_revisions(document):
+    """문서에서 이력으로 볼 수 있는 버전.
+
+    숨긴 상위 섹션의 하위 섹션은 문서 조회에서도 통째로 안 보이므로 이력에서도 뺀다.
+    (숨긴 섹션 자신의 이력은 보이되, 본문은 serializer가 null로 보낸다)
+    """
+    return (
+        WikiRevision.objects.filter(document=document)
+        .exclude(section__parent__is_hidden=True)
+        .select_related("section", "editor")
+    )
+
+
+class WikiRevisionPagination(CursorPagination):
+    """편집 이력. 최근 편집부터 30개씩."""
+
+    page_size = 30
+
+
+@extend_schema(
+    tags=["wiki"],
+    parameters=[OpenApiParameter("section_id", int, description="이 섹션의 이력만")],
+)
+class WikiRevisionListView(generics.ListAPIView):
+    """편집 이력 목록. 문서를 볼 수 있는 사람이면 누구나."""
+
+    serializer_class = WikiRevisionSerializer
+    pagination_class = WikiRevisionPagination
+
+    def get_queryset(self):
+        """문서 권한을 먼저 확인하고, 버전마다 같은 섹션의 바로 앞 버전 id를 붙인다."""
+        if getattr(self, "swagger_fake_view", False):
+            return WikiRevision.objects.none()
+
+        document = get_visible_document(self.request.user, self.kwargs["pk"])
+
+        params = WikiRevisionListParamsSerializer(data=self.request.query_params.dict())
+        params.is_valid(raise_exception=True)
+
+        # 권한만 바꾼 저장은 이력이 없어 version이 건너뛸 수 있다.
+        # 그래서 version - 1이 아니라 "더 작은 version 중 가장 큰 것"을 앞 버전으로 본다
+        previous = (
+            WikiRevision.objects.filter(
+                section_id=OuterRef("section_id"), version__lt=OuterRef("version")
+            )
+            .order_by("-version")
+            .values("id")[:1]
+        )
+        revisions = visible_revisions(document).annotate(previous_id=Subquery(previous))
+
+        section_id = params.validated_data.get("section_id")
+        if section_id is not None:
+            revisions = revisions.filter(section_id=section_id)
+
+        return revisions
+
+
+@extend_schema(tags=["wiki"])
+class WikiRevisionCompareView(APIView):
+    """같은 섹션의 두 버전 비교."""
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter("from", int, required=True, description="비교 기준 버전 id"),
+            OpenApiParameter("to", int, required=True, description="비교할 버전 id"),
+        ],
+        responses=WikiCompareSerializer,
+    )
+    def get(self, request, pk):
+        """두 버전의 제목 · 본문을 그대로 돌려준다. 이 문서의 버전이 아니면 404."""
+        document = get_visible_document(request.user, pk)
+
+        params = WikiCompareParamsSerializer(data=request.query_params.dict())
+        params.is_valid(raise_exception=True)
+        from_id, to_id = params.validated_data["from"], params.validated_data["to"]
+
+        found = {
+            revision.pk: revision
+            for revision in visible_revisions(document).filter(pk__in=[from_id, to_id])
+        }
+        if from_id not in found or to_id not in found:
+            raise NotFound()
+
+        old, new = found[from_id], found[to_id]
+
+        # 다른 섹션끼리는 diff가 의미가 없다
+        if old.section_id != new.section_id:
+            raise BusinessError(
+                "WIKI_COMPARE_INVALID", "같은 섹션의 버전끼리만 비교할 수 있어요.", 400
+            )
+
+        data = {"section": old.section, "from": old, "to": new}
+        return Response(WikiCompareSerializer(data).data)

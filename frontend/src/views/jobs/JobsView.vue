@@ -8,6 +8,7 @@ import { useToast } from 'primevue/usetoast'
 
 import { fetchJobRoles } from '@/api/profiles'
 import { useJobs, PAGE_SIZE } from '@/composables/useJobs'
+import { SCRAP_ORDERING_OPTIONS } from '@/utils/jobs'
 
 import JobTabs from '@/components/jobs/JobTabs.vue'
 import JobFilters from '@/components/jobs/JobFilters.vue'
@@ -37,11 +38,6 @@ const {
   saveMemo,
 } = useJobs()
 
-const scrapOrderingOptions = [
-  { label: '최근 스크랩순', value: '-created_at' },
-  { label: '마감일순', value: 'deadline_at' },
-]
-
 async function loadJobRoles() {
   try {
     jobRoles.value = await fetchJobRoles()
@@ -59,7 +55,8 @@ async function handleToggleScrap(job) {
   const wasScrapped = job.isScrapped
 
   try {
-    await toggleScrap(job)
+    const updated = await toggleScrap(job)
+    if (!updated) return
 
     toast.add({
       severity: 'success',
@@ -78,7 +75,8 @@ async function handleToggleScrap(job) {
 
 async function handleSaveMemo(jobId, memo) {
   try {
-    await saveMemo(jobId, memo)
+    const saved = await saveMemo(jobId, memo)
+    if (!saved) return
 
     toast.add({
       severity: 'success',
@@ -126,7 +124,7 @@ onMounted(() => {
       <Select
         v-if="activeTab === 'scraps'"
         :model-value="scrapOrdering"
-        :options="scrapOrderingOptions"
+        :options="SCRAP_ORDERING_OPTIONS"
         option-label="label"
         option-value="value"
         aria-label="스크랩 정렬 기준"

@@ -7,6 +7,7 @@ import {
   deleteJobScrap,
   updateJobScrapMemo,
 } from '@/api/jobs'
+import { DEFAULT_JOB_FILTERS } from '@/utils/jobs'
 
 export const PAGE_SIZE = 20
 
@@ -19,15 +20,7 @@ export function useJobs() {
   const isSubmitting = ref(false)
   const error = ref(null)
 
-  const filters = ref({
-    q: '',
-    location: '',
-    careerType: '',
-    jobRole: '',
-    skills: '',
-    isClosed: '',
-    ordering: '-posted_at',
-  })
+  const filters = ref({ ...DEFAULT_JOB_FILTERS })
 
   const scrapOrdering = ref('-created_at')
 
@@ -54,7 +47,8 @@ export function useJobs() {
     }
 
     if (activeTab.value === 'recommended') {
-      params.ordering = '-match_score'
+      params.ordering = 'match'
+      params.isClosed = false
     }
 
     return params
@@ -146,7 +140,7 @@ export function useJobs() {
   }
 
   async function toggleScrap(job) {
-    if (isSubmitting.value) return
+    if (isSubmitting.value) return false
 
     isSubmitting.value = true
 
@@ -158,19 +152,21 @@ export function useJobs() {
       }
 
       await loadJobs()
+      return true
     } finally {
       isSubmitting.value = false
     }
   }
 
   async function saveMemo(jobId, memo) {
-    if (isSubmitting.value) return
+    if (isSubmitting.value) return false
 
     isSubmitting.value = true
 
     try {
       await updateJobScrapMemo(jobId, memo)
       await loadJobs()
+      return true
     } finally {
       isSubmitting.value = false
     }
