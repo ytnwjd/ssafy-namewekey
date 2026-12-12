@@ -12,6 +12,17 @@ from apps.jobs.views import (
 
 urlpatterns = [
     path(
+        "jobs/recommended/",
+        JobRecommendationListView.as_view(),
+        name="job-recommended-list",
+    ),
+    path(
+        "users/me/scraps/",
+        JobScrapListView.as_view(),
+        name="my-job-scrap-list",
+    ),
+    # 기존 API 주소는 하위 호환성을 위해 유지한다.
+    path(
         "jobs/",
         JobPostingListView.as_view(),
         name="job-posting-list",

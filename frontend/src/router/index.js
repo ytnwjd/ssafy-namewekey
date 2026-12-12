@@ -77,7 +77,18 @@ const router = createRouter({
 
     // 아직 준비 중인 메뉴 (화면을 만들면 위로 옮긴다)
     { path: '/trends', name: 'trends', component: comingSoon, meta: { title: '트렌드' } },
-    { path: '/jobs', name: 'jobs', component: comingSoon, meta: { title: '채용' } },
+    {
+      path: '/jobs',
+      name: 'jobs',
+      component: () => import('@/views/jobs/JobsView.vue'),
+      meta: { title: '채용' },
+    },
+    {
+      path: '/jobs/:id(\\d+)',
+      name: 'job-detail',
+      component: () => import('@/views/jobs/JobDetailView.vue'),
+      meta: { title: '채용 공고 상세' },
+    },
     {
       // 방을 바꿔도 화면을 다시 만들지 않도록 방 id는 선택 파라미터로 둔다
       path: '/chat/:roomId(\\d+)?',
