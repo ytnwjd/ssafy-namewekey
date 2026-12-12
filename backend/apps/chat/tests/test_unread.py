@@ -146,7 +146,8 @@ def test_room_list_query_count_does_not_grow(
         client_for(me).get(ROOMS)
 
 
-@pytest.mark.django_db(transaction=True)
+# 다른 연결(스레드)이 데이터를 봐야 해서 실제로 커밋한다. 마이그레이션 시드는 끝나고 되살린다
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
 def test_concurrent_old_read_waits_and_does_not_move_back(me, friend, room):
     """두 읽음 요청이 동시에 오면 늦게 커밋되는 옛 id가 위치를 되돌리지 않는다.
 
