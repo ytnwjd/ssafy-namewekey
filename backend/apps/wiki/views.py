@@ -1,8 +1,8 @@
 """위키 API 뷰."""
 
-from django.db.models import F, OuterRef, Prefetch, Q, Subquery
+from django.db.models import Exists, F, OuterRef, Prefetch, Q, Subquery
 from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework import generics
+from rest_framework import generics, status
 from rest_framework.exceptions import NotFound
 from rest_framework.generics import ListAPIView
 from rest_framework.response import Response
@@ -14,7 +14,7 @@ from apps.common.pagination import CursorPagination
 from apps.common.permissions import MAX_BIGINT, ClassScopedMixin, is_root
 from apps.profiles.models import UserDesiredRole, UserSkill
 from apps.wiki.models import WikiDocument, WikiRevision
-from apps.wiki.permissions import can_view_document
+from apps.wiki.permissions import can_hide_revision, can_view_document
 from apps.wiki.serializers import (
     WikiChildSectionSerializer,
     WikiCompareParamsSerializer,
@@ -24,9 +24,18 @@ from apps.wiki.serializers import (
     WikiMemberSerializer,
     WikiRevisionListParamsSerializer,
     WikiRevisionSerializer,
+    WikiSectionCreateSerializer,
+    WikiSectionOrderSerializer,
     WikiSectionUpdateSerializer,
 )
-from apps.wiki.services import section_payload, update_section
+from apps.wiki.services import (
+    add_subsection,
+    delete_subsection,
+    hide_revision,
+    reorder_subsections,
+    section_payload,
+    update_section,
+)
 
 
 def get_visible_document(user, pk, queryset=None):
@@ -77,7 +86,7 @@ def member_documents():
 
 @extend_schema(tags=["wiki"])
 class WikiMemberListView(ClassScopedMixin, ListAPIView):
-    """반 구성원의 개인 위키 목록. 최근 편집순.
+    """반 구성원의 개인 위키 목록. 이름순.
 
     - 같은 반 개인 위키만. 루트는 ?class_id=로 반을 고르고, 안 고르면 모든 반
     - 숨긴 문서는 주인 · 루트에게만, 탈퇴(비활성) · 승인 전 사용자의 문서는 빼고
@@ -110,9 +119,9 @@ class WikiMemberListView(ClassScopedMixin, ListAPIView):
         if q:
             documents = documents.filter(owner__name__icontains=q)
 
-        # 최근 편집순: updated_at은 내용을 고칠 때만 바뀐다 (조회 수 증가는 update()라 안 바뀜)
-        # 같은 시각이면 나중에 만든 문서가 위로 (페이지가 넘어가도 순서가 흔들리지 않게)
-        return documents.order_by("-updated_at", "-id")
+        # 이름순 (12/13 결정: 편집할 때마다 카드 순서가 바뀌지 않게). 이름이 같으면 먼저 만든 문서가
+        # 위로 (페이지가 넘어가도 순서가 흔들리지 않게). 한글은 DB 정렬 규칙상 가나다순이 된다
+        return documents.order_by("owner__name", "id")
 
 
 @extend_schema(tags=["wiki"])
@@ -156,8 +165,46 @@ class WikiDocumentDetailView(APIView):
 
 
 @extend_schema(tags=["wiki"])
+class WikiSectionListView(APIView):
+    """하위 섹션 추가."""
+
+    @extend_schema(request=WikiSectionCreateSerializer, responses={201: WikiChildSectionSerializer})
+    def post(self, request, pk):
+        """취준 현황 아래에 하위 섹션을 추가한다. 개인 위키 주인만."""
+        document = get_visible_document(request.user, pk)
+
+        serializer = WikiSectionCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        section = add_subsection(request.user, document, serializer.validated_data)
+        return Response(
+            section_payload(request.user, document, section), status=status.HTTP_201_CREATED
+        )
+
+
+@extend_schema(tags=["wiki"])
+class WikiSectionOrderView(APIView):
+    """하위 섹션 순서 변경."""
+
+    @extend_schema(
+        request=WikiSectionOrderSerializer, responses=WikiChildSectionSerializer(many=True)
+    )
+    def put(self, request, pk):
+        """한 상위 섹션의 하위 섹션을 보낸 순서대로 놓는다. 바뀐 하위 섹션 목록을 돌려준다."""
+        document = get_visible_document(request.user, pk)
+
+        serializer = WikiSectionOrderSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        sections = reorder_subsections(
+            request.user, document, serializer.validated_data["section_ids"]
+        )
+        return Response([section_payload(request.user, document, item) for item in sections])
+
+
+@extend_schema(tags=["wiki"])
 class WikiSectionDetailView(APIView):
-    """위키 섹션 편집."""
+    """위키 섹션 편집 · 삭제."""
 
     @extend_schema(request=WikiSectionUpdateSerializer, responses=WikiChildSectionSerializer)
     def patch(self, request, pk, section_id):
@@ -172,6 +219,17 @@ class WikiSectionDetailView(APIView):
         section = update_section(request.user, document, section_id, serializer.validated_data)
         return Response(section_payload(request.user, document, section))
 
+    @extend_schema(responses={200: None})
+    def delete(self, request, pk, section_id):
+        """사용자가 추가한 섹션을 편집 이력과 함께 지운다. 개인 위키 주인만."""
+        document = get_visible_document(request.user, pk)
+        if section_id > MAX_BIGINT:
+            raise NotFound()
+
+        delete_subsection(request.user, document, section_id)
+        # 공통 renderer가 모든 응답에 본문을 붙인다 (204 대신 200 + data null)
+        return Response(None)
+
 
 def visible_revisions(document):
     """문서에서 이력으로 볼 수 있는 버전.
@@ -183,6 +241,28 @@ def visible_revisions(document):
         WikiRevision.objects.filter(document=document)
         .exclude(section__parent__is_hidden=True)
         .select_related("section", "editor")
+    )
+
+
+def revision_rows(document):
+    """이력 목록 한 줄에 필요한 값을 붙인 버전들.
+
+    - previous_id: 권한만 바꾼 저장은 이력이 없어 version이 건너뛸 수 있다.
+      그래서 version - 1이 아니라 "더 작은 version 중 가장 큰 것"을 앞 버전으로 본다
+    - is_latest: 같은 섹션에 더 큰 version이 없으면 최신 (최신 버전은 숨길 수 없다)
+    """
+    previous = (
+        WikiRevision.objects.filter(
+            section_id=OuterRef("section_id"), version__lt=OuterRef("version")
+        )
+        .order_by("-version")
+        .values("id")[:1]
+    )
+    newer = WikiRevision.objects.filter(
+        section_id=OuterRef("section_id"), version__gt=OuterRef("version")
+    )
+    return visible_revisions(document).annotate(
+        previous_id=Subquery(previous), is_latest=~Exists(newer)
     )
 
 
@@ -212,22 +292,40 @@ class WikiRevisionListView(generics.ListAPIView):
         params = WikiRevisionListParamsSerializer(data=self.request.query_params.dict())
         params.is_valid(raise_exception=True)
 
-        # 권한만 바꾼 저장은 이력이 없어 version이 건너뛸 수 있다.
-        # 그래서 version - 1이 아니라 "더 작은 version 중 가장 큰 것"을 앞 버전으로 본다
-        previous = (
-            WikiRevision.objects.filter(
-                section_id=OuterRef("section_id"), version__lt=OuterRef("version")
-            )
-            .order_by("-version")
-            .values("id")[:1]
-        )
-        revisions = visible_revisions(document).annotate(previous_id=Subquery(previous))
+        self.document = document
+        revisions = revision_rows(document)
 
         section_id = params.validated_data.get("section_id")
         if section_id is not None:
             revisions = revisions.filter(section_id=section_id)
 
         return revisions
+
+    def get_serializer_context(self):
+        """줄마다 숨기기 버튼을 보여 줄지 정하려고 숨길 권한을 한 번만 계산해 넘긴다."""
+        context = super().get_serializer_context()
+        document = getattr(self, "document", None)
+        context["can_hide"] = document is not None and can_hide_revision(
+            self.request.user, document
+        )
+        return context
+
+
+@extend_schema(tags=["wiki"])
+class WikiRevisionHideView(APIView):
+    """버전 숨김."""
+
+    @extend_schema(request=None, responses=WikiRevisionSerializer)
+    def post(self, request, pk, revision_id):
+        """버전 하나를 숨긴다. 숨긴 버전은 제목 · 본문 · 편집 요약이 가려진다."""
+        document = get_visible_document(request.user, pk)
+        if revision_id > MAX_BIGINT:
+            raise NotFound()
+
+        revision = hide_revision(request.user, document, revision_id)
+        row = revision_rows(document).get(pk=revision.pk)
+        context = {"can_hide": can_hide_revision(request.user, document)}
+        return Response(WikiRevisionSerializer(row, context=context).data)
 
 
 @extend_schema(tags=["wiki"])

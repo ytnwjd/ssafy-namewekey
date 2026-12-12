@@ -1,14 +1,19 @@
 """위키 문서를 만들고 고치는 함수."""
 
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Max
 from django.utils import timezone
 from rest_framework.exceptions import NotFound
 
 from apps.common.banned_words import check_banned_words
 from apps.common.exceptions import BusinessError
 from apps.wiki.models import WikiDocument, WikiRevision, WikiSection
-from apps.wiki.permissions import can_change_edit_scope, can_edit_section
+from apps.wiki.permissions import (
+    can_change_edit_scope,
+    can_edit_section,
+    can_hide_revision,
+    can_manage_sections,
+)
 from apps.wiki.serializers import WikiChildSectionSerializer
 
 # 개인 위키 기본 섹션 (template_key, 제목, 편집 권한). 템플릿 테이블 없이 코드에 둔다 (12/3 결정)
@@ -155,3 +160,181 @@ def section_payload(user, document, section):
     """응답 · 충돌 안내에 쓰는 섹션 모양 (조회 API의 하위 섹션 모양)."""
     context = {"user": user, "document": document}
     return WikiChildSectionSerializer(section, context=context).data
+
+
+# 하위 섹션은 취준 현황 아래에만 둔다 (기능 명세: AI 자소서 재료로 쓰려고 취준 내용을 구조화)
+SUBSECTION_PARENT_KEYS = (WikiSection.TemplateKey.JOB_STATUS,)
+# 한 상위 섹션 아래 하위 섹션 최대 개수 (문서가 끝없이 길어지지 않게)
+SUBSECTION_LIMIT = 20
+ADDED_SUMMARY = "하위 섹션 추가"
+
+
+def _lock_document(document):
+    """문서 행을 잠근다. 하위 섹션 추가 · 삭제 · 순서 변경이 한 번에 하나씩만 일어나게 한다."""
+    WikiDocument.objects.select_for_update().filter(pk=document.pk).first()
+
+
+def _check_manage(user, document):
+    if not can_manage_sections(user, document):
+        raise BusinessError(SECTION_FORBIDDEN, "하위 섹션은 문서 주인만 바꿀 수 있어요.", 403)
+
+
+def _touch_document(document):
+    """편집 수 +1, 최근 편집 시각 갱신 (구성원 목록의 최근 편집순)."""
+    WikiDocument.objects.filter(pk=document.pk).update(
+        edit_count=F("edit_count") + 1, updated_at=timezone.now()
+    )
+
+
+@transaction.atomic
+def add_subsection(user, document, data):
+    """취준 현황 아래에 하위 섹션을 추가한다. 만든 섹션을 돌려준다.
+
+    - 개인 위키 주인만. 편집 권한은 상위 섹션 것으로 시작한다.
+    - 맨 뒤에 붙고, 편집 이력 version 1을 남긴다. 금칙어가 있으면 400.
+    """
+    _check_manage(user, document)
+    _lock_document(document)
+
+    parent = document.sections.filter(pk=data["parent_id"], parent__isnull=True).first()
+    if parent is None:
+        raise NotFound()
+    if parent.template_key not in SUBSECTION_PARENT_KEYS:
+        raise BusinessError(
+            "WIKI_SECTION_INVALID", "하위 섹션은 취준 현황 아래에만 추가할 수 있어요.", 400
+        )
+    if parent.is_hidden:
+        raise BusinessError(SECTION_FORBIDDEN, "숨긴 섹션에는 하위 섹션을 추가할 수 없어요.", 403)
+
+    children = parent.children.all()
+    if children.count() >= SUBSECTION_LIMIT:
+        raise BusinessError(
+            "WIKI_SUBSECTION_LIMIT",
+            f"하위 섹션은 {SUBSECTION_LIMIT}개까지 만들 수 있어요.",
+            400,
+        )
+
+    heading = data["heading"].strip()
+    summary = data.get("summary", "").strip()
+    check_banned_words(heading, data["body"], summary, classroom_id=user.classroom_id)
+
+    last_order = children.aggregate(last=Max("sort_order"))["last"]
+    section = WikiSection.objects.create(
+        document=document,
+        parent=parent,
+        heading=heading,
+        body=data["body"],
+        sort_order=0 if last_order is None else last_order + 1,
+        edit_scope=parent.edit_scope,
+        last_edited_by=user,
+    )
+    WikiRevision.objects.create(
+        section=section,
+        document=document,
+        version=section.version,
+        heading=section.heading,
+        body=section.body,
+        editor=user,
+        summary=summary or ADDED_SUMMARY,
+    )
+    _touch_document(document)
+    return section
+
+
+@transaction.atomic
+def delete_subsection(user, document, section_id):
+    """사용자가 추가한 섹션을 편집 이력과 함께 지운다.
+
+    기본 섹션(template_key가 있음)과 관리자가 숨긴 섹션 · 그 아래 섹션은 지울 수 없다.
+    """
+    _check_manage(user, document)
+    _lock_document(document)
+
+    section = document.sections.select_related("parent").filter(pk=section_id).first()
+    if section is None:
+        raise NotFound()
+    if section.template_key:
+        raise BusinessError("WIKI_SECTION_UNDELETABLE", "기본 섹션은 지울 수 없어요.", 400)
+    # 관리자가 숨긴 내용을 주인이 지워 없애지 못하게 한다
+    if section.is_hidden or (section.parent is not None and section.parent.is_hidden):
+        raise BusinessError(SECTION_FORBIDDEN, "숨긴 섹션은 지울 수 없어요.", 403)
+
+    # 편집 이력은 cascade로 같이 지워진다
+    section.delete()
+
+
+@transaction.atomic
+def reorder_subsections(user, document, section_ids):
+    """한 상위 섹션 아래 하위 섹션의 순서를 바꾼다. 바뀐 하위 섹션 목록을 돌려준다.
+
+    section_ids는 그 상위 섹션의 하위 섹션 전부여야 한다. 그사이 추가 · 삭제돼 목록이
+    다르면 400 WIKI_SECTION_ORDER_INVALID (화면은 다시 불러온다).
+    기본 섹션의 순서는 바꾸지 않는다.
+    """
+    _check_manage(user, document)
+    _lock_document(document)
+
+    invalid = BusinessError(
+        "WIKI_SECTION_ORDER_INVALID",
+        "하위 섹션 목록이 바뀌었어요. 새로고침한 뒤 다시 시도해 주세요.",
+        400,
+    )
+    sections = list(document.sections.select_related("parent").filter(pk__in=section_ids))
+    parent_ids = {section.parent_id for section in sections}
+    if len(sections) != len(section_ids) or len(parent_ids) != 1 or None in parent_ids:
+        raise invalid
+
+    parent = sections[0].parent
+    if parent.is_hidden:
+        raise BusinessError(SECTION_FORBIDDEN, "숨긴 섹션은 바꿀 수 없어요.", 403)
+    if set(parent.children.values_list("pk", flat=True)) != set(section_ids):
+        raise invalid
+
+    by_id = {section.pk: section for section in sections}
+    ordered = [by_id[section_id] for section_id in section_ids]
+    for sort_order, section in enumerate(ordered):
+        section.sort_order = sort_order
+    # 순서는 내용이 아니라 version · 편집 이력을 바꾸지 않는다
+    WikiSection.objects.bulk_update(ordered, ["sort_order"])
+    return ordered
+
+
+@transaction.atomic
+def hide_revision(user, document, revision_id):
+    """편집 이력의 버전 하나를 숨긴다. 숨긴 버전을 돌려준다 (이미 숨겼으면 그대로).
+
+    - 개인 위키는 주인, 기업 위키는 루트.
+    - 섹션의 최신 버전은 지금 본문과 같아서 숨겨도 가려지지 않으니 409 WIKI_REVISION_LATEST.
+    - 숨긴 상위 섹션 아래 버전은 이력에서도 안 보이므로 404.
+    """
+    if not can_hide_revision(user, document):
+        raise BusinessError("WIKI_REVISION_FORBIDDEN", "버전을 숨길 권한이 없어요.", 403)
+
+    revision = (
+        WikiRevision.objects.filter(document=document, pk=revision_id)
+        .exclude(section__parent__is_hidden=True)
+        .first()
+    )
+    if revision is None:
+        raise NotFound()
+
+    # 섹션을 잠가 그사이 새 버전이 저장되는 것과 순서를 맞춘다 (update_section도 섹션을 잠근다)
+    WikiSection.objects.select_for_update().filter(pk=revision.section_id).first()
+    revision = WikiRevision.objects.select_for_update().get(pk=revision.pk)
+    if revision.is_hidden:
+        return revision
+
+    latest = WikiRevision.objects.filter(section_id=revision.section_id).aggregate(
+        latest=Max("version")
+    )["latest"]
+    if revision.version == latest:
+        raise BusinessError(
+            "WIKI_REVISION_LATEST",
+            "가장 최근 버전은 숨길 수 없어요. 섹션 내용을 고친 뒤 숨겨 주세요.",
+            409,
+        )
+
+    revision.is_hidden = True
+    revision.hidden_by = user
+    revision.save(update_fields=["is_hidden", "hidden_by"])
+    return revision

@@ -28,12 +28,16 @@ def other_classroom():
     return Classroom.objects.create(cohort=16, region="서울", class_number=1, name="16기 서울 1반")
 
 
-def make_member(name, classroom, **kwargs):
-    """승인된 사용자와 개인 위키."""
+def make_member(name, classroom, email=None, **kwargs):
+    """승인된 사용자와 개인 위키. 이름이 같은 사용자를 만들 때는 email을 따로 준다."""
     kwargs.setdefault("terms_agreed_at", timezone.now())
     kwargs.setdefault("status", User.Status.APPROVED)
     user = User.objects.create_user(
-        f"{name}@example.com", "wekey-test-1234", name=name, classroom=classroom, **kwargs
+        email or f"{name}@example.com",
+        "wekey-test-1234",
+        name=name,
+        classroom=classroom,
+        **kwargs,
     )
     create_personal_wiki(user)
     return user
@@ -66,13 +70,26 @@ def edit_tmi(editor, owner, body):
     )
 
 
-def test_lists_my_class_by_recent_edit(classroom, other_classroom):
+def test_lists_my_class_by_name(classroom, other_classroom):
     me = make_member("나", classroom)
     friend = make_member("친구", classroom)
+    make_member("가나", classroom)
     make_member("남", other_classroom)
+    # 편집해도 순서는 이름순 그대로다
     edit_tmi(me, friend, "친구 위키를 고쳤어요")
 
-    assert names(client_for(me).get(URL)) == ["친구", "나"]
+    assert names(client_for(me).get(URL)) == ["가나", "나", "친구"]
+
+
+def test_same_name_keeps_created_order(classroom):
+    me = make_member("나", classroom)
+    first = make_member("김민수", classroom, email="first@example.com")
+    second = make_member("김민수", classroom, email="second@example.com")
+    edit_tmi(me, first, "먼저 만든 사람 위키를 나중에 고침")
+
+    ids = [row["owner"]["id"] for row in client_for(me).get(URL).json()["data"]["results"]]
+
+    assert ids == [first.pk, second.pk, me.pk]
 
 
 def test_card_fields(classroom):
