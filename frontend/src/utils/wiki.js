@@ -196,7 +196,7 @@ export function compareLocation(documentId, revision) {
 
 /** 하위 섹션을 둘 수 있는 기본 섹션과 최대 개수 (서버와 같음). */
 export const SUBSECTION_PARENT_KEYS = ['job_status']
-export const SUBSECTION_LIMIT = 20
+export const SUBSECTION_LIMIT = 40
 
 /** 이 섹션 아래에 하위 섹션을 추가할 수 있는지. 개인 위키 주인 · 취준 현황 · 숨기지 않은 섹션. */
 export function canAddSubsection(section, isOwner) {
