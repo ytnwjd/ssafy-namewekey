@@ -34,7 +34,7 @@ defineProps({
   isBusy: { type: Boolean, default: false },
 })
 
-defineEmits(['edit', 'saved', 'cancel', 'refreshed', 'move', 'remove'])
+defineEmits(['edit', 'saved', 'cancel', 'refreshed', 'dirty', 'move', 'remove'])
 </script>
 
 <template>
@@ -122,6 +122,7 @@ defineEmits(['edit', 'saved', 'cancel', 'refreshed', 'move', 'remove'])
       @saved="$emit('saved', $event)"
       @cancel="$emit('cancel')"
       @refreshed="$emit('refreshed', $event)"
+      @dirty="$emit('dirty', $event)"
     />
     <p v-else-if="section.isHidden" class="notice">관리자가 숨긴 섹션이에요.</p>
     <p v-else-if="!section.body" class="notice">아직 내용이 없어요.</p>

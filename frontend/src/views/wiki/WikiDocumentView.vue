@@ -3,8 +3,8 @@
 import { History, Plus } from '@lucide/vue'
 import Button from 'primevue/button'
 import { useToast } from 'primevue/usetoast'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave, RouterLink, useRoute } from 'vue-router'
 
 import { deleteWikiSection, fetchWikiDocument, reorderWikiSections } from '@/api/wiki'
 import WikiProfileHeader from '@/components/wiki/WikiProfileHeader.vue'
@@ -33,6 +33,8 @@ const isLoading = ref(false)
 const error = ref(null)
 // 한 번에 한 섹션만 편집한다
 const editingId = ref(null)
+// 열린 편집기에 저장하지 않은 내용이 있는지 (없으면 다른 섹션으로 옮길 때 묻지 않는다)
+const isEditorDirty = ref(false)
 // 하위 섹션 추가 입력을 연 상위 섹션
 const addingParentId = ref(null)
 // 하위 섹션 순서 변경 · 삭제 요청 중 (겹쳐 보내지 않게)
@@ -90,6 +92,7 @@ function startEdit(sectionId) {
 
   if (
     isEditingOther &&
+    isEditorDirty.value &&
     !window.confirm('편집 중인 섹션이 있어요. 그만두고 이 섹션을 편집할까요?')
   ) {
     return
@@ -100,7 +103,22 @@ function startEdit(sectionId) {
 
 function stopEdit() {
   editingId.value = null
+  isEditorDirty.value = false
 }
+
+const LEAVE_MESSAGE = '저장하지 않은 내용이 있어요. 나갈까요?'
+
+// 다른 화면으로 가거나 새로고침 · 탭 닫기 때 쓰던 내용을 잃지 않게 묻는다
+onBeforeRouteLeave(() => !isEditorDirty.value || window.confirm(LEAVE_MESSAGE))
+
+function warnBeforeUnload(event) {
+  if (isEditorDirty.value) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+
+onMounted(() => window.addEventListener('beforeunload', warnBeforeUnload))
 
 /** 저장한 섹션으로 바꾸고, 내용이 바뀌었으면 마지막 수정 정보도 나로 바꾼다. */
 function handleSaved(saved) {
@@ -224,7 +242,10 @@ watch(
   { immediate: true },
 )
 
-onBeforeUnmount(() => controller?.abort())
+onBeforeUnmount(() => {
+  controller?.abort()
+  window.removeEventListener('beforeunload', warnBeforeUnload)
+})
 </script>
 
 <template>
@@ -279,6 +300,7 @@ onBeforeUnmount(() => controller?.abort())
           @saved="handleSaved"
           @cancel="stopEdit"
           @refreshed="handleRefreshed"
+          @dirty="isEditorDirty = $event"
         >
           <WikiSectionBlock
             v-for="(child, index) in section.children"
@@ -297,6 +319,7 @@ onBeforeUnmount(() => controller?.abort())
             @saved="handleSaved"
             @cancel="stopEdit"
             @refreshed="handleRefreshed"
+            @dirty="isEditorDirty = $event"
             @move="moveChild(section, index, $event)"
             @remove="removeChildSection(child)"
           />
