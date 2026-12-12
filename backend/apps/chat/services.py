@@ -7,6 +7,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from apps.accounts.models import Classroom
 from apps.chat.models import ChatMessage, ChatOutbox, ChatRoom, ChatRoomMember
 from apps.common.banned_words import check_banned_words
 from apps.common.exceptions import BusinessError
@@ -26,16 +27,34 @@ def default_room_name(classroom):
     return f"{classroom.name} 전체"[:50]
 
 
+def lock_classroom(classroom):
+    """반 행을 잠근다. 같은 반의 채팅방 만들기 · 고치기 · 반 전체방 확인이 한 번에 하나씩 일어난다.
+
+    잠그는 순서는 항상 반 → 채팅방이다.
+    """
+    Classroom.objects.select_for_update().filter(pk=classroom.pk).first()
+
+
+@transaction.atomic
 def ensure_default_room(classroom):
     """반 전체방을 돌려준다. 없으면 만든다.
 
-    두 명이 동시에 승인돼도 방이 하나만 생기도록 (반, 이름) unique에 맡긴다.
+    관리자가 이름을 바꿔도 다시 만들지 않도록 이름이 아니라 방 종류(all)로 찾는다.
+    두 명이 동시에 승인돼도 반 행을 잠가 방이 하나만 생긴다.
     """
-    room, _ = ChatRoom.objects.get_or_create(
-        classroom=classroom,
-        name=default_room_name(classroom),
-        defaults={"room_type": ChatRoom.RoomType.ALL, "is_default": True},
+    lock_classroom(classroom)
+    room = (
+        ChatRoom.objects.filter(classroom=classroom, room_type=ChatRoom.RoomType.ALL)
+        .order_by("id")
+        .first()
     )
+    if room is None:
+        room = ChatRoom.objects.create(
+            classroom=classroom,
+            name=default_room_name(classroom),
+            room_type=ChatRoom.RoomType.ALL,
+            is_default=True,
+        )
     return room
 
 
