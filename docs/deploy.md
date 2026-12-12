@@ -51,7 +51,8 @@ sudo bash scripts/server-setup.sh
 exit   # 다시 접속해야 docker 그룹이 적용된다
 ```
 
-`server-setup.sh`가 하는 일: 시간대(Asia/Seoul), Docker 설치, docker 그룹, swap 2GB, 인증서 폴더(`/etc/wekey/certs`).
+`server-setup.sh`가 하는 일: 시간대(Asia/Seoul), Docker 설치, docker 그룹, swap 2GB, 인증서 폴더(`/etc/wekey/certs`),
+배포 잠금 파일(`/var/lib/wekey/deploy.lock`). 중간에 실패해도 다시 실행하면 이어서 맞춘다 (swap 파일도 새로 만든다).
 
 인증서 넣기 (Cloudflare 화면 내용을 붙여 넣기). `echo "..." >` 처럼 명령에 키를 직접 쓰면 셸 기록
 (`~/.bash_history`)에 남으므로 편집기로 붙여 넣는다:
@@ -100,29 +101,37 @@ docker compose exec backend python manage.py createsuperuser   # 루트 계정
 관리자 화면에서 반(16기 대전 5반)을 만들고, 반 채팅방이 생겼는지 확인한다.
 팀원 가입 → 관리자 승인 흐름을 한 번 돌려 본다.
 
-운영 계정 규칙: 루트 계정은 공유하지 않고 사람마다 따로 만든다. 
+운영 계정 규칙: 루트 계정은 공유하지 않고 사람마다 따로 만든다.
 비밀번호는 다른 서비스와 겹치지 않는 값으로 하고 비밀번호 관리자에만 보관한다.
 
 ## 재배포
 
-`master`에 머지된 뒤 서버에서:
+`master`에 머지된 뒤 서버에서. **배포 폴더는 서버에 하나(`~/wekey`)만 쓴다.** compose 프로젝트 이름이 `wekey`로
+고정이라 다른 폴더에서 실행해도 같은 컨테이너 · DB를 건드리는데, `backups/`와 배포 기록은 폴더마다 따로 생기기 때문이다.
 
 ```bash
 cd ~/wekey && bash scripts/deploy.sh
 ```
 
-`deploy.sh` 순서: 사전 확인(.env · 인증서 · `BACKUP_KEEP`) → DB 백업(`backups/`, 최근 7개) → `git pull --ff-only` → 빌드 →
+`deploy.sh` 순서: 사전 확인(.env · 인증서 · `BACKUP_KEEP` · 커밋 안 된 변경) → DB 백업(`backups/`, 최근 7개) → `git pull --ff-only` → 빌드 →
 `up -d`(backend-init이 migrate · sync_skills · sync_companies · collectstatic) → `https` 응답 · DB 질의 확인 → 옛 이미지 정리.
 어느 단계든 실패하면 멈추고 로그를 보여 준다. 코드는 그대로 두고 다시 띄우기만 하려면 `--no-pull`.
 
-- **동시 실행 금지**: `.deploy.lock`을 잡은 배포 하나만 진행하고, 두 번째는 바로 멈춘다.
+- **동시 실행 금지**: 서버에 하나 있는 `/var/lib/wekey/deploy.lock`을 잡은 배포 하나만 진행하고, 두 번째는 바로
+  멈춘다. 폴더 · 계정이 달라도 같은 파일을 쓰고, DB 복원(`restore-db.sh`)도 같은 잠금을 쓴다.
+- **커밋 안 된 변경**: `git status`에 수정 · 새 파일이 있으면 멈춘다. 서버에서는 코드를 고치지 않는다.
 - **백업**: 임시 파일(`backups/.wekey-*.partial`)에 먼저 쓰고, gzip 검사와 덤프 끝 표시 검사를 통과해야
   `wekey-<시각>-<커밋>.sql.gz`로 이름을 바꾼다. 실패하면 임시 파일은 지운다. 폴더는 `700`, 파일은 `600`.
-- **`BACKUP_KEEP`**(남길 백업 개수, 기본 7)은 1 이상의 정수만 받는다. 0이나 음수면 백업 전에 멈춘다.
+- **`BACKUP_KEEP`**(남길 백업 개수, 기본 7)은 1~999 사이의 정수만 받는다. 아니면 백업 전에 멈춘다.
+  서버 백업으로 되돌릴 수 있는 범위는 **최근 `BACKUP_KEEP`번의 배포**까지다 (아래 롤백).
+- **설정 값**: 인증서 폴더 · 도메인은 `.env`를 직접 읽지 않고 `docker compose config` 결과에서 꺼낸다.
+  따옴표 · 주석 · `${변수}`를 compose와 똑같이 해석한 값이라 컨테이너가 받는 값과 어긋나지 않는다.
 - **배포 기록**: `backups/deploy-history.tsv`에 배포마다 `start` 줄(배포 전 커밋 · 배포 직전 백업)을 쓰고,
   끝까지 성공하면 `ok` 줄을 더한다. 롤백할 때 이 파일을 본다.
 - **상태 확인**: 관리자 로그인 화면은 DB가 끊겨도 200이 나와서, backend 컨테이너에서 `SELECT 1`과
   `migrate --check`를 따로 돌려 실제 DB 질의까지 확인한다.
+- **이미지 정리**: 이름이 없어진 옛 이미지 중 compose 라벨이 `wekey`인 것만 지운다. 같은 서버의 다른 이미지와
+  빌드 캐시는 건드리지 않는다.
 
 ## 배포 후 확인
 
@@ -145,7 +154,7 @@ docker compose exec backend python manage.py shell
 docker system df          # 디스크 확인
 ```
 
-백업은 VM 디스크(`backups/`)에만 있어서 VM이 사라지면 같이 사라진다. 
+백업은 VM 디스크(`backups/`)에만 있어서 VM이 사라지면 같이 사라진다.
 발표 전 · 큰 배포 전에는 내 컴퓨터로도 받아 둔다 (내 컴퓨터에서 실행):
 
 ```bash
@@ -154,38 +163,43 @@ gcloud compute scp <VM 이름>:~/wekey/backups/<파일>.sql.gz . --zone asia-nor
 
 ## DB 백업 되살리기
 
-**데이터가 있는 DB 위에 그대로 넣지 않는다.** 이미 있는 테이블과 부딪혀 오류가 나도 psql은 계속 진행하므로,
-섞인 상태가 남을 수 있다. 항상 **빈 DB를 새로 만든 뒤** 넣고, 오류가 하나라도 나면 멈추게 한다.
+`scripts/restore-db.sh`로 한다. **지금 DB는 지우지 않는다.** 별도 DB(`wekey_restore`)에 먼저 넣고 검증한 뒤,
+이름만 바꿔 전환한다. 지금 DB는 `wekey_before_<시각>`으로 남는다.
 
 ```bash
 cd ~/wekey
-F=backups/<되살릴 파일>.sql.gz
-
-# 0. 파일이 온전한지 확인 (gzip 검사 · 덤프 끝 표시)
-gzip -t "$F" && gzip -dc "$F" | tail -n 5 | grep "dump complete"
-
-# 1. DB를 쓰는 서비스를 멈춘다 (postgres만 남긴다)
-docker compose stop web backend
-
-# 2. 지금 DB를 지우고 빈 DB를 새로 만든다. 지금 상태가 필요하면 그 전에 deploy.sh로 백업해 둔다
-docker compose exec -T postgres sh -c \
-  'dropdb -U "$POSTGRES_USER" --if-exists "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
-
-# 3. 넣기: 오류가 나면 바로 멈추고(ON_ERROR_STOP) 전체를 되돌린다(--single-transaction)
-gunzip -c "$F" | docker compose exec -T postgres sh -c \
-  'psql -v ON_ERROR_STOP=1 --single-transaction -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
-echo "종료 코드: $?"   # 0이 아니면 실패. 2번부터 다시 한다
-
-# 4. 서비스를 다시 띄우고 확인한다
-docker compose start backend web
-docker compose exec backend python manage.py migrate --check   # 백업 시점 코드와 마이그레이션이 맞는지
-docker compose exec -T postgres sh -c \
-  'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select count(*) from app_user" -c "select max(id) from django_migrations"'
+bash scripts/restore-db.sh backups/<되살릴 파일>.sql.gz
 ```
 
-- 3번 종료 코드가 0이 아니면 DB가 비어 있거나 일부만 들어간 상태다. 서비스를 띄우지 말고 2번부터 다시 한다.
-- 4번 `migrate --check`가 실패하면 지금 코드가 백업보다 새 마이그레이션을 갖고 있다는 뜻이다. 롤백 중이면 코드도
-  백업 시점 커밋으로 돌린다 (아래 롤백). 사용자 수 같은 숫자는 백업 전에 화면에서 본 값과 비교한다.
+| 단계 | 하는 일 | 실패하면 |
+| --- | --- | --- |
+| 1. 파일 검사 | gzip 검사, 덤프 끝 표시 | 멈춤. 서비스 그대로 |
+| 2. 넣기 | 빈 `wekey_restore`에 `psql -v ON_ERROR_STOP=1 --single-transaction` (pipefail) | `wekey_restore`만 지우고 멈춤. 서비스 그대로 |
+| 3. 검증 | `django_migrations` · `app_user` 행 수를 보여 주고 `yes` 입력을 받는다 | 멈춤. 서비스 그대로 |
+| 4. 전환 | web · backend 멈춤 → 두 DB 이름 바꾸기를 한 트랜잭션으로 | 이름은 안 바뀜. 원래 DB로 서비스를 다시 시작 |
+| 5. 확인 | backend · web 시작, `SELECT 1`, `migrate --check` | 아래 "되살리기 취소" |
+
+- 3번에서 보여 주는 사용자 수 같은 숫자는 백업 전에 화면에서 본 값과 비교한 뒤 `yes`를 입력한다.
+- 5번 `migrate --check`가 "적용 안 된 마이그레이션"을 알리면, 지금 코드가 백업보다 새 마이그레이션을 갖고 있다는
+  뜻이다. 롤백 중이면 이어서 코드도 돌린다 (아래 롤백).
+
+### 되살리기 취소
+
+전환한 DB에 문제가 있으면 남겨 둔 이전 DB로 이름을 되돌린다.
+
+```bash
+docker compose stop web backend
+docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 --single-transaction -U "$POSTGRES_USER" -d postgres \
+  -c "ALTER DATABASE wekey RENAME TO wekey_failed" -c "ALTER DATABASE wekey_before_<시각> RENAME TO wekey"'
+docker compose start backend web
+```
+
+확인이 끝나면 남은 DB를 지워 디스크를 비운다 (지운 DB는 되돌릴 수 없다):
+
+```bash
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres -l'   # 이름 확인
+docker compose exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" wekey_before_<시각>'
+```
 
 ## 되돌리기 (롤백)
 
@@ -195,9 +209,13 @@ docker compose exec -T postgres sh -c \
 
 ```bash
 cd ~/wekey
-column -t -s $'\t' backups/deploy-history.tsv | tail -n 6
-# 문제가 생긴 배포의 start 줄에서 "배포 전 커밋"과 "배포 직전 백업"을 고른다
+bash scripts/restore-db.sh --list
+# 시각 · 배포 전 커밋 · 백업 파일이 남아 있는지(있음/없음) · 배포 직전 백업
 ```
+
+**되돌릴 수 있는 범위**: 백업은 최근 `BACKUP_KEEP`개(기본 7)만 남는다. 백업이 "없음"인 배포는 서버 백업으로
+되돌릴 수 없고, 내 컴퓨터에 받아 둔 사본이 있을 때만 그 파일을 `backups/`에 올려서 쓴다. 롤백을 시작하기 전에
+고른 줄이 "있음"인지 먼저 본다. 더 오래 남기려면 `BACKUP_KEEP=14 bash scripts/deploy.sh`처럼 늘린다.
 
 1. 마이그레이션이 없던 배포면 코드만 돌린다.
 
@@ -206,7 +224,7 @@ column -t -s $'\t' backups/deploy-history.tsv | tail -n 6
    bash scripts/deploy.sh --no-pull
    ```
 
-2. 마이그레이션이 있던 배포면 DB도 돌린다. 위의 "DB 백업 되살리기"로 **그 줄의 백업 파일**을 넣은 뒤 1번을 한다.
+2. 마이그레이션이 있던 배포면 DB를 먼저 돌린다. 위의 "DB 백업 되살리기"로 **그 줄의 백업 파일**을 넣은 뒤 1번을 한다.
    이때 `deploy.sh`가 만드는 새 백업은 되살린 상태의 백업이라 문제없다.
 
 - 원인을 고친 커밋이 `master`에 머지되면 `git switch master` 후 평소처럼 `deploy.sh`를 실행한다.
@@ -226,9 +244,14 @@ column -t -s $'\t' backups/deploy-history.tsv | tail -n 6
 
 ## 참고
 
+- 액세스 로그에서 `/ws/`와 http → https 리다이렉트 서버는 쿼리 없이 경로만 남긴다 (WebSocket 토큰).
+  다만 upstream 오류 때 nginx error log는 요청 줄을 쿼리째 남길 수 있다. 토큰을 쿼리 대신 다른 방식으로 넘기는
+  후속 작업에서 함께 정리한다.
 - 로컬에서 `docker compose up`은 여전히 http(80)만 쓴다 (`nginx/nginx.conf`). 운영만 `docker-compose.prod.yml`이
   `nginx/nginx-https.conf`로 바꿔 끼운다. 경로 규칙은 `nginx/snippets/`에서 같이 쓴다.
 - Cloudflare 뒤라 nginx 로그의 접속 IP는 Cloudflare IP다. 실제 IP는 `CF-Connecting-IP` 헤더에 있다.
+  nginx는 클라이언트가 보낸 `X-Forwarded-For`를 이어 붙이지 않고 `$remote_addr`(Cloudflare IP)로 덮어써서
+  backend에 넘긴다. 로그의 마지막 칸(`$http_x_forwarded_for`)은 클라이언트가 보낸 값 그대로라 참고만 한다.
   지금 백엔드는 접속 IP를 쓰는 기능이 없어 따로 설정하지 않았다. IP 기반 제한이나 로그가 필요해지면 nginx에
   `set_real_ip_from <Cloudflare 대역>` + `real_ip_header CF-Connecting-IP`를 넣는다. 이 헤더는 누구나 보낼 수 있으므로
   **Cloudflare 대역에서 온 요청일 때만** 믿도록 `set_real_ip_from`을 반드시 같이 쓴다.
