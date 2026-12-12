@@ -9,11 +9,12 @@ import { useToast } from 'primevue/usetoast'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
-import { deletePost, fetchPost, likePost, unlikePost } from '@/api/posts'
+import { deletePost, fetchPost } from '@/api/posts'
 import BaseBadge from '@/components/common/BaseBadge.vue'
 import BaseTag from '@/components/common/BaseTag.vue'
 import { formatDateTime } from '@/utils/date'
-import { authorName, canLikePost, categoryLabel, toggledLike } from '@/utils/posts'
+import { usePostLike } from '@/composables/usePostLike'
+import { authorName, canLikePost, categoryLabel } from '@/utils/posts'
 
 const route = useRoute()
 const router = useRouter()
@@ -24,7 +25,9 @@ const isLoading = ref(false)
 const error = ref(null)
 const isDeleteOpen = ref(false)
 const isDeleting = ref(false)
-const isLiking = ref(false)
+const { isLiking, toggleLike } = usePostLike({
+  onError: (failure) => toast.add({ severity: 'error', summary: failure.message, life: 5000 }),
+})
 
 let controller = null
 
@@ -48,29 +51,6 @@ async function load(id) {
     if (!signal.aborted) {
       isLoading.value = false
     }
-  }
-}
-
-// 응답을 기다리는 동안은 다시 누를 수 없다 (연타해도 요청이 하나씩만 간다)
-async function toggleLike() {
-  if (isLiking.value || !post.value) {
-    return
-  }
-
-  const target = post.value
-  const before = { isLiked: target.isLiked, likeCount: target.likeCount }
-  Object.assign(target, toggledLike(before))
-  isLiking.value = true
-
-  try {
-    const result = await (before.isLiked ? unlikePost(target.id) : likePost(target.id))
-    // 그사이 다른 사람이 누른 것까지 서버 개수로 맞춘다
-    Object.assign(target, { isLiked: result.liked, likeCount: result.likeCount })
-  } catch (failure) {
-    Object.assign(target, before)
-    toast.add({ severity: 'error', summary: failure.message, life: 5000 })
-  } finally {
-    isLiking.value = false
   }
 }
 
@@ -180,7 +160,7 @@ onBeforeUnmount(() => controller?.abort())
           :aria-pressed="post.isLiked"
           :aria-label="post.isLiked ? '좋아요 취소' : '좋아요'"
           :disabled="isLiking"
-          @click="toggleLike"
+          @click="toggleLike(post)"
         >
           <Heart :size="18" aria-hidden="true" :fill="post.isLiked ? 'currentColor' : 'none'" />
           <span>{{ post.likeCount }}</span>
