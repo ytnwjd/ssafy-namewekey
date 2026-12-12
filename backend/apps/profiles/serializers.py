@@ -10,7 +10,7 @@ from rest_framework import serializers
 from apps.accounts.models import User
 from apps.accounts.serializers import ClassBriefSerializer
 from apps.profiles.images import ProfileImageField, make_profile_image
-from apps.profiles.models import JobRole, Skill, UserDesiredRole
+from apps.profiles.models import JobRole, Skill, UserDesiredRole, UserSkill
 
 MAX_DESIRED_ROLES = 3
 GITHUB_HOSTS = {"github.com", "www.github.com"}
@@ -76,7 +76,7 @@ class MySkillSerializer(serializers.Serializer):
 
 
 class MyProfileSerializer(serializers.ModelSerializer):
-    """마이페이지 기본 정보. 이름 · 이메일 · 반 · 보유 기술은 여기서 바꾸지 않는다."""
+    """마이페이지 기본 정보 (이름 · 이메일 · 반은 못 바꾸고, 보유 기술은 /users/me/skills/)."""
 
     profile_image = ProfileImageField()
     desired_roles = serializers.SerializerMethodField()
@@ -116,6 +116,24 @@ class MyProfileSerializer(serializers.ModelSerializer):
             user.user_skills.all(), key=lambda item: (-item.level, item.skill.name.lower())
         )
         return MySkillSerializer(skills, many=True).data
+
+
+class MySkillCreateSerializer(serializers.Serializer):
+    """보유 기술 추가 요청."""
+
+    skill_slug = serializers.CharField(max_length=50)
+    level = serializers.ChoiceField(choices=UserSkill.Level.choices)
+
+    def validate_skill_slug(self, value):
+        """slug를 스킬로 바꾼다. 개념(concept)은 공고 매칭용이라 고를 수 없다 (가입과 같다)."""
+        skills = Skill.objects.exclude(category=Skill.Category.CONCEPT)
+        return find_by_slug(skills, [value], "기술")[0]
+
+
+class MySkillUpdateSerializer(serializers.Serializer):
+    """보유 기술 숙련도 변경 요청."""
+
+    level = serializers.ChoiceField(choices=UserSkill.Level.choices)
 
 
 class MyProfileUpdateSerializer(serializers.Serializer):
