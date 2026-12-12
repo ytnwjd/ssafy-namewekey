@@ -99,7 +99,8 @@ def test_card_fields(classroom):
     UserDesiredRole.objects.create(user=friend, job_role=role, priority=1)
     edit_tmi(me, friend, "고침")
 
-    row = client_for(me).get(URL).json()["data"]["results"][0]
+    rows = client_for(me).get(URL).json()["data"]["results"]
+    row = next(item for item in rows if item["owner"]["id"] == friend.pk)
     document = friend.wiki_documents.get()
 
     assert row["id"] == document.pk

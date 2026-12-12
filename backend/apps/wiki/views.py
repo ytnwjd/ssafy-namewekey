@@ -1,6 +1,7 @@
 """위키 API 뷰."""
 
 from django.db.models import Exists, F, OuterRef, Prefetch, Q, Subquery
+from django.db.models.functions import Collate
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import generics, status
 from rest_framework.exceptions import NotFound
@@ -120,8 +121,10 @@ class WikiMemberListView(ClassScopedMixin, ListAPIView):
             documents = documents.filter(owner__name__icontains=q)
 
         # 이름순 (12/13 결정: 편집할 때마다 카드 순서가 바뀌지 않게). 이름이 같으면 먼저 만든 문서가
-        # 위로 (페이지가 넘어가도 순서가 흔들리지 않게). 한글은 DB 정렬 규칙상 가나다순이 된다
-        return documents.order_by("owner__name", "id")
+        # 위로 (페이지가 넘어가도 순서가 흔들리지 않게)
+        # DB 기본 정렬 규칙(en_US 등)은 OS마다 한글 순서가 달라서 "C"(유니코드 순)로 고정한다.
+        # 한글 음절은 유니코드에 가나다순으로 놓여 있어 C 순서가 곧 가나다순이다
+        return documents.order_by(Collate("owner__name", "C"), "id")
 
 
 @extend_schema(tags=["wiki"])

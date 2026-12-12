@@ -1,4 +1,4 @@
-<!-- 위키 첫 화면. 같은 반 구성원의 개인 위키를 최근 편집순 카드로 보여 준다. 루트는 반을 고른다. -->
+<!-- 위키 첫 화면. 같은 반 구성원의 개인 위키를 이름순 카드로 보여 준다. 루트는 반을 고른다. -->
 <script setup>
 import { EyeOff, Search } from '@lucide/vue'
 import Button from 'primevue/button'
@@ -43,7 +43,7 @@ const myWiki = computed(() => myWikiLocation(auth.user))
 const intro = computed(() => {
   const scope = auth.isRoot ? '반 구성원' : `${auth.user?.class?.name ?? '우리 반'} 구성원`
 
-  return `${scope}의 개인 위키예요. 최근에 고친 위키가 위에 와요.`
+  return `${scope}의 개인 위키예요. 이름순으로 보여 줘요.`
 })
 
 let controller = null
