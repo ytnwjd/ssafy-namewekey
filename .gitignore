@@ -15,3 +15,4 @@ media/
 
 # 운영 서버 DB 백업 (scripts/deploy.sh)
 backups/
+.deploy.lock

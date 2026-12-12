@@ -6,6 +6,7 @@
 #
 # 순서: 사전 확인 → DB 백업 → git pull → 빌드 → 재시작(backend-init이 migrate 등 실행) → 상태 확인
 # 하나라도 실패하면 그 자리에서 멈춘다. 이미 떠 있던 컨테이너는 빌드가 실패하면 그대로 남는다.
+# 배포마다 "배포 전 커밋 · 배포 직전 백업"을 backups/deploy-history.tsv에 남긴다 (롤백 때 이 줄을 쓴다)
 
 # 명령 하나라도 실패하면 바로 멈춘다 (-e), 없는 변수는 오류 (-u), 파이프 중간 실패도 실패로 본다 (pipefail)
 set -euo pipefail
@@ -18,6 +19,9 @@ PULL=1
 # 어느 폴더에서 실행해도 레포 루트 기준으로 compose · git을 쓰도록 이동한다
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+
+# 이 스크립트가 만드는 파일(백업 · 기록 · lock)은 소유자만 읽고 쓴다 (폴더 700, 파일 600)
+umask 077
 
 # 운영 HTTPS 설정을 항상 겹쳐 쓴다 (.env의 COMPOSE_FILE과 같은 값)
 export COMPOSE_FILE="docker-compose.yml:docker-compose.prod.yml"
@@ -38,7 +42,19 @@ env_value() {
 log() { printf '\n==> %s\n' "$*"; }
 fail() { printf '\n배포 중단: %s\n' "$*" >&2; exit 1; }
 
+# 두 배포가 동시에 돌면 백업 · 빌드 · 재시작이 섞인다. 먼저 잡은 쪽만 진행하고 나머지는 바로 멈춘다
+# 잠금은 프로세스가 끝나면(실패 · Ctrl+C 포함) 자동으로 풀린다
+exec 9>"$ROOT/.deploy.lock"
+flock -n 9 || fail "다른 배포가 진행 중입니다. 끝난 뒤 다시 실행해 주세요."
+
+# 백업 중 실패하면 덜 만들어진 임시 파일을 지운다 (정상 백업 목록에 섞이지 않게)
+tmp_backup=""
+cleanup() { [[ -n "$tmp_backup" ]] && rm -f -- "$tmp_backup"; return 0; }
+trap cleanup EXIT
+
 log "1/6 사전 확인"
+# 0이나 음수면 아래 정리 단계가 기존 백업을 모두 지운다. 백업을 만들기 전에 먼저 막는다
+[[ "$BACKUP_KEEP" =~ ^[1-9][0-9]*$ ]] || fail "BACKUP_KEEP은 1 이상의 정수여야 합니다 (지금: $BACKUP_KEEP)."
 [[ -f .env ]] || fail ".env가 없습니다. cp .env.example .env 후 값을 채워 주세요."
 cert_dir="$(env_value CERT_DIR)"
 cert_dir="${cert_dir:-/etc/wekey/certs}"
@@ -58,24 +74,46 @@ compose config --quiet || fail "compose 설정 오류"
 
 log "2/6 DB 백업"
 mkdir -p backups
+# 예전에 만든 폴더 · 파일도 권한을 맞춘다
+chmod 700 backups
+find backups -maxdepth 1 -type f -exec chmod 600 {} +
+before_sha="$(git rev-parse HEAD)"
+backup="-"
 # 배포 중 migrate가 데이터를 바꾸므로, DB가 떠 있으면 배포 전에 먼저 덤프해 둔다
 if [[ -n "$(compose ps -q postgres 2>/dev/null)" ]]; then
-  file="backups/wekey-$(date +%Y%m%d-%H%M%S).sql.gz"
-  # 컨테이너 안의 POSTGRES_USER · POSTGRES_DB를 그대로 쓴다
-  compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"' | gzip > "$file"
+  file="backups/wekey-$(date +%Y%m%d-%H%M%S)-${before_sha:0:7}.sql.gz"
+  [[ ! -e "$file" ]] || fail "같은 이름의 백업이 이미 있습니다: $file"
+  # 먼저 임시 파일(.으로 시작해 백업 목록 wekey-*.sql.gz에 안 잡힘)에 쓰고, 검사를 다 통과하면 이름을 바꾼다
+  tmp_backup="$(mktemp backups/.wekey-XXXXXX.sql.gz.partial)"
+  # 컨테이너 안의 POSTGRES_USER · POSTGRES_DB를 그대로 쓴다. pipefail이라 pg_dump 실패도 잡힌다
+  compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"' | gzip > "$tmp_backup" \
+    || fail "pg_dump가 실패했습니다."
   # 압축 파일이 깨지지 않았고 덤프 끝 표시까지 들어 있는지 확인한다 (디스크 부족 등으로 잘린 백업 방지)
-  gzip -t "$file" || fail "백업 파일이 손상됐습니다: $file"
+  gzip -t "$tmp_backup" || fail "백업 파일이 손상됐습니다."
   # grep -q를 파이프 끝에 두면 pipefail에서 앞 명령이 SIGPIPE로 실패할 수 있어 입력으로 넘긴다
-  grep -q "PostgreSQL database dump complete" < <(gzip -dc "$file" | tail -n 5) \
-    || fail "백업이 끝까지 저장되지 않았습니다: $file"
+  grep -q "PostgreSQL database dump complete" < <(gzip -dc "$tmp_backup" | tail -n 5) \
+    || fail "백업이 끝까지 저장되지 않았습니다."
+  # 같은 파일 시스템 안의 mv는 한 번에 바뀌어, 최종 이름에는 검사를 통과한 파일만 생긴다
+  mv -n -- "$tmp_backup" "$file" || true
+  [[ ! -e "$tmp_backup" ]] || fail "백업 이름을 확정하지 못했습니다: $file"
+  tmp_backup=""
+  backup="$file"
   echo "백업: $file ($(du -h "$file" | cut -f1))"
-  
+
   # 오래된 백업은 최근 BACKUP_KEEP개만 남긴다
   # shellcheck disable=SC2012  # 파일 이름은 이 스크립트가 만든 날짜 형식뿐이다
   ls -1t backups/wekey-*.sql.gz | tail -n +"$((BACKUP_KEEP + 1))" | xargs -r rm --
 else
   echo "postgres가 아직 없어 건너뜀 (첫 배포)"
 fi
+
+# 롤백할 때 "이 배포 직전의 커밋 · 백업"을 바로 찾도록 남긴다. 최신 백업 파일을 고르면
+# 그 뒤에 다시 배포(--no-pull 포함)하며 만든 마이그레이션 이후 백업이 잡힐 수 있다
+history="backups/deploy-history.tsv"
+[[ -f "$history" ]] || printf '시각\t상태\t배포 전 커밋\t배포 직전 백업\t배포 커밋\n' > "$history"
+started_at="$(date '+%Y-%m-%d %H:%M:%S')"
+printf '%s\tstart\t%s\t%s\t-\n' "$started_at" "$before_sha" "$backup" >> "$history"
+echo "롤백 기준: 커밋 ${before_sha:0:7}, 백업 $backup"
 
 log "3/6 코드 받기 ($BRANCH)"
 if [[ $PULL -eq 1 ]]; then
@@ -102,7 +140,8 @@ compose up -d --remove-orphans || {
 
 log "6/6 상태 확인 (https://$domain)"
 ok=0
-# 2초 간격으로 최대 60초 기다린다. 관리자 로그인 화면이 200이면 nginx → backend → DB까지 살아 있다는 뜻
+# 2초 간격으로 최대 60초 기다린다. 관리자 로그인 화면이 200이면 nginx → backend까지 살아 있다는 뜻
+# (이 화면은 DB를 읽지 않아 DB가 끊겨도 200이 나온다. DB는 아래에서 따로 확인한다)
 for _ in $(seq 1 30); do
   # 서버 안에서 443으로 바로 확인. Origin 인증서는 Cloudflare 전용이라 -k로 검증을 건너뛴다
   code="$(curl -sk -o /dev/null -w '%{http_code}' --resolve "$domain:443:127.0.0.1" \
@@ -115,6 +154,17 @@ if [[ $ok -ne 1 ]]; then
   compose logs --tail=50 backend web
   fail "응답 확인 실패 (마지막 코드: ${code:-없음})"
 fi
+
+# Readiness: backend 컨테이너의 설정으로 실제 DB에 질의한다
+# - SELECT 1: DB 접속 · 인증이 되는지
+# - migrate --check: django_migrations를 읽어, 적용 안 된 마이그레이션이 있으면 실패
+compose exec -T backend python manage.py shell -c \
+  "from django.db import connection; connection.cursor().execute('SELECT 1')" \
+  || { compose logs --tail=50 backend; fail "DB 질의 실패"; }
+compose exec -T backend python manage.py migrate --check \
+  || fail "적용되지 않은 마이그레이션이 있습니다."
+
+printf '%s\tok\t%s\t%s\t%s\n' "$started_at" "$before_sha" "$backup" "$(git rev-parse HEAD)" >> "$history"
 
 # 새 이미지로 바뀐 뒤 남은 옛 이미지 정리
 docker image prune -f >/dev/null
