@@ -7,12 +7,16 @@
 # 순서: 사전 확인 → DB 백업 → git pull → 빌드 → 재시작(backend-init이 migrate 등 실행) → 상태 확인
 # 하나라도 실패하면 그 자리에서 멈춘다. 이미 떠 있던 컨테이너는 빌드가 실패하면 그대로 남는다.
 # 배포마다 "배포 전 커밋 · 배포 직전 백업"을 backups/deploy-history.tsv에 남긴다 (롤백 때 이 줄을 쓴다)
+# 배포는 서버의 한 폴더(~/wekey)에서만 한다. 폴더마다 backups/와 배포 기록이 따로 생기기 때문이다
 
 # 명령 하나라도 실패하면 바로 멈춘다 (-e), 없는 변수는 오류 (-u), 파이프 중간 실패도 실패로 본다 (pipefail)
 set -euo pipefail
 
 BRANCH="${DEPLOY_BRANCH:-master}"
 BACKUP_KEEP="${BACKUP_KEEP:-7}"
+# compose 프로젝트 이름이 wekey로 고정이라, 어느 폴더 · 어느 계정에서 실행해도 같은 컨테이너 · DB를 건드린다
+# 그래서 잠금은 폴더가 아니라 서버에 하나만 둔다 (server-setup.sh가 docker 그룹이 쓸 수 있게 만든다)
+LOCK_FILE="${DEPLOY_LOCK:-/var/lib/wekey/deploy.lock}"
 PULL=1
 [[ "${1:-}" == "--no-pull" ]] && PULL=0
 
@@ -27,16 +31,20 @@ umask 077
 export COMPOSE_FILE="docker-compose.yml:docker-compose.prod.yml"
 compose() { docker compose "$@"; }
 
-# .env에서 값 하나 읽기. 주석 줄은 무시하고, 같은 키가 여러 번이면 마지막 값을 쓴다
-# 앞뒤 공백과 감싼 따옴표('a' · "a")는 벗긴다. 비밀값은 이 함수로 읽어서 출력하지 않는다
-env_value() {
-  local v
-  v="$(grep -E "^[[:space:]]*$1[[:space:]]*=" .env | tail -n1 | cut -d= -f2- || true)"
-  v="${v#"${v%%[![:space:]]*}"}"
-  v="${v%"${v##*[![:space:]]}"}"
-  v="${v#[\"\']}"
-  v="${v%[\"\']}"
-  printf '%s' "$v"
+# compose가 .env를 해석한 최종 설정(JSON)에서 값을 꺼낸다. .env를 직접 읽으면 따옴표 · 주석 · ${변수}
+# 처리가 compose와 달라질 수 있어서, 컨테이너가 실제로 받을 값과 같은 값을 쓴다 (비밀값은 출력하지 않음)
+#   config_value env <서비스> <키>        : 서비스 환경 변수
+#   config_value mount <서비스> <컨테이너 경로> : 그 경로에 붙는 서버 폴더
+config_value() {
+  python3 -c '
+import json, sys
+kind, service, key = sys.argv[1:4]
+svc = json.load(sys.stdin)["services"][service]
+if kind == "env":
+    print((svc.get("environment") or {}).get(key) or "")
+else:
+    print(next((v["source"] for v in svc.get("volumes", []) if v.get("target") == key), ""))
+' "$@" <<<"$compose_json"
 }
 
 log() { printf '\n==> %s\n' "$*"; }
@@ -44,8 +52,10 @@ fail() { printf '\n배포 중단: %s\n' "$*" >&2; exit 1; }
 
 # 두 배포가 동시에 돌면 백업 · 빌드 · 재시작이 섞인다. 먼저 잡은 쪽만 진행하고 나머지는 바로 멈춘다
 # 잠금은 프로세스가 끝나면(실패 · Ctrl+C 포함) 자동으로 풀린다
-exec 9>"$ROOT/.deploy.lock"
-flock -n 9 || fail "다른 배포가 진행 중입니다. 끝난 뒤 다시 실행해 주세요."
+[[ -f "$LOCK_FILE" ]] || fail "$LOCK_FILE 이 없습니다. sudo bash scripts/server-setup.sh 를 한 번 실행해 주세요."
+# >>: 파일을 비우지 않고 연다 (다른 계정이 만든 잠금 파일도 그룹 쓰기 권한으로 연다)
+exec 9>>"$LOCK_FILE"
+flock -n 9 || fail "다른 배포나 DB 복원이 진행 중입니다. 끝난 뒤 다시 실행해 주세요."
 
 # 백업 중 실패하면 덜 만들어진 임시 파일을 지운다 (정상 백업 목록에 섞이지 않게)
 tmp_backup=""
@@ -53,11 +63,19 @@ cleanup() { [[ -n "$tmp_backup" ]] && rm -f -- "$tmp_backup"; return 0; }
 trap cleanup EXIT
 
 log "1/6 사전 확인"
-# 0이나 음수면 아래 정리 단계가 기존 백업을 모두 지운다. 백업을 만들기 전에 먼저 막는다
-[[ "$BACKUP_KEEP" =~ ^[1-9][0-9]*$ ]] || fail "BACKUP_KEEP은 1 이상의 정수여야 합니다 (지금: $BACKUP_KEEP)."
+# 0이나 음수면 아래 정리 단계가 기존 백업을 모두 지운다. 너무 큰 수는 셸 계산이 넘친다. 백업 전에 먼저 막는다
+[[ "$BACKUP_KEEP" =~ ^[1-9][0-9]{0,2}$ ]] || fail "BACKUP_KEEP은 1~999 사이의 정수여야 합니다 (지금: $BACKUP_KEEP)."
+# 커밋 안 된 수정 · 새 파일이 있으면 master와 다른 코드가 빌드된다. .env · backups/는 .gitignore라 안 잡힌다
+dirty="$(git status --porcelain)"
+[[ -z "$dirty" ]] || fail "커밋되지 않은 변경이 있습니다. 서버에서는 코드를 고치지 않습니다:
+$dirty"
 [[ -f .env ]] || fail ".env가 없습니다. cp .env.example .env 후 값을 채워 주세요."
-cert_dir="$(env_value CERT_DIR)"
-cert_dir="${cert_dir:-/etc/wekey/certs}"
+# 설정 JSON을 읽는 데 쓴다 (GCP Ubuntu 이미지에는 기본으로 들어 있다)
+command -v python3 >/dev/null || fail "python3가 없습니다. sudo apt-get install -y python3"
+# 빌드 전에 compose 파일 · .env 값이 제대로 합쳐지는지 먼저 확인한다
+compose_json="$(compose config --format json)" || fail "compose 설정 오류"
+cert_dir="$(config_value mount web /etc/nginx/certs)"
+[[ -n "$cert_dir" ]] || fail "web 서비스에 인증서 폴더가 마운트되지 않습니다 (docker-compose.prod.yml 확인)."
 # 인증서 폴더는 root만 읽을 수 있어서(700) sudo로 확인한다. -s: 파일이 있고 비어 있지 않음
 sudo test -s "$cert_dir/origin.pem" || fail "$cert_dir/origin.pem 이 없습니다."
 sudo test -s "$cert_dir/origin.key" || fail "$cert_dir/origin.key 가 없습니다."
@@ -67,10 +85,8 @@ key_mode="$(sudo stat -c '%a' "$cert_dir/origin.key")"
 [[ "$key_mode" =~ ^[0-7]00$ ]] || fail "origin.key 권한이 $key_mode 입니다. sudo chmod 600 $cert_dir/origin.key 후 다시 실행해 주세요."
 
 # ALLOWED_HOSTS의 첫 값을 서비스 도메인으로 보고 마지막 상태 확인에 쓴다
-domain="$(env_value ALLOWED_HOSTS | cut -d, -f1 | tr -d '[:space:]')"
+domain="$(config_value env backend ALLOWED_HOSTS | cut -d, -f1 | tr -d '[:space:]')"
 [[ -n "$domain" ]] || fail ".env의 ALLOWED_HOSTS가 비어 있습니다."
-# 빌드 전에 compose 파일 · .env 값이 제대로 합쳐지는지 먼저 확인한다
-compose config --quiet || fail "compose 설정 오류"
 
 log "2/6 DB 백업"
 mkdir -p backups
@@ -166,7 +182,8 @@ compose exec -T backend python manage.py migrate --check \
 
 printf '%s\tok\t%s\t%s\t%s\n' "$started_at" "$before_sha" "$backup" "$(git rev-parse HEAD)" >> "$history"
 
-# 새 이미지로 바뀐 뒤 남은 옛 이미지 정리
-docker image prune -f >/dev/null
+# 새 이미지로 바뀐 뒤 이름이 없어진 옛 wekey 이미지만 정리한다. compose가 빌드한 이미지에 붙이는
+# 프로젝트 라벨로 거른다 (같은 서버의 다른 프로젝트 · 데이터 파이프라인 이미지는 건드리지 않음)
+docker image prune -f --filter "label=com.docker.compose.project=wekey" >/dev/null
 
 printf '\n배포 완료: https://%s\n' "$domain"
