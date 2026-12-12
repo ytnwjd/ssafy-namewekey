@@ -58,8 +58,13 @@ def ensure_default_room(classroom):
     return room
 
 
+@transaction.atomic
 def join_default_rooms(user):
-    """승인된 사용자를 자기 반의 기본 방(반 전체방)에 넣는다. 반이 없으면(루트) 하지 않는다."""
+    """승인된 사용자를 자기 반의 기본 방(반 전체방)에 넣는다. 반이 없으면(루트) 하지 않는다.
+
+    ensure_default_room이 잠근 반 행을 끝까지 쥐고 있어서, 관리자가 기본 방을 만들거나 다시
+    여는 것과 겹쳐도 둘 중 하나가 끝난 뒤에 기본 방 목록을 읽는다 (새 기본 방을 놓치지 않는다).
+    """
     if user.classroom_id is None:
         return
 
