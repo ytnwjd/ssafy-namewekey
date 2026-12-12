@@ -111,9 +111,18 @@ docker compose exec backend python manage.py createsuperuser   # 루트 계정
 cd ~/wekey && bash scripts/deploy.sh
 ```
 
-`deploy.sh` 순서: 사전 확인(.env · 인증서) → DB 백업(`backups/`, 최근 7개) → `git pull --ff-only` → 빌드 →
-`up -d`(backend-init이 migrate · sync_skills · sync_companies · collectstatic) → `https` 응답 확인 → 옛 이미지 정리.
+`deploy.sh` 순서: 사전 확인(.env · 인증서 · `BACKUP_KEEP`) → DB 백업(`backups/`, 최근 7개) → `git pull --ff-only` → 빌드 →
+`up -d`(backend-init이 migrate · sync_skills · sync_companies · collectstatic) → `https` 응답 · DB 질의 확인 → 옛 이미지 정리.
 어느 단계든 실패하면 멈추고 로그를 보여 준다. 코드는 그대로 두고 다시 띄우기만 하려면 `--no-pull`.
+
+- **동시 실행 금지**: `.deploy.lock`을 잡은 배포 하나만 진행하고, 두 번째는 바로 멈춘다.
+- **백업**: 임시 파일(`backups/.wekey-*.partial`)에 먼저 쓰고, gzip 검사와 덤프 끝 표시 검사를 통과해야
+  `wekey-<시각>-<커밋>.sql.gz`로 이름을 바꾼다. 실패하면 임시 파일은 지운다. 폴더는 `700`, 파일은 `600`.
+- **`BACKUP_KEEP`**(남길 백업 개수, 기본 7)은 1 이상의 정수만 받는다. 0이나 음수면 백업 전에 멈춘다.
+- **배포 기록**: `backups/deploy-history.tsv`에 배포마다 `start` 줄(배포 전 커밋 · 배포 직전 백업)을 쓰고,
+  끝까지 성공하면 `ok` 줄을 더한다. 롤백할 때 이 파일을 본다.
+- **상태 확인**: 관리자 로그인 화면은 DB가 끊겨도 200이 나와서, backend 컨테이너에서 `SELECT 1`과
+  `migrate --check`를 따로 돌려 실제 DB 질의까지 확인한다.
 
 ## 배포 후 확인
 
@@ -143,25 +152,63 @@ docker system df          # 디스크 확인
 gcloud compute scp <VM 이름>:~/wekey/backups/<파일>.sql.gz . --zone asia-northeast3-a
 ```
 
-DB 백업 되살리기 (서비스를 멈추고 할 것):
+## DB 백업 되살리기
 
-```bash
-gunzip -c backups/<파일>.sql.gz | docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
-```
-
-## 되돌리기 (롤백)
-
-새 배포에서 문제가 생기면 이전 커밋으로 코드를 돌리고 다시 띄운다.
+**데이터가 있는 DB 위에 그대로 넣지 않는다.** 이미 있는 테이블과 부딪혀 오류가 나도 psql은 계속 진행하므로,
+섞인 상태가 남을 수 있다. 항상 **빈 DB를 새로 만든 뒤** 넣고, 오류가 하나라도 나면 멈추게 한다.
 
 ```bash
 cd ~/wekey
-git log --oneline -5                 # 되돌아갈 커밋 확인
-git switch --detach <이전 커밋>
-bash scripts/deploy.sh --no-pull     # 백업 → 빌드 → 재시작 (pull 없이)
+F=backups/<되살릴 파일>.sql.gz
+
+# 0. 파일이 온전한지 확인 (gzip 검사 · 덤프 끝 표시)
+gzip -t "$F" && gzip -dc "$F" | tail -n 5 | grep "dump complete"
+
+# 1. DB를 쓰는 서비스를 멈춘다 (postgres만 남긴다)
+docker compose stop web backend
+
+# 2. 지금 DB를 지우고 빈 DB를 새로 만든다. 지금 상태가 필요하면 그 전에 deploy.sh로 백업해 둔다
+docker compose exec -T postgres sh -c \
+  'dropdb -U "$POSTGRES_USER" --if-exists "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
+
+# 3. 넣기: 오류가 나면 바로 멈추고(ON_ERROR_STOP) 전체를 되돌린다(--single-transaction)
+gunzip -c "$F" | docker compose exec -T postgres sh -c \
+  'psql -v ON_ERROR_STOP=1 --single-transaction -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+echo "종료 코드: $?"   # 0이 아니면 실패. 2번부터 다시 한다
+
+# 4. 서비스를 다시 띄우고 확인한다
+docker compose start backend web
+docker compose exec backend python manage.py migrate --check   # 백업 시점 코드와 마이그레이션이 맞는지
+docker compose exec -T postgres sh -c \
+  'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select count(*) from app_user" -c "select max(id) from django_migrations"'
 ```
 
-- 새 배포에 DB 마이그레이션이 있었다면 코드만 돌리면 안 맞을 수 있다. 그때는 배포 직전 백업(`backups/`의
-  가장 최근 파일)을 위의 되살리기 명령으로 넣는다.
+- 3번 종료 코드가 0이 아니면 DB가 비어 있거나 일부만 들어간 상태다. 서비스를 띄우지 말고 2번부터 다시 한다.
+- 4번 `migrate --check`가 실패하면 지금 코드가 백업보다 새 마이그레이션을 갖고 있다는 뜻이다. 롤백 중이면 코드도
+  백업 시점 커밋으로 돌린다 (아래 롤백). 사용자 수 같은 숫자는 백업 전에 화면에서 본 값과 비교한다.
+
+## 되돌리기 (롤백)
+
+새 배포에서 문제가 생기면 **그 배포 직전 커밋과 직전 백업**으로 돌린다. 둘 다 `backups/deploy-history.tsv`의
+그 배포 `start` 줄에 있다. `backups/`의 가장 최근 파일을 고르지 않는다: 문제 배포 뒤에 다시 배포했다면
+(`--no-pull` 포함) 마이그레이션이 적용된 뒤의 백업이 가장 최근 파일이다.
+
+```bash
+cd ~/wekey
+column -t -s $'\t' backups/deploy-history.tsv | tail -n 6
+# 문제가 생긴 배포의 start 줄에서 "배포 전 커밋"과 "배포 직전 백업"을 고른다
+```
+
+1. 마이그레이션이 없던 배포면 코드만 돌린다.
+
+   ```bash
+   git switch --detach <배포 전 커밋>
+   bash scripts/deploy.sh --no-pull
+   ```
+
+2. 마이그레이션이 있던 배포면 DB도 돌린다. 위의 "DB 백업 되살리기"로 **그 줄의 백업 파일**을 넣은 뒤 1번을 한다.
+   이때 `deploy.sh`가 만드는 새 백업은 되살린 상태의 백업이라 문제없다.
+
 - 원인을 고친 커밋이 `master`에 머지되면 `git switch master` 후 평소처럼 `deploy.sh`를 실행한다.
 
 ## 문제 해결
