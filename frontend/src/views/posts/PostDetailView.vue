@@ -1,4 +1,4 @@
-<!-- 자료 상세. Markdown 본문 · 태그를 보여 주고, 작성자는 고치기, 작성자 · 관리자는 지우기를 할 수 있다. -->
+<!-- 자료 상세. Markdown 본문 · 태그를 보여 주고, 좋아요를 누를 수 있다. 작성자는 고치기, 작성자 · 관리자는 지우기를 할 수 있다. -->
 <script setup>
 import { ArrowLeft, Eye, Heart } from '@lucide/vue'
 import { MdPreview } from 'md-editor-v3'
@@ -9,11 +9,11 @@ import { useToast } from 'primevue/usetoast'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
-import { deletePost, fetchPost } from '@/api/posts'
+import { deletePost, fetchPost, likePost, unlikePost } from '@/api/posts'
 import BaseBadge from '@/components/common/BaseBadge.vue'
 import BaseTag from '@/components/common/BaseTag.vue'
 import { formatDateTime } from '@/utils/date'
-import { authorName, categoryLabel } from '@/utils/posts'
+import { authorName, canLikePost, categoryLabel, toggledLike } from '@/utils/posts'
 
 const route = useRoute()
 const router = useRouter()
@@ -24,6 +24,7 @@ const isLoading = ref(false)
 const error = ref(null)
 const isDeleteOpen = ref(false)
 const isDeleting = ref(false)
+const isLiking = ref(false)
 
 let controller = null
 
@@ -47,6 +48,29 @@ async function load(id) {
     if (!signal.aborted) {
       isLoading.value = false
     }
+  }
+}
+
+// 응답을 기다리는 동안은 다시 누를 수 없다 (연타해도 요청이 하나씩만 간다)
+async function toggleLike() {
+  if (isLiking.value || !post.value) {
+    return
+  }
+
+  const target = post.value
+  const before = { isLiked: target.isLiked, likeCount: target.likeCount }
+  Object.assign(target, toggledLike(before))
+  isLiking.value = true
+
+  try {
+    const result = await (before.isLiked ? unlikePost(target.id) : likePost(target.id))
+    // 그사이 다른 사람이 누른 것까지 서버 개수로 맞춘다
+    Object.assign(target, { isLiked: result.liked, likeCount: result.likeCount })
+  } catch (failure) {
+    Object.assign(target, before)
+    toast.add({ severity: 'error', summary: failure.message, life: 5000 })
+  } finally {
+    isLiking.value = false
   }
 }
 
@@ -147,6 +171,22 @@ onBeforeUnmount(() => controller?.abort())
         no-img-zoom-in
       />
 
+      <div v-if="canLikePost(post)" class="like-row">
+        <Button
+          :class="['like', { liked: post.isLiked }]"
+          severity="secondary"
+          outlined
+          rounded
+          :aria-pressed="post.isLiked"
+          :aria-label="post.isLiked ? '좋아요 취소' : '좋아요'"
+          :disabled="isLiking"
+          @click="toggleLike"
+        >
+          <Heart :size="18" aria-hidden="true" :fill="post.isLiked ? 'currentColor' : 'none'" />
+          <span>{{ post.likeCount }}</span>
+        </Button>
+      </div>
+
       <footer v-if="post.tags.length" class="tags">
         <BaseTag
           v-for="tag in post.tags"
@@ -181,6 +221,21 @@ onBeforeUnmount(() => controller?.abort())
 </template>
 
 <style scoped>
+.like-row {
+  display: flex;
+  justify-content: center;
+}
+
+.like {
+  gap: 6px;
+  min-width: 88px;
+}
+
+.like.liked {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+
 .page {
   display: flex;
   flex-direction: column;

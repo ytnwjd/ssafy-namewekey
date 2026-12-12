@@ -153,3 +153,13 @@ export function toPostPatch(draft, original, status, currentStatus) {
 export function isPostDraftDirty(draft, original) {
   return JSON.stringify(draft) !== JSON.stringify(original)
 }
+
+/** 좋아요를 누를 수 있는 글인지 (게시된 글만. 임시 저장 · 숨긴 글은 서버도 404) */
+export function canLikePost(post) {
+  return post.status === 'published' && !post.isHidden
+}
+
+/** 좋아요 버튼을 눌렀을 때 응답 전에 먼저 보여 줄 상태 */
+export function toggledLike({ isLiked, likeCount }) {
+  return { isLiked: !isLiked, likeCount: Math.max(0, likeCount + (isLiked ? -1 : 1)) }
+}

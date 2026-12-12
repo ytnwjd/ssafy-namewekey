@@ -24,3 +24,13 @@ export function updatePost(id, payload) {
 export function deletePost(id) {
   return client.delete(`/posts/${id}/`)
 }
+
+/** 좋아요 누르기. 이미 눌렀으면 그대로. data: liked · like_count */
+export function likePost(id) {
+  return client.post(`/posts/${id}/like/`)
+}
+
+/** 좋아요 취소. 누른 적 없으면 그대로. data: liked · like_count */
+export function unlikePost(id) {
+  return client.delete(`/posts/${id}/like/`)
+}
