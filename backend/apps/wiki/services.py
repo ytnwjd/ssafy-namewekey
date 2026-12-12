@@ -79,7 +79,8 @@ SECTION_FORBIDDEN = "WIKI_SECTION_FORBIDDEN"
 def update_section(user, document, section_id, data):
     """섹션을 고친다. 고친 섹션을 돌려준다.
 
-    - 섹션 행을 잠가서 같은 version으로 두 명이 저장해도 한 명만 성공한다.
+    - 문서 → 섹션 순서로 잠가서 같은 version으로 두 명이 저장해도 한 명만 성공한다.
+      하위 섹션 추가 · 삭제 · 순서 변경도 같은 순서로 잠가 서로 교착되지 않는다.
     - 숨긴 섹션과 숨긴 상위 섹션 아래의 하위 섹션은 고칠 수 없다.
     - 제목 · 본문이 바뀌면 version+1, 편집 이력 저장, 문서 edit_count+1.
     - 제목 · 본문 · 편집 요약에 금칙어가 있으면 400 BANNED_WORD_INCLUDED (문서 주인의 반 기준).
@@ -87,6 +88,9 @@ def update_section(user, document, section_id, data):
       편집 이력 · edit_count는 남기지 않아 이력의 version은 건너뛸 수 있다.
     - 아무것도 안 바뀌면 저장하지 않는다.
     """
+    # 섹션보다 문서를 먼저 잠근다. 섹션만 잠그고 나중에 문서(edit_count)를 고치면, 문서를 먼저
+    # 잠그는 구조 변경과 서로를 기다리는 교착이 생긴다 (tests/test_concurrency.py)
+    _lock_document(document)
     section = (
         WikiSection.objects.select_for_update().filter(document=document, pk=section_id).first()
     )
@@ -170,7 +174,10 @@ ADDED_SUMMARY = "하위 섹션 추가"
 
 
 def _lock_document(document):
-    """문서 행을 잠근다. 하위 섹션 추가 · 삭제 · 순서 변경이 한 번에 하나씩만 일어나게 한다."""
+    """문서 행을 잠근다. 섹션 편집과 하위 섹션 추가 · 삭제 · 순서 변경이 한 번에 하나씩 일어난다.
+
+    잠그는 순서는 항상 문서 → 섹션 → 편집 이력이다.
+    """
     WikiDocument.objects.select_for_update().filter(pk=document.pk).first()
 
 
