@@ -5,7 +5,8 @@
             chat.error {code, message, details, client_id} (보낸 사람만)
 
 권한은 연결할 때와 메시지를 보낼 때마다 확인한다. 연결 중에 비활성 · 승인 취소 ·
-방에서 빠짐이 생기면 다음 전송에서 연결을 닫는다.
+방에서 빠짐이 생기면 signals.py가 사용자 그룹으로 다시 확인하라고 알려서, 받기만 하는
+연결도 바로 닫는다.
 """
 
 from urllib.parse import parse_qs
@@ -32,6 +33,11 @@ CLIENT_ID_MAX = 64
 def room_group(room_id):
     """같은 방 연결을 묶는 channel layer 그룹 이름."""
     return f"chat_room_{room_id}"
+
+
+def user_group(user_id):
+    """한 사용자의 모든 채팅 연결을 묶는 그룹 이름. 권한이 바뀌면 여기로 알린다."""
+    return f"chat_user_{user_id}"
 
 
 def user_from_token(token):
@@ -66,6 +72,7 @@ class ChatConsumer(JsonWebsocketConsumer):
 
     room = None
     group = None
+    user_group = None
 
     def connect(self):
         """토큰 · 승인 · 방 참여를 확인하고 방 그룹에 들어간다.
@@ -86,12 +93,21 @@ class ChatConsumer(JsonWebsocketConsumer):
         self.user = user
         self.room = room
         self.group = room_group(room.pk)
+        self.user_group = user_group(user.pk)
         async_to_sync(self.channel_layer.group_add)(self.group, self.channel_name)
+        async_to_sync(self.channel_layer.group_add)(self.user_group, self.channel_name)
 
     def disconnect(self, code):
-        """방 그룹에서 빠진다. 거절당한 연결은 그룹에 없다."""
-        if self.group:
-            async_to_sync(self.channel_layer.group_discard)(self.group, self.channel_name)
+        """방 · 사용자 그룹에서 빠진다. 거절당한 연결은 그룹에 없다."""
+        self.discard_groups()
+
+    def discard_groups(self):
+        """들어가 있는 그룹에서 모두 빠진다."""
+        for group in (self.group, self.user_group):
+            if group:
+                async_to_sync(self.channel_layer.group_discard)(group, self.channel_name)
+        self.group = None
+        self.user_group = None
 
     def receive_json(self, content, **kwargs):
         """chat.send만 받는다."""
@@ -113,12 +129,8 @@ class ChatConsumer(JsonWebsocketConsumer):
             return
 
         # 연결한 뒤 바뀌었을 수 있으니 사용자 · 방을 새로 읽는다 (비활성 · 승인 취소 · 방에서 빠짐)
-        user = User.objects.filter(pk=self.user.pk, is_active=True).first()
-        code, room = close_code_for(user, self.room.pk)
-        if code:
-            self.leave(code)
+        if not self.recheck():
             return
-        self.user, self.room = user, room
 
         # 저장 · 금칙어 검사는 REST와 같은 서비스 함수를 쓴다. 닫힌 방은 여기서 400으로 거른다
         try:
@@ -137,12 +149,28 @@ class ChatConsumer(JsonWebsocketConsumer):
             },
         )
 
+    def recheck(self):
+        """사용자 · 방을 새로 읽어 권한을 확인한다. 권한이 없으면 연결을 닫고 False."""
+        user = User.objects.filter(pk=self.user.pk, is_active=True).first()
+        code, room = close_code_for(user, self.room.pk)
+        if code:
+            self.leave(code)
+            return False
+        self.user, self.room = user, room
+        return True
+
     def leave(self, code):
-        """권한이 사라진 연결을 방에서 빼고 닫는다. 이후 방 메시지도 받지 않는다."""
-        async_to_sync(self.channel_layer.group_discard)(self.group, self.channel_name)
-        self.group = None
+        """권한이 사라진 연결을 그룹에서 빼고 닫는다. 이후 방 메시지도 받지 않는다."""
+        self.discard_groups()
         self.room = None
         self.close(code=code)
+
+    def chat_recheck(self, event):
+        """사용자 그룹에 온 권한 변경 알림. 받기만 하는 연결도 여기서 닫힌다."""
+        # 이미 닫는 중이면 할 일이 없다
+        if self.room is None:
+            return
+        self.recheck()
 
     def chat_broadcast(self, event):
         """방 그룹에 온 새 메시지를 이 연결로 보낸다."""
