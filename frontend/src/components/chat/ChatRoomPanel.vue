@@ -15,7 +15,7 @@ const props = defineProps({
   room: { type: Object, required: true },
 })
 
-const emit = defineEmits(['message'])
+const emit = defineEmits(['message', 'read'])
 
 const auth = useAuthStore()
 const roomId = toRef(() => props.room.id)
@@ -64,8 +64,19 @@ async function scrollToBottom() {
   }
 }
 
+// 방을 보고 있으면 맨 마지막 메시지까지 읽은 것으로 알린다 (입장 · 새 메시지).
+// 방 id를 같이 보내서, 방을 바꾼 직후 늦게 끝난 요청이 다른 방을 읽음 처리하지 않게 한다
+function emitRead() {
+  const latest = messages.value.at(-1)
+
+  if (latest) {
+    emit('read', roomId.value, latest.id)
+  }
+}
+
 async function loadLatest(options) {
   if (await history.loadLatest(options)) {
+    emitRead()
     await scrollToBottom()
   }
 }
@@ -98,6 +109,7 @@ function receive(message, clientId) {
   pending.value = pending.value.filter((item) => item.clientId !== clientId)
   history.add(message)
   emit('message', message)
+  emitRead()
 
   if (follow) {
     scrollToBottom()

@@ -109,3 +109,20 @@ export function lastMessagePreview(room) {
 
   return message.senderName ? `${message.senderName}: ${text}` : text
 }
+
+// 안 읽은 수는 이보다 크면 "99+"로 줄여 보여 준다
+const UNREAD_MAX = 99
+
+/** 목록 배지 글자. 0이면 빈 문자열. */
+export function unreadLabel(count) {
+  if (!count) {
+    return ''
+  }
+
+  return count > UNREAD_MAX ? `${UNREAD_MAX}+` : String(count)
+}
+
+/** 한 방의 안 읽은 수를 바꾼 새 목록. */
+export function setUnread(rooms, roomId, count) {
+  return rooms.map((room) => (room.id === roomId ? { ...room, unreadCount: count } : room))
+}
