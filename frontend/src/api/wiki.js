@@ -10,7 +10,7 @@ export async function updateWikiSection(documentId, sectionId, payload) {
   return client.patch(`/wiki-documents/${documentId}/sections/${sectionId}/`, payload)
 }
 
-/** 반 구성원의 개인 위키 목록 (최근 편집순, page 20개씩). 루트만 classId로 반을 고른다. */
+/** 반 구성원의 개인 위키 목록 (이름순, page 20개씩). 루트만 classId로 반을 고른다. */
 export async function fetchWikiMembers({ q, classId, page, signal } = {}) {
   return client.get('/wiki-documents/', {
     // 빈 값은 undefined로 보내 쿼리에서 빠지게 한다 (classId는 client가 class_id로 바꿈)
@@ -40,4 +40,27 @@ export async function fetchWikiCompare(documentId, fromId, toId, { signal } = {}
     params: { from: fromId, to: toId },
     signal,
   })
+}
+
+/** 취준 현황 아래에 하위 섹션 추가 (개인 위키 주인만). 만든 섹션을 돌려준다. */
+export async function createWikiSection(documentId, { parentId, heading, body = '' }) {
+  return client.post(`/wiki-documents/${documentId}/sections/`, { parentId, heading, body })
+}
+
+/** 사용자가 추가한 섹션을 편집 이력과 함께 지운다 (개인 위키 주인만). */
+export async function deleteWikiSection(documentId, sectionId) {
+  return client.delete(`/wiki-documents/${documentId}/sections/${sectionId}/`)
+}
+
+/**
+ * 한 상위 섹션의 하위 섹션 순서 변경. sectionIds는 그 하위 섹션 전부.
+ * 그사이 추가 · 삭제돼 목록이 다르면 400 WIKI_SECTION_ORDER_INVALID.
+ */
+export async function reorderWikiSections(documentId, sectionIds) {
+  return client.put(`/wiki-documents/${documentId}/sections/order/`, { sectionIds })
+}
+
+/** 편집 이력의 버전 하나 숨기기. 섹션의 최신 버전은 409 WIKI_REVISION_LATEST. */
+export async function hideWikiRevision(documentId, revisionId) {
+  return client.post(`/wiki-documents/${documentId}/revisions/${revisionId}/hide/`)
 }
