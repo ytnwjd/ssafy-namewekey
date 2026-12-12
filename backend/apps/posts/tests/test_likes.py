@@ -261,3 +261,99 @@ def test_like_waits_for_delete_and_is_404(users, monkeypatch):
     post.refresh_from_db()
     assert post.like_count == 0
     assert not PostLike.objects.exists()
+
+
+def test_leader_cannot_like_hidden_post(users):
+    # 반장은 숨긴 글을 볼 수 있지만 좋아요는 못 누른다
+    post = make_post(users["author"], is_hidden=True)
+
+    assert like(users["leader"], post).status_code == 404
+
+
+def test_like_keeps_after_unhide(users):
+    post = make_post(users["author"])
+    like(users["friend"], post)
+    Post.objects.filter(pk=post.pk).update(is_hidden=True)
+    # 숨긴 동안은 취소도 못 하고, 풀면 그대로 남아 있다
+    assert like(users["friend"], post, "delete").status_code == 404
+    Post.objects.filter(pk=post.pk).update(is_hidden=False)
+
+    data = client_for(users["friend"]).get(detail_url(post.pk)).json()["data"]
+
+    assert (data["is_liked"], data["like_count"]) == (True, 1)
+
+
+def run_while_paused(monkeypatch, name, first, second):
+    """first가 views.name을 부른 직후(글 행을 잠근 뒤) 멈춘 사이 second를 보낸다.
+
+    second가 잠금을 기다렸는지와 두 응답의 상태 코드를 돌려준다.
+    """
+    paused, resume = threading.Event(), threading.Event()
+    original = getattr(views, name)
+
+    def slow(*args, **kwargs):
+        found = original(*args, **kwargs)
+        if threading.current_thread().name == "first":
+            paused.set()
+            assert resume.wait(10)
+        return found
+
+    monkeypatch.setattr(views, name, slow)
+    results = {}
+
+    def call(key, request):
+        try:
+            results[key] = request().status_code
+        finally:
+            connection.close()
+
+    holder = threading.Thread(target=call, args=("first", first), name="first")
+    holder.start()
+    assert paused.wait(10)
+    waiter = threading.Thread(target=call, args=("second", second))
+    waiter.start()
+    waiter.join(0.5)
+    waited = waiter.is_alive()
+    resume.set()
+    holder.join(10)
+    waiter.join(10)
+    return waited, results
+
+
+@concurrent
+def test_edit_and_like_at_once_keep_both(users, monkeypatch):
+    """고치는 중에 좋아요가 오면 수정이 끝난 뒤 처리되고, 고친 제목 · 좋아요 둘 다 남는다."""
+    post = make_post(users["author"])
+
+    waited, results = run_while_paused(
+        monkeypatch,
+        "check_post_words",
+        lambda: client_for(users["author"]).patch(
+            detail_url(post.pk), {"title": "고친 제목"}, format="json"
+        ),
+        lambda: like(users["friend"], post),
+    )
+
+    assert waited
+    assert results == {"first": 200, "second": 200}
+    post.refresh_from_db()
+    assert (post.title, post.like_count) == ("고친 제목", 1)
+
+
+@concurrent
+def test_hide_while_liking_waits_and_keeps_count(users, monkeypatch):
+    """좋아요를 처리하는 중에 관리자가 숨기면, 숨김은 좋아요가 끝난 뒤에 들어가고 개수는 남는다."""
+    post = make_post(users["author"])
+
+    def hide():
+        Post.objects.filter(pk=post.pk).update(is_hidden=True)
+        return type("Done", (), {"status_code": 200})()
+
+    waited, results = run_while_paused(
+        monkeypatch, "get_visible_post", lambda: like(users["friend"], post), hide
+    )
+
+    assert waited
+    assert results == {"first": 200, "second": 200}
+    post.refresh_from_db()
+    assert (post.is_hidden, post.like_count) == (True, 1)
