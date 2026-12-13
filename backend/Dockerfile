@@ -31,4 +31,7 @@ USER app
 
 EXPOSE 8000
 
-CMD ["daphne", "--bind", "0.0.0.0", "--port", "8000", "--proxy-headers", "config.asgi:application"]
+# daphne 액세스 로그는 쿼리까지 남겨 WebSocket 토큰(?token=)이 찍힐 수 있어 끈다 (/dev/null).
+# 접속 기록은 쿼리를 뺀 nginx 액세스 로그로 본다. Django 앱 로그 · 오류 로그는 그대로 나온다
+CMD ["daphne", "--bind", "0.0.0.0", "--port", "8000", "--proxy-headers", "--access-log", "/dev/null", \
+     "config.asgi:application"]
