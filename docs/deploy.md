@@ -120,7 +120,8 @@ docker compose exec backend python manage.py createsuperuser   # 루트 계정
 cd ~/wekey && bash scripts/deploy.sh
 ```
 
-`deploy.sh` 순서: 사전 확인(.env · 인증서 · `BACKUP_KEEP` · 커밋 안 된 변경 · Docker 연결) → DB 백업 → `git pull --ff-only` → 빌드 →
+`deploy.sh` 순서: 사전 확인(.env · 인증서 · `BACKUP_KEEP` · 커밋 안 된 변경 · Docker 연결) → DB 백업 → `git pull --ff-only` →
+**설정 다시 확인**(받은 코드의 compose 파일 · .env · 인증서 · 도메인) → 빌드(backend 이미지에 커밋 라벨) →
 `up -d`(backend-init이 migrate · sync_skills · sync_companies · collectstatic) → 상태 확인 → (성공한 뒤에만) 오래된 백업 · 옛 이미지 정리.
 어느 단계든 실패하면 멈추고 로그를 보여 준다. 코드는 그대로 두고 다시 띄우기만 하려면 `--no-pull`.
 
@@ -139,7 +140,13 @@ cd ~/wekey && bash scripts/deploy.sh
   컨테이너가 멈춰 있거나, 컨테이너 없이 DB 볼륨만 있으면 백업할 수 없으므로 멈추고 띄우는 명령을 안내한다.
   컨테이너 · 볼륨이 **둘 다 없을 때만** 첫 배포로 보고 백업을 건너뛴다. 기존 DB가 있으면 백업이 성공해야만 다음 단계로 간다.
 - **백업**: 임시 파일(`backups/.wekey-*.partial`)에 먼저 쓰고, gzip 검사와 덤프 끝 표시 검사를 통과해야
-  `wekey-<시각>-<커밋>.sql.gz`로 이름을 바꾼다. 실패하면 임시 파일은 지운다. 폴더는 `700`, 파일은 `600`.
+  `wekey-<배포 ID>-<롤백 기준 커밋>.sql.gz`로 이름을 바꾼다. 실패하면 임시 파일은 지운다. 폴더는 `700`, 파일은 `600`.
+  백업은 DB만이다. 업로드 파일(media)은 아래 "DB와 업로드 파일"을 본다.
+- **이미지 커밋 라벨**: 빌드할 때 배포 커밋을 backend 이미지 라벨(`org.wekey.commit`)로 남긴다.
+  재시작 뒤 서비스 중인 backend 컨테이너의 라벨이 배포 커밋인지 확인한다.
+- **롤백 기준 커밋**: git HEAD가 아니라 **배포 전에 서비스 중이던 backend 이미지의 커밋**이다.
+  `git pull` 뒤 빌드가 실패하면 HEAD만 새 커밋으로 앞서 나가고 서비스는 예전 이미지 그대로다. 그 상태에서 다시 배포해도
+  백업 · 롤백 기준은 실제 서비스 버전으로 남는다. 라벨이 없는 예전 이미지(이 변경 뒤 첫 배포 한 번)는 HEAD로 기록하고 경고한다.
 - **`BACKUP_KEEP`**(남길 백업 개수, 기본 7)은 1~999 사이의 정수만 받는다. 아니면 백업 전에 멈춘다.
 - **백업 정리**: 배포가 상태 확인까지 **성공한 뒤에만** 한다. 실패한 배포는 백업을 하나도 지우지 않는다.
   최근 `BACKUP_KEEP`개를 남기고, 그보다 오래된 것이라도 **최근 `BACKUP_KEEP`번 성공한 배포의 배포 직전 백업**은 남긴다.
@@ -148,10 +155,12 @@ cd ~/wekey && bash scripts/deploy.sh
 - **설정 값**: 인증서 폴더 · 도메인은 `.env`를 직접 읽지 않고 `docker compose config` 결과에서 꺼낸다.
   따옴표 · 주석 · `${변수}`를 compose와 똑같이 해석한 값이라 컨테이너가 받는 값과 어긋나지 않는다.
 - **배포 기록**: `backups/deploy-history.tsv`에 배포마다 고유한 **배포 ID**(`<시각>-<무작위 6자리>`)로 줄을 남긴다.
-  `start`(배포 전 커밋 · 배포 직전 백업) → 성공하면 `ok`, 백업 이후 어느 단계에서든 실패하면 `failed`,
-  배포는 성공했는데 정리만 실패하면 `cleanup_failed`. 칸: 시각 · 상태 · 배포 전 커밋 · 배포 직전 백업 · 배포 커밋 · 배포 ID.
-  ID 칸이 없는 예전 줄도 그대로 읽힌다. 롤백할 때 이 파일을 본다.
+  `start`(롤백 기준 커밋 · 배포 직전 백업) → 성공하면 `ok`, 백업 이후 어느 단계에서든 실패하면 `failed`,
+  배포는 성공했는데 정리만 실패하면 `cleanup_failed`.
+  칸: 시각 · 상태 · 롤백 기준 커밋(서비스 중이던 이미지) · 배포 직전 백업 · 배포 커밋 · 배포 ID · 배포 전 git HEAD.
+  뒤 칸이 없는 예전 줄도 그대로 읽힌다 (예전 줄의 셋째 칸은 git HEAD). 롤백할 때 이 파일을 본다.
 - **상태 확인**: 관리자 로그인 화면은 DB가 끊겨도 200이 나와서 아래를 모두 따로 확인한다.
+  0. 서비스 중인 backend 이미지의 커밋 라벨 = 배포 커밋
   1. `https` 관리자 로그인 화면 200 (nginx → backend, 최대 60초 기다림)
   2. 대표 API `GET /api/v1/job-roles/` 200 (로그인 없이 열리는 API. nginx → backend → DB)
   3. backend 컨테이너에서 `SELECT 1`, `migrate --check` (적용 안 된 마이그레이션이 있으면 실패)
@@ -188,10 +197,29 @@ docker system df          # 디스크 확인
 gcloud compute scp <VM 이름>:~/wekey/backups/<파일>.sql.gz . --zone asia-northeast3-a
 ```
 
+## DB와 업로드 파일(media)
+
+| | DB | 업로드 파일 (`/app/media`, Docker 볼륨 `wekey_media`) |
+| --- | --- | --- |
+| 자동 백업 | 배포마다 (`deploy.sh`) | 없음 |
+| 배포 · 재시작 | migrate만 | 건드리지 않음 (볼륨은 `down -v`를 하지 않는 한 남는다) |
+| DB 되살리기 · 취소 | 바뀐다 | **건드리지 않는다** |
+
+- 앱은 한 번 저장한 업로드 파일을 지우지 않는다 (저장 직후 DB 저장이 실패한 경우만 지운다).
+  그래서 DB를 예전 시점으로 되살려도 **DB가 가리키는 파일은 모두 남아 있다.** 백업 뒤에 올라온 파일은 DB에서 가리키지 않는
+  파일로 남을 뿐 화면에는 영향이 없다. 정리는 하지 않는다 (디스크 사용량이 문제가 될 때 따로 정한다).
+- 파일을 지우는 기능이 생기면 이 정책을 다시 본다: DB를 되살렸을 때 가리키는 파일이 없을 수 있다.
+- VM 디스크가 사라지는 경우에 대비해 발표 전에는 업로드 파일도 받아 둔다 (서버에서 만든 뒤 위처럼 `gcloud compute scp`):
+
+  ```bash
+  docker run --rm -v wekey_media:/media:ro -v "$PWD/backups":/out alpine \
+    tar czf /out/media-$(date +%Y%m%d_%H%M%S).tar.gz -C /media .
+  ```
+
 ## DB 백업 되살리기
 
-`scripts/restore-db.sh`로 한다. **지금 DB는 지우지 않는다.** 별도 DB(`wekey_restore`)에 먼저 넣고 검증한 뒤,
-이름만 바꿔 전환한다. 지금 DB는 `wekey_before_<시각>`으로 남는다.
+`scripts/restore-db.sh`로 한다. **지금 DB는 지우지 않는다.** 이번 작업만 쓰는 별도 DB(`wekey_restore_<시각>`)를 새로 만들어
+넣고 검증한 뒤, 이름만 바꿔 전환한다. 지금 DB는 `wekey_before_<시각>`으로 남는다. 배포와 같은 잠금을 쓴다.
 
 ```bash
 cd ~/wekey
@@ -200,11 +228,16 @@ bash scripts/restore-db.sh backups/<되살릴 파일>.sql.gz
 
 | 단계 | 하는 일 | 실패하면 |
 | --- | --- | --- |
-| 1. 파일 · 이름 검사 | gzip 검사, 덤프 끝 표시, 쓸 DB 이름(63자 이하, 이미 있는 이름이면 멈춤) | 멈춤. 서비스 그대로 |
-| 2. 넣기 | 빈 `wekey_restore`에 `psql -v ON_ERROR_STOP=1 --single-transaction` (pipefail) | `wekey_restore`만 지우고 멈춤. 서비스 그대로 |
-| 3. 검증 | 아래 무결성 검사 + 지금 코드와 마이그레이션이 맞는지(`migrate --check`), 그다음 `yes` 입력 | 멈춤. 서비스 그대로 |
-| 4. 전환 | web · backend 멈춤 → 두 DB 이름 바꾸기를 한 트랜잭션으로 | 이름은 안 바뀜. 원래 DB로 서비스를 다시 시작 |
-| 5. 확인 | **backend만** 먼저 띄워 `SELECT 1` · `migrate --check` → 통과하면 web 시작 | 자동으로 원래 DB로 되돌림 (아래) |
+| 1. 사전 확인 | gzip 검사, 덤프 끝 표시, 커밋 안 된 변경, **backend 이미지 커밋 = git HEAD**(다르면 HEAD로 다시 빌드), 쓸 DB 이름(63자 이하, 이미 있거나 조회가 실패하면 멈춤) | 멈춤. 서비스 · 이미지 그대로 |
+| 2. 넣기 | `CREATE DATABASE wekey_restore_<시각>`(이미 있으면 실패, 지우지 않음) 후 `psql -v ON_ERROR_STOP=1 --single-transaction` | 이번에 만든 DB만 지우고 멈춤. 서비스 그대로 |
+| 3. 검증 | 아래 무결성 검사 + HEAD 이미지로 `migrate --check`, 그다음 `yes` 입력 | 멈춤. 서비스 그대로 |
+| 4. 전환 | web · backend 멈춤 → 두 DB 이름 바꾸기를 한 트랜잭션으로 | 이름은 안 바뀜. 원래 DB · 원래 이미지로 다시 띄우고 확인 |
+| 5. 확인 | **backend만** HEAD 이미지로 띄워 `SELECT 1` · `migrate --check` · 이미지 커밋 → 통과하면 web 시작 → **HTTP 확인** | backend 실패: 자동으로 원래 DB로 되돌림 (아래) |
+
+**1. 이미지와 코드 맞추기**: 롤백으로 `git switch --detach <커밋>`을 해도 Docker 이미지는 그대로라, 그냥 두면 버전 A의 DB를
+버전 B의 이미지로 검증하게 된다. 그래서 backend 이미지의 커밋 라벨(`org.wekey.commit`)이 지금 HEAD와 다르면 HEAD로
+다시 빌드하고, 검증(`migrate --check`, `RESTORE_MIGRATE=1`의 migrate)과 전환 뒤 backend 모두 그 이미지로 실행한다.
+빌드하는 동안 지금 서비스 중인 backend 컨테이너는 그대로 돌고, 전환 전에 멈추면 이미지 이름표를 원래 이미지로 되돌린다.
 
 **3. 무결성 검사** (전환 전에, 되살린 DB에 대고):
 
@@ -212,43 +245,70 @@ bash scripts/restore-db.sh backups/<되살릴 파일>.sql.gz
 - **테이블별 행 수**: 덤프 파일의 테이블마다 데이터 줄 수와 되살린 DB의 `count(*)`가 모두 같은지 (다르면 차이를 보여 주고 멈춤)
 - **확장**: 덤프가 만든 확장(`vector` 등)이 모두 있는지
 - **제약 조건 수**: PK · UNIQUE · FK · CHECK · EXCLUDE 개수가 덤프와 같은지
-- **마이그레이션**: 지금 코드가 백업보다 새 마이그레이션을 가지면 멈춘다. 롤백이면 코드를 먼저 그 배포 전 커밋으로
+- **마이그레이션**: HEAD가 백업보다 새 마이그레이션을 가지면 멈춘다. 롤백이면 코드를 먼저 그 배포의 롤백 기준 커밋으로
   돌린 뒤 다시 실행한다 (아래 롤백). 데이터만 되살리고 코드는 지금 그대로 쓰려면
-  `RESTORE_MIGRATE=1 bash scripts/restore-db.sh <파일>`: 되살린 DB에 지금 코드의 마이그레이션을 적용한 뒤 전환한다.
+  `RESTORE_MIGRATE=1 bash scripts/restore-db.sh <파일>`: 되살린 DB에 HEAD 이미지의 마이그레이션을 적용한 뒤 전환한다.
 
 **5. 확인이 실패하면**: web을 열기 전이라 새 DB에 사용자 쓰기가 없었으므로, 스크립트가 바로 원래 DB로 이름을
-되돌리고(`wekey` → `wekey_failed_<시각>`, `wekey_before_<시각>` → `wekey`) 서비스를 다시 띄운다.
+되돌리고(`wekey` → `wekey_failed_<시각>`, `wekey_before_<시각>` → `wekey`), backend 이미지도 원래 이미지로 되돌려 띄운다.
+되돌린 서비스도 **backend `SELECT 1` · `migrate --check` → web 시작 → HTTP 확인**을 똑같이 통과해야 `RESTORE_REVERTED`로 끝난다.
+하나라도 실패하면 web을 멈추고 `RESTORE_REVERT_FAILED`.
+
+**web · backend는 `up -d --no-deps`로 띄운다.** `docker compose start web`은 의존 관계를 따라 backend-init까지 실행하는데,
+그 컨테이너가 다른 버전 이미지로 남아 있으면 방금 넣은 DB에 그 버전의 migrate가 적용된다 (격리 환경에서 확인한 문제).
+
+**HTTP 확인**: 서버 안에서 `https://<도메인>`(443)으로 관리자 로그인 화면 200(최대 60초)과 대표 API `GET /api/v1/job-roles/` 200.
+컨테이너 시작 명령의 성공만으로는 성공 · 되돌림을 표시하지 않는다.
 
 결과는 마지막 줄 표시와 종료 코드로 알 수 있다:
 
 | 표시 | 종료 코드 | 상태 · 할 일 |
 | --- | --- | --- |
-| `RESTORE_SUCCEEDED` | 0 | 새 DB로 서비스 중. 이전 DB는 `wekey_before_<시각>` |
-| `RESTORE_ABORTED` | 1 | 전환 전에 멈춤. 서비스 DB는 그대로 |
-| `RESTORE_REVERTED` | 2 | 새 DB 확인 실패 → 원래 DB로 되돌려 서비스 중. 되살린 DB는 `wekey_failed_<시각>`으로 남음 |
-| `RESTORE_REVERT_FAILED` | 3 | 되돌리기도 실패. **web은 멈춘 상태**(사용자 쓰기 없음). DB 목록을 보고 아래 "되살리기 취소"로 직접 되돌린다 |
-| `RESTORE_WEB_FAILED` | 4 | 새 DB는 정상, web만 시작 실패. `docker compose logs web` 확인 후 `docker compose start web` |
+| `RESTORE_SUCCEEDED` | 0 | 새 DB로 서비스 중 (backend · HTTP 확인 통과). 이전 DB는 `wekey_before_<시각>` |
+| `RESTORE_ABORTED` | 1 | 전환 전에 멈춤. 서비스 DB · 이미지는 그대로 (이름 바꾸기 실패로 멈춘 경우는 다시 띄운 서비스의 HTTP 확인까지 통과) |
+| `RESTORE_REVERTED` | 2 | 새 DB 확인 실패 → 원래 DB · 원래 이미지로 되돌렸고 HTTP 확인도 통과. 들어온 DB는 `wekey_failed_<시각>` |
+| `RESTORE_REVERT_FAILED` | 3 | 되돌리기나 되돌린 서비스 확인이 실패. **web은 멈춘 상태**(사용자 쓰기 없음). 아래 "되돌리기가 실패했을 때" |
+| `RESTORE_WEB_FAILED` | 4 | 새 DB · backend는 정상, web 시작이나 HTTP 확인만 실패. `docker compose logs web` 확인 후 `docker compose up -d --no-deps web` → `bash scripts/restore-db.sh --check` |
 
 - 3번에서 보여 주는 사용자 수 같은 숫자는 백업 전에 화면에서 본 값과 비교한 뒤 `yes`를 입력한다.
+- DB 이름이 있는지 조회하는 명령 자체가 실패하면 "없음"으로 보지 않고 멈춘다.
 
 ### 되살리기 취소
 
-성공한 뒤에 되살린 DB에 문제가 있으면 남겨 둔 이전 DB로 이름을 되돌린다.
-**web을 다시 연 뒤로는 새 DB에 사용자 데이터가 쌓인다.** 되돌리면 그 데이터는 `wekey_failed`에만 남으므로,
-먼저 지금 DB를 백업해 둔다.
+성공한 뒤에 되살린 DB에 문제가 있으면 남겨 둔 이전 DB로 되돌린다. 되살리기와 같은 스크립트 · 같은 안전장치를 쓴다:
 
 ```bash
-docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"' | gzip > backups/before-undo-$(date +%Y%m%d_%H%M%S).sql.gz
-docker compose stop web backend
-docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 --single-transaction -U "$POSTGRES_USER" -d postgres \
-  -c "ALTER DATABASE wekey RENAME TO wekey_failed" -c "ALTER DATABASE wekey_before_<시각> RENAME TO wekey"'
-docker compose start backend web
+bash scripts/restore-db.sh --undo wekey_before_<시각>
 ```
 
-`wekey_failed`가 이미 있으면 `wekey_failed_<시각>`처럼 다른 이름을 쓴다.
+1. 사전 확인: 배포 잠금, 커밋 안 된 변경, backend 이미지 커밋 = HEAD(다르면 다시 빌드), 되돌아갈 DB가 있는지(조회 실패와 없음을 나눔),
+   남겨 둘 이름(`wekey_undone_<시각>`)이 비어 있는지
+2. **지금 DB 백업**: `backups/before-undo-<시각>.sql.gz`. 되살린 뒤 쌓인 사용자 데이터가 여기와 `wekey_undone_<시각>`에 남는다.
+   백업이 실패하거나 gzip · 덤프 끝 표시 검사를 통과하지 못하면 되돌리지 않고 멈춘다 (`deploy.sh` 정리에서 지우지 않는 이름)
+3. 되돌아갈 DB에 HEAD 이미지로 `migrate --check` → `yes` 입력
+4. · 5. 전환과 확인은 되살리기와 같다 (backend 확인 실패면 자동으로 다시 되돌리고, 되돌린 서비스도 HTTP까지 확인)
 
-**남은 DB 정리**: `wekey_before_<시각>` · `wekey_failed_<시각>`은 자동으로 지우지 않는다. DB 하나가 서비스 DB만큼
-디스크를 쓰므로, 복원 후 **며칠(발표 · 시연이 끝날 때까지) 문제가 없으면** 지운다. 지운 DB는 되돌릴 수 없다:
+종료 코드 · 표시도 위 표와 같다.
+
+### 되돌리기가 실패했을 때 (`RESTORE_REVERT_FAILED`)
+
+web은 멈춰 있어 사용자 쓰기는 없다. 스크립트가 마지막에 보여 준 DB 이름을 보고 원래 DB를 `wekey`로 돌린 뒤,
+`--check`로 서비스 확인까지 통과해야 끝난다. **`wekey_*`는 지우지 않는다.**
+
+```bash
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres -l'     # 1. DB 이름 확인
+# 2. (이름이 아직 안 돌아갔을 때만) 두 이름을 한 트랜잭션으로 바꾼다
+docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 --single-transaction -U "$POSTGRES_USER" -d postgres \
+  -c "ALTER DATABASE wekey RENAME TO wekey_failed_<시각>" -c "ALTER DATABASE wekey_before_<시각> RENAME TO wekey"'
+git switch --detach <원래 서비스 커밋>       # 3. 코드를 원래 DB의 커밋으로
+GIT_SHA=$(git rev-parse HEAD) docker compose build backend
+docker compose up -d --no-deps backend       # backend-init(migrate)은 돌리지 않는다
+docker compose up -d --no-deps web           # start web은 backend-init까지 실행하므로 쓰지 않는다
+bash scripts/restore-db.sh --check           # 4. SERVICE_OK가 나와야 끝 (잠금을 잡고 backend DB · HTTP · Redis 확인)
+```
+
+**남은 DB 정리**: `wekey_before_<시각>` · `wekey_failed_<시각>` · `wekey_undone_<시각>`은 자동으로 지우지 않는다.
+DB 하나가 서비스 DB만큼 디스크를 쓰므로, 복원 후 **며칠(발표 · 시연이 끝날 때까지) 문제가 없으면** 지운다. 지운 DB는 되돌릴 수 없다:
 
 ```bash
 docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres -l'   # 이름 확인
@@ -257,14 +317,14 @@ docker compose exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" wekey_before_<
 
 ## 되돌리기 (롤백)
 
-새 배포에서 문제가 생기면 **그 배포 직전 커밋과 직전 백업**으로 돌린다. 둘 다 `backups/deploy-history.tsv`의
-그 배포 `start` 줄에 있다. `backups/`의 가장 최근 파일을 고르지 않는다: 문제 배포 뒤에 다시 배포했다면
+새 배포에서 문제가 생기면 **그 배포의 롤백 기준 커밋(배포 전에 서비스 중이던 이미지)과 직전 백업**으로 돌린다.
+둘 다 `backups/deploy-history.tsv`의 그 배포 `start` 줄에 있다. git HEAD는 빌드 실패 등으로 서비스 버전과 다를 수 있어 쓰지 않는다. `backups/`의 가장 최근 파일을 고르지 않는다: 문제 배포 뒤에 다시 배포했다면
 (`--no-pull` 포함) 마이그레이션이 적용된 뒤의 백업이 가장 최근 파일이다.
 
 ```bash
 cd ~/wekey
 bash scripts/restore-db.sh --list
-# 시각 · 배포 전 커밋 · 백업 파일이 남아 있는지(있음/없음) · 그 배포의 결과(ok/failed) · 배포 직전 백업
+# 시각 · 롤백 기준 커밋 · 백업 파일이 남아 있는지(있음/없음) · 그 배포의 결과(ok/failed) · 배포 직전 백업
 ```
 
 **되돌릴 수 있는 범위**: 백업은 최근 `BACKUP_KEEP`개(기본 7)와 최근 `BACKUP_KEEP`번 성공한 배포의 직전 백업만 남는다. 백업이 "없음"인 배포는 서버 백업으로
@@ -274,14 +334,15 @@ bash scripts/restore-db.sh --list
 1. 마이그레이션이 없던 배포면 코드만 돌린다.
 
    ```bash
-   git switch --detach <배포 전 커밋>
+   git switch --detach <롤백 기준 커밋>
    bash scripts/deploy.sh --no-pull
    ```
 
-2. 마이그레이션이 있던 배포면 코드를 먼저 그 배포 전 커밋으로 돌리고(`git switch --detach <배포 전 커밋>`),
+2. 마이그레이션이 있던 배포면 코드를 먼저 롤백 기준 커밋으로 돌리고(`git switch --detach <롤백 기준 커밋>`),
    위의 "DB 백업 되살리기"로 **그 줄의 백업 파일**을 넣은 뒤 `bash scripts/deploy.sh --no-pull`을 한다.
-   코드를 먼저 돌려야 `restore-db.sh`의 마이그레이션 검사(3단계)를 통과한다.
-   이때 `deploy.sh`가 만드는 새 백업은 되살린 상태의 백업이라 문제없다.
+   `restore-db.sh`는 backend 이미지를 그 커밋으로 다시 빌드해 검증 · 전환하므로, 버전 B 이미지로 버전 A DB를
+   검증하거나 의도하지 않은 마이그레이션이 적용되지 않는다. 롤백에서는 `RESTORE_MIGRATE=1`을 쓰지 않는다.
+   이어서 `deploy.sh --no-pull`이 web까지 그 커밋으로 다시 빌드한다. 이때 만드는 새 백업은 되살린 상태의 백업이라 문제없다.
 
 - 원인을 고친 커밋이 `master`에 머지되면 `git switch master` 후 평소처럼 `deploy.sh`를 실행한다.
 
