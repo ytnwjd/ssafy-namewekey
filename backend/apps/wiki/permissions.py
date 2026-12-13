@@ -14,6 +14,10 @@
 - 숨긴 섹션은 아무도 고칠 수 없다
 
 편집 권한 변경: 개인 위키 주인만, owner · class 중에서 (다른 반은 볼 수 없으니 all은 쓰지 않는다)
+
+하위 섹션 추가 · 삭제 · 순서 변경: 개인 위키 주인만 (기업 위키 섹션 관리는 기업 위키 작업 때 정한다)
+
+버전 숨김: 개인 위키는 주인, 기업 위키는 루트
 """
 
 from apps.common.permissions import is_root
@@ -52,10 +56,27 @@ def can_edit_section(user, document, section):
     return scope == WikiSection.EditScope.ALL
 
 
-def can_change_edit_scope(user, document):
-    """편집 권한을 바꿀 수 있는지. 개인 위키 주인만 (기업 위키는 all 고정)."""
+def is_personal_owner(user, document):
+    """개인 위키의 주인인지."""
     return (
         document.doc_type == WikiDocument.DocType.PERSONAL
         and document.owner_id is not None
         and document.owner_id == user.pk
     )
+
+
+def can_change_edit_scope(user, document):
+    """편집 권한을 바꿀 수 있는지. 개인 위키 주인만 (기업 위키는 all 고정)."""
+    return is_personal_owner(user, document)
+
+
+def can_manage_sections(user, document):
+    """하위 섹션을 추가 · 삭제 · 순서 변경할 수 있는지. 개인 위키 주인만."""
+    return is_personal_owner(user, document)
+
+
+def can_hide_revision(user, document):
+    """편집 이력의 버전을 숨길 수 있는지. 개인 위키는 주인, 기업 위키는 루트."""
+    if document.doc_type == WikiDocument.DocType.COMPANY:
+        return is_root(user)
+    return is_personal_owner(user, document)

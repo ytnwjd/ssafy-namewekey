@@ -2,16 +2,20 @@
 <script setup>
 import { ArrowLeft } from '@lucide/vue'
 import Button from 'primevue/button'
+import { useToast } from 'primevue/usetoast'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 
-import { fetchWikiRevisions } from '@/api/wiki'
+import { fetchWikiRevisions, hideWikiRevision } from '@/api/wiki'
 import BaseBadge from '@/components/common/BaseBadge.vue'
 import { cursorOf } from '@/utils/cursor'
 import { formatDateTime, formatRelative } from '@/utils/date'
-import { compareLocation, revisionEditorName } from '@/utils/wiki'
+import { compareLocation, replaceRevision, revisionEditorName } from '@/utils/wiki'
 
 const route = useRoute()
+const toast = useToast()
+// 숨기는 중인 버전 id (같은 버튼을 두 번 누르지 않게)
+const hidingId = ref(null)
 
 const revisions = ref([])
 const nextCursor = ref(null)
@@ -74,6 +78,29 @@ async function loadMore() {
     }
   } finally {
     isLoadingMore.value = false
+  }
+}
+
+async function hide(revision) {
+  if (
+    hidingId.value !== null ||
+    !window.confirm(
+      `${revision.sectionHeading} v${revision.version}을 숨길까요? 숨기면 다른 사람은 이 버전의 내용을 볼 수 없어요.`,
+    )
+  ) {
+    return
+  }
+
+  hidingId.value = revision.id
+
+  try {
+    const hidden = await hideWikiRevision(documentId.value, revision.id)
+    revisions.value = replaceRevision(revisions.value, hidden)
+    toast.add({ severity: 'success', summary: '버전을 숨겼어요.', life: 3000 })
+  } catch (failure) {
+    toast.add({ severity: 'error', summary: failure.message, life: 5000 })
+  } finally {
+    hidingId.value = null
   }
 }
 
@@ -162,6 +189,17 @@ onBeforeUnmount(() => controller?.abort())
             >
               이 섹션만
             </RouterLink>
+            <Button
+              v-if="revision.canHide"
+              class="hide"
+              label="숨기기"
+              size="small"
+              severity="secondary"
+              text
+              :loading="hidingId === revision.id"
+              :disabled="hidingId !== null && hidingId !== revision.id"
+              @click="hide(revision)"
+            />
           </div>
         </li>
       </ol>
@@ -300,6 +338,11 @@ h1 {
   flex-shrink: 0;
   align-items: flex-start;
   gap: 12px;
+}
+
+.hide {
+  margin-top: -6px;
+  padding: 4px 6px;
 }
 
 .action {

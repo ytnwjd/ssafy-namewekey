@@ -1,17 +1,28 @@
 <!-- 위키 문서. 프로필 헤더 · 목차 · 섹션 본문, 고칠 수 있는 섹션은 그 자리에서 편집한다. -->
 <script setup>
-import { History } from '@lucide/vue'
+import { History, Plus } from '@lucide/vue'
 import Button from 'primevue/button'
 import { useToast } from 'primevue/usetoast'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 
-import { fetchWikiDocument } from '@/api/wiki'
+import { deleteWikiSection, fetchWikiDocument, reorderWikiSections } from '@/api/wiki'
 import WikiProfileHeader from '@/components/wiki/WikiProfileHeader.vue'
 import WikiSectionBlock from '@/components/wiki/WikiSectionBlock.vue'
+import WikiSubsectionForm from '@/components/wiki/WikiSubsectionForm.vue'
 import { useAuthStore } from '@/stores/auth'
 import { showPageError } from '@/utils/pageError'
-import { buildToc, replaceSection, sectionAnchor } from '@/utils/wiki'
+import {
+  appendChild,
+  buildToc,
+  canAddSubsection,
+  canManageSubsection,
+  moveId,
+  removeChild,
+  replaceSection,
+  sectionAnchor,
+  setChildren,
+} from '@/utils/wiki'
 
 const route = useRoute()
 const auth = useAuthStore()
@@ -22,15 +33,21 @@ const isLoading = ref(false)
 const error = ref(null)
 // 한 번에 한 섹션만 편집한다
 const editingId = ref(null)
+// 하위 섹션 추가 입력을 연 상위 섹션
+const addingParentId = ref(null)
+// 하위 섹션 순서 변경 · 삭제 요청 중 (겹쳐 보내지 않게)
+const isChangingChildren = ref(false)
 let controller = null
 // 마지막 요청만 화면 상태를 바꾸도록 요청마다 번호를 붙인다
 let lastRequest = 0
 
 const toc = computed(() => buildToc(wiki.value?.sections))
 const numberOf = computed(() => Object.fromEntries(toc.value.map((item) => [item.id, item.number])))
-const canChangeScope = computed(
+// 개인 위키 주인: 편집 권한 변경 · 하위 섹션 추가 · 순서 변경 · 삭제를 할 수 있다
+const isOwner = computed(
   () => wiki.value?.docType === 'personal' && wiki.value.owner?.id === auth.user?.id,
 )
+const canChangeScope = isOwner
 
 async function load(id) {
   controller?.abort()
@@ -113,6 +130,71 @@ function handleRefreshed(latest) {
   load(route.params.id)
 }
 
+/** 만든 하위 섹션을 붙이고 바로 본문을 쓰도록 편집기를 연다. */
+function handleCreated(parentId, child) {
+  wiki.value.sections = appendChild(wiki.value.sections, parentId, child)
+  addingParentId.value = null
+  startEdit(child.id)
+  toast.add({ severity: 'success', summary: '하위 섹션을 추가했어요.', life: 3000 })
+}
+
+async function moveChild(parent, index, delta) {
+  const ids = moveId(
+    parent.children.map((child) => child.id),
+    index,
+    delta,
+  )
+
+  if (!ids || isChangingChildren.value) {
+    return
+  }
+
+  isChangingChildren.value = true
+
+  try {
+    const children = await reorderWikiSections(wiki.value.id, ids)
+    wiki.value.sections = setChildren(wiki.value.sections, parent.id, children)
+  } catch (failure) {
+    toast.add({ severity: 'error', summary: failure.message, life: 5000 })
+
+    // 다른 탭에서 추가 · 삭제해 목록이 달라졌으면 최신으로 다시 불러온다
+    if (failure.code === 'WIKI_SECTION_ORDER_INVALID') {
+      stopEdit()
+      load(route.params.id)
+    }
+  } finally {
+    isChangingChildren.value = false
+  }
+}
+
+async function removeChildSection(child) {
+  if (
+    isChangingChildren.value ||
+    !window.confirm(
+      `'${child.heading}' 섹션을 지울까요? 편집 이력도 같이 지워지고 되돌릴 수 없어요.`,
+    )
+  ) {
+    return
+  }
+
+  isChangingChildren.value = true
+
+  try {
+    await deleteWikiSection(wiki.value.id, child.id)
+    wiki.value.sections = removeChild(wiki.value.sections, child.id)
+
+    if (editingId.value === child.id) {
+      stopEdit()
+    }
+
+    toast.add({ severity: 'success', summary: '하위 섹션을 지웠어요.', life: 3000 })
+  } catch (failure) {
+    toast.add({ severity: 'error', summary: failure.message, life: 5000 })
+  } finally {
+    isChangingChildren.value = false
+  }
+}
+
 function findSection(id) {
   for (const section of wiki.value.sections) {
     if (section.id === id) {
@@ -133,6 +215,7 @@ watch(
   () => route.params.id,
   (id) => {
     stopEdit()
+    addingParentId.value = null
 
     if (id) {
       load(id)
@@ -198,19 +281,46 @@ onBeforeUnmount(() => controller?.abort())
           @refreshed="handleRefreshed"
         >
           <WikiSectionBlock
-            v-for="child in section.children"
+            v-for="(child, index) in section.children"
             :key="child.id"
             :section="child"
             :number="numberOf[child.id]"
             :document-id="wiki.id"
             :is-editing="editingId === child.id"
             :can-change-scope="canChangeScope"
+            :can-manage="canManageSubsection(child, isOwner)"
+            :is-first="index === 0"
+            :is-last="index === section.children.length - 1"
+            :is-busy="isChangingChildren"
             is-child
             @edit="startEdit"
             @saved="handleSaved"
             @cancel="stopEdit"
             @refreshed="handleRefreshed"
+            @move="moveChild(section, index, $event)"
+            @remove="removeChildSection(child)"
           />
+
+          <template v-if="canAddSubsection(section, isOwner)">
+            <WikiSubsectionForm
+              v-if="addingParentId === section.id"
+              :document-id="wiki.id"
+              :parent-id="section.id"
+              @created="handleCreated(section.id, $event)"
+              @cancel="addingParentId = null"
+            />
+            <Button
+              v-else
+              class="add-child"
+              size="small"
+              severity="secondary"
+              text
+              @click="addingParentId = section.id"
+            >
+              <Plus :size="14" aria-hidden="true" />
+              하위 섹션 추가
+            </Button>
+          </template>
         </WikiSectionBlock>
       </div>
     </div>
@@ -308,6 +418,11 @@ onBeforeUnmount(() => controller?.abort())
   display: flex;
   flex-direction: column;
   gap: 32px;
+}
+
+.add-child {
+  align-self: flex-start;
+  gap: 4px;
 }
 
 .message,

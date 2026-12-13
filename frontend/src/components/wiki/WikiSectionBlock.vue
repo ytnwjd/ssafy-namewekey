@@ -1,6 +1,6 @@
 <!-- 위키 섹션 하나. 본문은 Markdown으로 그리고, 숨긴 섹션은 본문 대신 안내를 보여 준다. -->
 <script setup>
-import { History, Lock, Pencil } from '@lucide/vue'
+import { ChevronDown, ChevronUp, History, Lock, Pencil, Trash2 } from '@lucide/vue'
 import { MdPreview } from 'md-editor-v3'
 import 'md-editor-v3/lib/preview.css'
 import Button from 'primevue/button'
@@ -25,9 +25,16 @@ defineProps({
   isEditing: { type: Boolean, default: false },
   /** 개인 위키 주인이면 편집 권한을 바꿀 수 있다 */
   canChangeScope: { type: Boolean, default: false },
+  /** 주인이 추가한 하위 섹션이면 위 · 아래로 옮기거나 지울 수 있다 */
+  canManage: { type: Boolean, default: false },
+  /** 맨 위 · 맨 아래 하위 섹션이면 그쪽으로는 못 옮긴다 */
+  isFirst: { type: Boolean, default: false },
+  isLast: { type: Boolean, default: false },
+  /** 순서 변경 · 삭제 요청 중이면 버튼을 잠근다 */
+  isBusy: { type: Boolean, default: false },
 })
 
-defineEmits(['edit', 'saved', 'cancel', 'refreshed'])
+defineEmits(['edit', 'saved', 'cancel', 'refreshed', 'move', 'remove'])
 </script>
 
 <template>
@@ -69,6 +76,42 @@ defineEmits(['edit', 'saved', 'cancel', 'refreshed'])
         <Pencil :size="14" aria-hidden="true" />
         편집
       </Button>
+
+      <div v-if="canManage && !isEditing" class="manage">
+        <Button
+          size="small"
+          severity="secondary"
+          text
+          :disabled="isFirst || isBusy"
+          :aria-label="`${section.heading} 위로`"
+          title="위로"
+          @click="$emit('move', -1)"
+        >
+          <ChevronUp :size="16" aria-hidden="true" />
+        </Button>
+        <Button
+          size="small"
+          severity="secondary"
+          text
+          :disabled="isLast || isBusy"
+          :aria-label="`${section.heading} 아래로`"
+          title="아래로"
+          @click="$emit('move', 1)"
+        >
+          <ChevronDown :size="16" aria-hidden="true" />
+        </Button>
+        <Button
+          size="small"
+          severity="danger"
+          text
+          :disabled="isBusy"
+          :aria-label="`${section.heading} 삭제`"
+          title="삭제"
+          @click="$emit('remove')"
+        >
+          <Trash2 :size="16" aria-hidden="true" />
+        </Button>
+      </div>
     </div>
 
     <WikiSectionEditor
@@ -158,6 +201,10 @@ defineEmits(['edit', 'saved', 'cancel', 'refreshed'])
 
 .edit {
   gap: 4px;
+}
+
+.manage {
+  display: flex;
 }
 
 .is-child {

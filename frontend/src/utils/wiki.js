@@ -193,3 +193,65 @@ export function compareLocation(documentId, revision) {
     query: { from: revision.previousId, to: revision.id },
   }
 }
+
+/** 하위 섹션을 둘 수 있는 기본 섹션과 최대 개수 (서버와 같음). */
+export const SUBSECTION_PARENT_KEYS = ['job_status']
+export const SUBSECTION_LIMIT = 20
+
+/** 이 섹션 아래에 하위 섹션을 추가할 수 있는지. 개인 위키 주인 · 취준 현황 · 숨기지 않은 섹션. */
+export function canAddSubsection(section, isOwner) {
+  return (
+    isOwner &&
+    SUBSECTION_PARENT_KEYS.includes(section.templateKey) &&
+    !section.isHidden &&
+    (section.children?.length ?? 0) < SUBSECTION_LIMIT
+  )
+}
+
+/** 하위 섹션을 지우거나 옮길 수 있는지. 주인이 추가한 섹션이고 숨기지 않았을 때. */
+export function canManageSubsection(section, isOwner) {
+  return isOwner && !section.templateKey && !section.isHidden
+}
+
+/** id 목록에서 index번째를 delta만큼 옮긴 새 목록. 끝을 넘으면 null. */
+export function moveId(ids, index, delta) {
+  const target = index + delta
+
+  if (index < 0 || index >= ids.length || target < 0 || target >= ids.length) {
+    return null
+  }
+
+  const next = [...ids]
+  ;[next[index], next[target]] = [next[target], next[index]]
+  return next
+}
+
+/** 상위 섹션의 하위 섹션 목록을 바꾼다. */
+export function setChildren(sections, parentId, children) {
+  return sections.map((section) => (section.id === parentId ? { ...section, children } : section))
+}
+
+/** 상위 섹션 맨 뒤에 하위 섹션을 붙인다. */
+export function appendChild(sections, parentId, child) {
+  return sections.map((section) =>
+    section.id === parentId
+      ? { ...section, children: [...(section.children ?? []), child] }
+      : section,
+  )
+}
+
+/** 하위 섹션 하나를 뺀다. */
+export function removeChild(sections, childId) {
+  return sections.map((section) => {
+    const children = section.children ?? []
+
+    return children.some((child) => child.id === childId)
+      ? { ...section, children: children.filter((child) => child.id !== childId) }
+      : section
+  })
+}
+
+/** 이력 목록에서 같은 id의 버전을 바꾼다. */
+export function replaceRevision(revisions, updated) {
+  return revisions.map((revision) => (revision.id === updated.id ? updated : revision))
+}
