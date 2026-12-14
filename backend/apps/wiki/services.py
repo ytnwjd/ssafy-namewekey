@@ -86,12 +86,14 @@ def create_personal_wiki(user):
 
 
 @transaction.atomic
-def create_company_wiki(company, user=None):
+def create_company_wiki(company, user=None, bodies=None):
     """기업 위키와 기본 섹션 6개를 만든다. 섹션마다 version 1 편집 이력을 같이 남긴다.
 
     이미 있으면 새로 만들지 않고 그 문서를 돌려준다.
     user는 기업을 추가한 사람이다. 시드 기업처럼 처음 열 때 만들면 None (편집자 없음).
+    bodies는 {template_key: 본문}. 시드 기업의 기본 내용을 version 1에 바로 넣는다.
     """
+    bodies = bodies or {}
     document, created = WikiDocument.objects.get_or_create(
         company=company,
         defaults={"doc_type": WikiDocument.DocType.COMPANY, "title": company.name},
@@ -107,6 +109,7 @@ def create_company_wiki(company, user=None):
             heading=heading,
             sort_order=sort_order,
             edit_scope=WikiSection.EditScope.ALL,
+            body=bodies.get(template_key, ""),
             last_edited_by=user,
         )
         WikiRevision.objects.create(
@@ -120,6 +123,44 @@ def create_company_wiki(company, user=None):
         )
 
     return document
+
+
+@transaction.atomic
+def seed_company_wiki(company, bodies, dry_run=False):
+    """시드 기업 위키에 기본 내용을 넣는다. 넣은(넣을) 섹션 key 목록을 돌려준다.
+
+    위키가 없으면 내용을 넣어 만든다. 있으면 아무도 고치지 않은 빈 섹션(version 1, 본문 없음)만
+    채운다. 편집으로 치지 않으므로 version · 편집 수는 그대로 두고,
+    version 1 이력의 본문을 같이 바꾼다.
+    """
+    document = WikiDocument.objects.filter(company=company).first()
+
+    if document is None:
+        if not dry_run:
+            create_company_wiki(company, bodies=bodies)
+        return [key for key, _ in COMPANY_SECTIONS if bodies.get(key)]
+
+    sections = (
+        WikiSection.objects.select_for_update()
+        .filter(document=document, template_key__in=bodies, version=1, body="")
+        .order_by("sort_order")
+    )
+    filled = []
+
+    for section in sections:
+        body = bodies[section.template_key]
+
+        if not body:
+            continue
+
+        filled.append(section.template_key)
+
+        if not dry_run:
+            section.body = body
+            section.save(update_fields=["body", "updated_at"])
+            WikiRevision.objects.filter(section=section, version=1).update(body=body)
+
+    return filled
 
 
 SECTION_FORBIDDEN = "WIKI_SECTION_FORBIDDEN"
