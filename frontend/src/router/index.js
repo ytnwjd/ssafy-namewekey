@@ -96,7 +96,19 @@ const router = createRouter({
       component: () => import('@/views/chat/ChatView.vue'),
       meta: { title: '채팅' },
     },
-    { path: '/companies', name: 'companies', component: comingSoon, meta: { title: '기업 위키' } },
+    {
+      path: '/companies',
+      name: 'companies',
+      component: () => import('@/views/companies/CompanyListView.vue'),
+      meta: { title: '기업 위키' },
+    },
+    {
+      // 기업 분석 문서는 다음 작업. 그때까지는 준비 중 화면
+      path: '/companies/:id(\\d+)',
+      name: 'company-detail',
+      component: comingSoon,
+      meta: { title: '기업 위키' },
+    },
 
     // 로그인 · 가입 (로그인 전) · 승인 대기 (승인 전)
     {
