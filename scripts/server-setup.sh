@@ -68,7 +68,7 @@ else
 fi
 
 echo "==> 4/6 swap ${SWAP_SIZE}"
-if swapon --show=NAME --noheadings | grep -qx /swapfile; then
+if grep -qx /swapfile < <(swapon --show=NAME --noheadings); then
   echo "이미 켜져 있음"
 else
   # 지난 실행이 중간에 실패해 반쯤 만든 파일이 남았을 수 있어, 켜져 있지 않으면 지우고 새로 만든다
