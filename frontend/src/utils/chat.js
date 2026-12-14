@@ -126,3 +126,12 @@ export function unreadLabel(count) {
 export function setUnread(rooms, roomId, count) {
   return rooms.map((room) => (room.id === roomId ? { ...room, unreadCount: count } : room))
 }
+
+/** 서버에서 새로 받은 목록의 안 읽은 수만 옮긴 목록. 나머지(정렬 · 마지막 메시지)는 그대로 둔다. */
+export function mergeUnread(rooms, fresh) {
+  const counts = new Map(fresh.map((room) => [room.id, room.unreadCount]))
+
+  return rooms.map((room) =>
+    counts.has(room.id) ? { ...room, unreadCount: counts.get(room.id) } : room,
+  )
+}

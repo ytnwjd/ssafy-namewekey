@@ -6,6 +6,7 @@ import {
   draftError,
   lastMessagePreview,
   mergeMessages,
+  mergeUnread,
   messageText,
   senderName,
   setUnread,
@@ -147,5 +148,25 @@ describe('setUnread', () => {
       { id: 2, unreadCount: 0 },
     ])
     expect(rooms[1].unreadCount).toBe(5)
+  })
+})
+
+describe('mergeUnread', () => {
+  it('새로 받은 목록의 안 읽은 수만 옮긴다', () => {
+    const rooms = [
+      { id: 1, name: '전체', unreadCount: 0 },
+      { id: 2, name: '스터디', unreadCount: 0 },
+    ]
+
+    expect(mergeUnread(rooms, [{ id: 1, name: '바뀐 이름', unreadCount: 3 }])).toEqual([
+      { id: 1, name: '전체', unreadCount: 3 },
+      { id: 2, name: '스터디', unreadCount: 0 },
+    ])
+  })
+
+  it('목록에 없는 방은 그대로 둔다', () => {
+    const rooms = [{ id: 1, unreadCount: 2 }]
+
+    expect(mergeUnread(rooms, [])).toEqual(rooms)
   })
 })

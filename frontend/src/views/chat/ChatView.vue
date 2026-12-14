@@ -7,7 +7,7 @@ import { RouterLink, useRoute } from 'vue-router'
 import { fetchChatRooms, markChatRead } from '@/api/chat'
 import ChatRoomList from '@/components/chat/ChatRoomList.vue'
 import ChatRoomPanel from '@/components/chat/ChatRoomPanel.vue'
-import { bumpRoom, setUnread } from '@/utils/chat'
+import { bumpRoom, mergeUnread, setUnread } from '@/utils/chat'
 
 const route = useRoute()
 
@@ -67,7 +67,22 @@ async function handleRead(roomId, messageId) {
     // 읽음 기록은 실패해도 채팅에 지장이 없다. 다음 메시지 때 다시 보낸다
     if (readSent.get(roomId) === messageId) {
       readSent.delete(roomId)
+      refreshUnread()
     }
+  }
+}
+
+// 먼저 0으로 바꿔 둔 배지를 서버 값으로 되돌린다. 이것도 실패하면 다음 목록 조회 때 맞춰진다
+async function refreshUnread() {
+  try {
+    const fresh = await fetchChatRooms()
+    // 그사이 다시 읽음 요청을 보낸 방은 그 응답이 더 새 값이다
+    rooms.value = mergeUnread(
+      rooms.value,
+      fresh.filter((room) => !readSent.has(room.id)),
+    )
+  } catch {
+    // 알릴 것 없음
   }
 }
 
