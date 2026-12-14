@@ -1,7 +1,8 @@
 """자료 공유 글.
 
 같은 반 안에서만 보인다. 임시 저장(draft)은 작성자만, 숨김 · 삭제 글은 목록에서 빠진다.
-첨부 파일(post_attachment) · 좋아요(post_like)는 각 기능을 만들 때 추가한다.
+첨부 파일(post_attachment)은 그 기능을 만들 때 추가한다.
+좋아요는 한 사람이 한 글에 한 번(post_like), 개수는 목록 정렬용으로 post.like_count에 둔다.
 """
 
 from django.conf import settings
@@ -100,3 +101,28 @@ class Post(TimeStampedModel):
 
     def __str__(self):
         return self.title
+
+
+class PostLike(models.Model):
+    """좋아요 하나. 한 사람이 한 글에 한 번만 누른다."""
+
+    post = models.ForeignKey(
+        Post, verbose_name="글", on_delete=models.CASCADE, related_name="likes"
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="누른 사람",
+        on_delete=models.CASCADE,
+        related_name="post_likes",
+    )
+    created_at = models.DateTimeField("누른 시각", auto_now_add=True)
+
+    class Meta:
+        db_table = "post_like"
+        verbose_name = verbose_name_plural = "자료 좋아요"
+        constraints = [
+            models.UniqueConstraint(fields=["post", "user"], name="uq_post_like_post_user"),
+        ]
+
+    def __str__(self):
+        return f"{self.user_id} → {self.post_id}"
