@@ -22,9 +22,13 @@ ENVELOPE_SOURCE = "django"
 SCHEMA_VERSION = 1
 
 
+# 방 이름 최대 길이 (ChatRoom.name)
+ROOM_NAME_MAX = 50
+
+
 def default_room_name(classroom):
     """반 전체방 이름. 예: "16기 대전 5반 전체" (방 이름은 50자까지)."""
-    return f"{classroom.name} 전체"[:50]
+    return f"{classroom.name} 전체"[:ROOM_NAME_MAX]
 
 
 def lock_classroom(classroom):
@@ -51,11 +55,29 @@ def ensure_default_room(classroom):
     if room is None:
         room = ChatRoom.objects.create(
             classroom=classroom,
-            name=default_room_name(classroom),
+            name=free_room_name(classroom, default_room_name(classroom)),
             room_type=ChatRoom.RoomType.ALL,
             is_default=True,
         )
     return room
+
+
+def free_room_name(classroom, name):
+    """반에서 아직 안 쓴 방 이름. 이미 있으면 뒤에 " 2", " 3" …을 붙인다 (50자 안에서).
+
+    반 전체방 이름은 다른 방이 못 쓰게 막지만, 그 전에 만든 방이 같은 이름을 쓰고 있을 수 있다.
+    그래도 가입 승인(반 전체방 자동 생성)이 (반, 이름) unique에 걸려 실패하지 않게 한다.
+    반 행을 잠근 뒤에 부른다.
+    """
+    taken = set(ChatRoom.objects.filter(classroom=classroom).values_list("name", flat=True))
+    candidate, number = name, 1
+
+    while candidate in taken:
+        number += 1
+        suffix = f" {number}"
+        candidate = f"{name[: ROOM_NAME_MAX - len(suffix)]}{suffix}"
+
+    return candidate
 
 
 @transaction.atomic
@@ -138,12 +160,17 @@ def send_message(user, room, content):
 
     - 닫힌 방은 읽기만 된다 (400 CHAT_ROOM_ARCHIVED).
     - 금칙어는 모든 반 단어와 방의 반 단어로 검사한다 (400 BANNED_WORD_INCLUDED).
+    - 같은 방 메시지는 방 행을 잠그고 저장한다. id를 받은 순서대로 커밋돼서,
+      id가 작은 메시지가 늦게 보여 안 읽은 수(마지막 읽은 id보다 큰 메시지)에서 빠지는 일이 없다.
     """
-    if room.is_archived:
-        raise BusinessError("CHAT_ROOM_ARCHIVED", "닫힌 채팅방이라 메시지를 보낼 수 없어요.", 400)
-
     content = clean_content(content)
     check_banned_words(content, classroom_id=room.classroom_id)
+
+    # 잠금은 커밋까지 유지된다. 닫힘 여부도 잠근 행으로 다시 본다.
+    # no_key: 방에 사람이 들어오는 것(참여자 insert의 외래 키 확인)까지 막지는 않는다
+    locked = ChatRoom.objects.select_for_update(no_key=True).only("is_archived").get(pk=room.pk)
+    if locked.is_archived:
+        raise BusinessError("CHAT_ROOM_ARCHIVED", "닫힌 채팅방이라 메시지를 보낼 수 없어요.", 400)
 
     message = ChatMessage.objects.create(room=room, sender=user, content=content)
 
