@@ -2,7 +2,7 @@
 <script setup>
 import { ArrowLeft, Send } from '@lucide/vue'
 import Button from 'primevue/button'
-import { computed, nextTick, ref, toRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 
 import { useChatMessages } from '@/composables/useChatMessages'
@@ -66,13 +66,21 @@ async function scrollToBottom() {
 
 // 방을 보고 있으면 맨 마지막 메시지까지 읽은 것으로 알린다 (입장 · 새 메시지).
 // 방 id를 같이 보내서, 방을 바꾼 직후 늦게 끝난 요청이 다른 방을 읽음 처리하지 않게 한다
+// 다른 탭을 보고 있을 때 온 메시지는 읽지 않은 것이다 → 탭으로 돌아오면 그때 알린다
 function emitRead() {
+  if (document.visibilityState === 'hidden') {
+    return
+  }
+
   const latest = messages.value.at(-1)
 
   if (latest) {
     emit('read', roomId.value, latest.id)
   }
 }
+
+onMounted(() => document.addEventListener('visibilitychange', emitRead))
+onBeforeUnmount(() => document.removeEventListener('visibilitychange', emitRead))
 
 async function loadLatest(options) {
   if (await history.loadLatest(options)) {
