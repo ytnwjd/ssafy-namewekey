@@ -1,0 +1,78 @@
+"""기업 API.
+
+- 목록: GET /companies/?q=
+  기업 위키 목록 · 기업 추가 전 중복 안내에서 같이 쓴다.
+"""
+
+from django.db.models import BooleanField, Case, DateTimeField, F, IntegerField, Q, When
+from django.db.models.expressions import RawSQL
+from django.db.models.functions import Coalesce, Collate
+from drf_spectacular.utils import extend_schema
+from rest_framework.views import APIView
+
+from apps.common.pagination import PageNumberPagination
+from apps.companies.models import Company, make_name_key
+from apps.companies.serializers import CompanyListParamsSerializer, CompanyListSerializer
+
+
+def escape_like(value):
+    """LIKE 패턴에서 %, _, \\를 글자 그대로 찾게 한다."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def search_companies(companies, q):
+    """이름 · 별칭에 q가 들어간 기업. 이름은 공백을 무시하고도 찾는다 ("LG CNS" ↔ "lgcns")."""
+    condition = Q(name__icontains=q)
+    key = make_name_key(q)
+
+    if key:
+        condition |= Q(name_key__contains=key)
+
+    has_alias = RawSQL(
+        "EXISTS (SELECT 1 FROM unnest(company.aliases) AS alias WHERE alias ILIKE %s)",
+        [f"%{escape_like(q)}%"],
+        output_field=BooleanField(),
+    )
+    return companies.alias(has_alias=has_alias).filter(condition | Q(has_alias=True))
+
+
+@extend_schema(tags=["companies"])
+class CompanyListView(APIView):
+    """기업 목록."""
+
+    @extend_schema(
+        parameters=[CompanyListParamsSerializer], responses=CompanyListSerializer(many=True)
+    )
+    def get(self, request):
+        """숨기지 않은 기업. 기본은 시드 기업 먼저 · 이름순, 아니면 위키 최근 편집순."""
+        params = CompanyListParamsSerializer(data=request.query_params)
+        params.is_valid(raise_exception=True)
+        params = params.validated_data
+
+        companies = Company.objects.filter(is_hidden=False).annotate(
+            wiki_edit_count=Coalesce(
+                F("wiki_document__edit_count"), 0, output_field=IntegerField()
+            ),
+            # 위키를 처음 열 때 문서가 만들어지므로, 편집이 있어야 편집 시각으로 본다
+            last_edited_at=Case(
+                When(wiki_document__edit_count__gt=0, then=F("wiki_document__updated_at")),
+                default=None,
+                output_field=DateTimeField(),
+            ),
+        )
+
+        if params.get("q"):
+            companies = search_companies(companies, params["q"])
+
+        # DB 기본 정렬(en_US)은 한글 순서가 가나다와 달라서 코드 순서(C)로 정렬한다
+        by_name = Collate("name", "C")
+
+        if params["ordering"] == "-last_edited_at":
+            # 편집이 없는 기업은 뒤로. 같으면 이름순
+            companies = companies.order_by(F("last_edited_at").desc(nulls_last=True), by_name, "id")
+        else:
+            companies = companies.order_by("-is_featured", by_name, "id")
+
+        paginator = PageNumberPagination()
+        page = paginator.paginate_queryset(companies, request, view=self)
+        return paginator.get_paginated_response(CompanyListSerializer(page, many=True).data)
