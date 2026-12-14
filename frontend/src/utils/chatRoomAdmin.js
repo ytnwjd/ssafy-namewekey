@@ -28,6 +28,11 @@ export function createRoomDraft(room = null) {
   }
 }
 
+/** 목록에서 고른 기업인지. 고르지 않고 친 글자만 남아 있으면 문자열이라 false. */
+export function isPickedCompany(company) {
+  return Number.isInteger(company?.id)
+}
+
 /** 저장 전에 화면에서 먼저 막을 문제. 필드 이름 → 안내 문구 (문제가 없으면 빈 객체). */
 export function roomDraftErrors(draft, { isNew, needsClass }) {
   const errors = {}
@@ -43,8 +48,8 @@ export function roomDraftErrors(draft, { isNew, needsClass }) {
     errors.classId = '반을 골라 주세요.'
   }
 
-  if (isNew && draft.roomType === 'company' && !draft.company) {
-    errors.company = '기업을 골라 주세요.'
+  if (isNew && draft.roomType === 'company' && !isPickedCompany(draft.company)) {
+    errors.company = '목록에서 기업을 골라 주세요.'
   }
 
   return errors
@@ -57,7 +62,8 @@ export function roomCreatePayload(draft, { isRoot }) {
     roomType: draft.roomType,
     name: draft.name.trim(),
     description: draft.description.trim(),
-    companyId: draft.roomType === 'company' ? (draft.company?.id ?? null) : null,
+    companyId:
+      draft.roomType === 'company' && isPickedCompany(draft.company) ? draft.company.id : null,
     // 반 전체방은 서버가 항상 기본 방으로 만든다
     isDefault: draft.roomType === 'all' ? true : draft.isDefault,
   }

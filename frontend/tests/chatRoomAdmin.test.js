@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   changedRoomFields,
   createRoomDraft,
+  isPickedCompany,
   roomCreatePayload,
   roomDraftErrors,
   roomTypeLabel,
@@ -63,6 +64,14 @@ describe('roomDraftErrors', () => {
     )
   })
 
+  it('기업 이름만 치고 목록에서 고르지 않으면 막는다', () => {
+    const typed = draft({ roomType: 'company', company: '카카' })
+    const picked = draft({ roomType: 'company', company: { id: 9, name: '카카오' } })
+
+    expect(roomDraftErrors(typed, { isNew: true })).toHaveProperty('company')
+    expect(roomDraftErrors(picked, { isNew: true })).toEqual({})
+  })
+
   it('고칠 때는 이름만 본다', () => {
     expect(roomDraftErrors(draft({ roomType: 'company' }), { isNew: false })).toEqual({})
   })
@@ -107,5 +116,20 @@ describe('changedRoomFields', () => {
 
   it('바뀐 게 없으면 null', () => {
     expect(changedRoomFields(room, { ...createRoomDraft(room), name: ' 코테 ' })).toBeNull()
+  })
+})
+
+describe('isPickedCompany', () => {
+  it('id가 정수인 기업만 고른 것으로 본다', () => {
+    expect(isPickedCompany({ id: 9, name: '카카오' })).toBe(true)
+    expect(isPickedCompany('카카오')).toBe(false)
+    expect(isPickedCompany({ id: '9' })).toBe(false)
+    expect(isPickedCompany(null)).toBe(false)
+  })
+
+  it('고르지 않은 기업은 요청에 넣지 않는다', () => {
+    const draft = { ...createRoomDraft(), roomType: 'company', name: '방', company: '카카' }
+
+    expect(roomCreatePayload(draft, { isRoot: false }).companyId).toBeNull()
   })
 })

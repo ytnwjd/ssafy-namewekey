@@ -27,17 +27,27 @@ const props = defineProps({
   room: { type: Object, default: null },
   /** 루트가 고를 수 있는 반 목록 */
   classes: { type: Array, default: () => [] },
+  /** 반 목록을 못 불러왔을 때 안내 문구 */
+  classesError: { type: String, default: '' },
+  isLoadingClasses: { type: Boolean, default: false },
+  /** 루트가 새 방을 만들 때 미리 골라 둘 반 (목록에서 보고 있는 반) */
+  defaultClassId: { type: Number, default: null },
   isSubmitting: { type: Boolean, default: false },
   error: { type: String, default: '' },
 })
 
-const emit = defineEmits(['save', 'close'])
+const emit = defineEmits(['save', 'close', 'reload-classes'])
 
 const auth = useAuthStore()
 
-const draft = ref(createRoomDraft(props.room))
+const draft = ref({
+  ...createRoomDraft(props.room),
+  ...(!props.room && auth.isRoot && { classId: props.defaultClassId }),
+})
 const showErrors = ref(false)
 const companies = ref([])
+// 기업 검색이 실패했을 때 안내 (결과 없음과 구분한다)
+const companySearchError = ref('')
 
 const isNew = computed(() => !props.room)
 const errors = computed(() =>
@@ -58,9 +68,11 @@ async function searchCompanies(event) {
 
   try {
     companies.value = await fetchCompanyOptions(event.query, { signal: controller.signal })
+    companySearchError.value = ''
   } catch (failure) {
     if (failure.code !== 'REQUEST_CANCELED') {
       companies.value = []
+      companySearchError.value = '기업을 찾지 못했어요. 잠시 뒤 다시 입력해 주세요.'
     }
   }
 }
@@ -119,10 +131,22 @@ function handleVisible(visible) {
           :options="classes"
           option-label="name"
           option-value="id"
-          placeholder="반을 골라 주세요"
+          :placeholder="isLoadingClasses ? '반 목록을 불러오는 중이에요' : '반을 골라 주세요'"
+          :loading="isLoadingClasses"
           :invalid="Boolean(errors.classId)"
           :disabled="isSubmitting"
         />
+        <div v-if="isNew && auth.isRoot && classesError" class="load-error" role="alert">
+          <span>{{ classesError }}</span>
+          <Button
+            label="다시 불러오기"
+            size="small"
+            severity="secondary"
+            variant="text"
+            :loading="isLoadingClasses"
+            @click="emit('reload-classes')"
+          />
+        </div>
         <p v-else class="fixed">{{ classText }}</p>
         <p v-if="errors.classId" class="error">{{ errors.classId }}</p>
       </div>
@@ -159,6 +183,7 @@ function handleVisible(visible) {
           @complete="searchCompanies"
         />
         <p v-if="errors.company" id="room-company-error" class="error">{{ errors.company }}</p>
+        <p v-else-if="companySearchError" class="error" role="alert">{{ companySearchError }}</p>
       </div>
 
       <div class="field">
@@ -256,6 +281,13 @@ function handleVisible(visible) {
 }
 
 .error {
+  color: var(--color-danger);
+}
+
+.load-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   color: var(--color-danger);
 }
 

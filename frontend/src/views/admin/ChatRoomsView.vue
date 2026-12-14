@@ -29,6 +29,9 @@ const isLoading = ref(false)
 const error = ref(null)
 
 const classes = ref([])
+// 반 목록을 못 불러왔으면 만들기 창에서 알리고 다시 불러온다 (루트만)
+const classesError = ref('')
+const isLoadingClasses = ref(false)
 // 편집 창. undefined면 닫힘, null이면 새 방, 객체면 그 방 고치기
 const editing = ref(undefined)
 const isSubmitting = ref(false)
@@ -86,6 +89,11 @@ watch(classId, () => goToPage(1))
 function openEditor(room = null) {
   editing.value = room
   dialogError.value = ''
+
+  // 처음에 반 목록을 못 불러왔으면 새 방을 만들 때 다시 불러 본다
+  if (auth.isRoot && room === null && !classes.value.length) {
+    loadClasses()
+  }
 }
 
 function closeEditor() {
@@ -114,7 +122,12 @@ async function handleSave(payload) {
   } catch (failure) {
     const details = failure.details ?? {}
     dialogError.value =
-      details.name?.[0] ?? details.classId?.[0] ?? details.companyId?.[0] ?? failure.message
+      details.name?.[0] ??
+      details.description?.[0] ??
+      details.classId?.[0] ??
+      details.companyId?.[0] ??
+      details.roomType?.[0] ??
+      failure.message
   } finally {
     isSubmitting.value = false
   }
@@ -141,18 +154,30 @@ async function toggleArchived(room) {
     })
   } catch (failure) {
     toast.add({ severity: 'error', summary: failure.message, life: 5000 })
+  }
+
+  // 목록을 다시 받을 때까지 잠가 둔다. 그 전에 누르면 바뀌기 전 상태(닫힘 · 열림)로 또 보낸다
+  try {
+    await load()
   } finally {
     busyId.value = null
   }
-
-  await load()
 }
 
 async function loadClasses() {
+  if (isLoadingClasses.value) {
+    return
+  }
+
+  isLoadingClasses.value = true
+  classesError.value = ''
+
   try {
     classes.value = await fetchClasses()
   } catch (failure) {
-    console.error(failure)
+    classesError.value = failure.message || '반 목록을 불러오지 못했어요.'
+  } finally {
+    isLoadingClasses.value = false
   }
 }
 
@@ -227,6 +252,7 @@ onMounted(() => {
             severity="secondary"
             variant="outlined"
             :aria-label="`${item.name} 고치기`"
+            :disabled="isLoading || busyId !== null"
             @click="openEditor(item)"
           />
           <Button
@@ -235,7 +261,7 @@ onMounted(() => {
             :severity="item.isArchived ? 'secondary' : 'danger'"
             variant="outlined"
             :aria-label="`${item.name} ${item.isArchived ? '다시 열기' : '닫기'}`"
-            :disabled="busyId !== null"
+            :disabled="isLoading || busyId !== null"
             @click="toggleArchived(item)"
           />
         </div>
@@ -254,10 +280,14 @@ onMounted(() => {
       v-if="editing !== undefined"
       :room="editing"
       :classes="classes"
+      :classes-error="classesError"
+      :is-loading-classes="isLoadingClasses"
+      :default-class-id="classId"
       :is-submitting="isSubmitting"
       :error="dialogError"
       @save="handleSave"
       @close="closeEditor"
+      @reload-classes="loadClasses"
     />
   </section>
 </template>
