@@ -16,12 +16,12 @@ RUN pip install -r requirements.txt
 
 COPY backend/ ./
 
-# 공통 사전 파일은 스킬 로더 · 스킬 YAML · 기업 시드 YAML만 이미지에 포함한다.
+# 공통 사전 파일은 스킬 로더 · 스킬 YAML · 기업 시드 YAML(기업 목록 · 위키 기본 내용)만 이미지에 포함한다.
 # 현재 data는 __init__.py가 없는 네임스페이스 패키지로 불러온다.
 # 로더가 data.common의 다른 모듈에 의존하게 되면 COPY 범위와 이미지 검증 조건을 함께 갱신한다.
 COPY data/common/skill_dictionary.py ./data/common/
 COPY data/config/skills.yaml ./data/config/
-COPY data/config/companies.yaml ./data/config/
+COPY data/config/companies.yaml data/config/company_wiki.yaml ./data/config/
 
 # root가 아닌 사용자로 실행한다. 볼륨을 붙일 폴더는 미리 만들어 소유자를 맞춘다
 RUN useradd --create-home --uid 1000 app \
