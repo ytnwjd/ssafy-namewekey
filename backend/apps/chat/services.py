@@ -115,12 +115,17 @@ def send_message(user, room, content):
 
     - 닫힌 방은 읽기만 된다 (400 CHAT_ROOM_ARCHIVED).
     - 금칙어는 모든 반 단어와 방의 반 단어로 검사한다 (400 BANNED_WORD_INCLUDED).
+    - 같은 방 메시지는 방 행을 잠그고 저장한다. id를 받은 순서대로 커밋돼서,
+      id가 작은 메시지가 늦게 보여 안 읽은 수(마지막 읽은 id보다 큰 메시지)에서 빠지는 일이 없다.
     """
-    if room.is_archived:
-        raise BusinessError("CHAT_ROOM_ARCHIVED", "닫힌 채팅방이라 메시지를 보낼 수 없어요.", 400)
-
     content = clean_content(content)
     check_banned_words(content, classroom_id=room.classroom_id)
+
+    # 잠금은 커밋까지 유지된다. 닫힘 여부도 잠근 행으로 다시 본다.
+    # no_key: 방에 사람이 들어오는 것(참여자 insert의 외래 키 확인)까지 막지는 않는다
+    locked = ChatRoom.objects.select_for_update(no_key=True).only("is_archived").get(pk=room.pk)
+    if locked.is_archived:
+        raise BusinessError("CHAT_ROOM_ARCHIVED", "닫힌 채팅방이라 메시지를 보낼 수 없어요.", 400)
 
     message = ChatMessage.objects.create(room=room, sender=user, content=content)
 

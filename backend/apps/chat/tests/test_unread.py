@@ -2,6 +2,7 @@
 
 import threading
 from datetime import timedelta
+from unittest import mock
 
 import pytest
 from django.db import connection, transaction
@@ -193,3 +194,59 @@ def test_concurrent_old_read_waits_and_does_not_move_back(me, friend, room):
 
     assert errors == []
     assert ChatRoomMember.objects.get(room=room, user=me).last_read_message_id == new.pk
+
+
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
+def test_message_committed_late_is_still_unread(classroom, me, friend, room):
+    """!70 리뷰 재현: id를 먼저 받은 메시지가 늦게 커밋돼도 안 읽은 수에서 빠지지 않는다.
+
+    1. 친구 메시지가 id를 받고 커밋 전에 멈춘다.
+    2. 다른 친구가 같은 방에 보낸다 → 방 잠금 때문에 앞 메시지 커밋을 기다려야 한다.
+    3. 그사이 나는 보이는 마지막 메시지까지 읽는다.
+    잠금이 없으면 3에서 뒤 메시지(큰 id)를 읽어, 늦게 커밋된 앞 메시지(작은 id)가 0으로 빠진다.
+    """
+    other = member("다른친구", classroom)
+    holding = threading.Event()
+    release = threading.Event()
+    errors = []
+    create = ChatMessage.objects.create
+
+    def create_then_hold(**kwargs):
+        message = create(**kwargs)
+        if threading.current_thread().name == "first":
+            holding.set()
+            release.wait(5)
+        return message
+
+    def send(user, content):
+        try:
+            send_message(user, room, content)
+        except Exception as error:  # pragma: no cover - 실패 원인을 테스트에 남긴다
+            errors.append(error)
+        finally:
+            connection.close()
+
+    with mock.patch.object(ChatMessage.objects, "create", side_effect=create_then_hold):
+        first = threading.Thread(target=send, args=(friend, "먼저 id 받음"), name="first")
+        first.start()
+        assert holding.wait(5)
+        second = threading.Thread(target=send, args=(other, "나중에 보냄"))
+        second.start()
+        second.join(0.5)
+        second_waited = second.is_alive()
+
+        # 지금 보이는 마지막 메시지까지 읽는다
+        seen = ChatMessage.objects.filter(room=room).order_by("-id").first()
+        if seen is not None:
+            client_for(me).put(read_url(room.pk), {"message_id": seen.pk}, format="json")
+
+        release.set()
+        first.join(5)
+        second.join(5)
+
+    assert errors == []
+    # 내가 본 메시지만 빼고 모두 안 읽음이어야 한다
+    total = ChatMessage.objects.filter(room=room).count()
+    assert total == 2
+    assert unread_of(me, room.pk) == total - (1 if seen else 0)
+    assert second_waited
