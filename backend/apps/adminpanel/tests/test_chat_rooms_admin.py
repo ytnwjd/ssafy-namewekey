@@ -9,10 +9,11 @@ from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import AccessToken
 
 from apps.accounts.models import Classroom, User
-from apps.chat.models import ChatRoom, ChatRoomMember
+from apps.chat.models import ChatOutbox, ChatRoom, ChatRoomMember
 from apps.chat.room_admin import create_room
 from apps.chat.services import ensure_default_room, join_default_rooms, send_message
 from apps.common.exceptions import BusinessError
+from apps.common.models import BannedWord
 from apps.companies.models import Company
 
 pytestmark = pytest.mark.django_db
@@ -320,6 +321,29 @@ def test_company_options_search_by_name(users):
     assert client_for(users["member"]).get(COMPANIES).status_code == 403
 
 
+def test_company_options_ignore_spaces_and_case(users):
+    Company.objects.create(name="LG CNS")
+    Company.objects.create(name="네이버")
+    client = client_for(users["leader"])
+
+    for query in ("lgcns", "LG CNS", "Lg cn"):
+        response = client.get(COMPANIES, {"q": query})
+        assert [item["name"] for item in response.json()["data"]] == ["LG CNS"], query
+
+
+def test_company_options_are_in_korean_order(users):
+    for name in ("하나", "가나", "나라"):
+        Company.objects.create(name=f"정렬테스트{name}")
+
+    response = client_for(users["leader"]).get(COMPANIES, {"q": "정렬테스트"})
+
+    assert [item["name"] for item in response.json()["data"]] == [
+        "정렬테스트가나",
+        "정렬테스트나라",
+        "정렬테스트하나",
+    ]
+
+
 # 동시성
 
 
@@ -349,3 +373,126 @@ def test_concurrent_class_room_creation_makes_one(classes, users):
 
     assert sorted(results) == ["CHAT_ROOM_DUPLICATED", "created"]
     assert ChatRoom.objects.filter(classroom=mine, room_type="all").count() == 1
+
+
+# 반 전체방 이름 (리뷰: 같은 이름의 주제방 때문에 가입 승인이 롤백되던 문제)
+
+DEFAULT_NAME = "테스트 99기 서울 1반 전체"
+
+
+@pytest.mark.parametrize("room_type", ["topic", "company"])
+def test_other_room_cannot_take_class_room_name(classes, users, company, room_type):
+    mine, _ = classes
+    ChatRoom.objects.filter(classroom=mine, room_type="all").delete()
+    body = {"room_type": room_type, "name": DEFAULT_NAME}
+    if room_type == "company":
+        body["company_id"] = company.pk
+
+    response = create(users["leader"], **body)
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "CHAT_ROOM_DUPLICATED"
+    assert not ChatRoom.objects.filter(classroom=mine, name=DEFAULT_NAME).exists()
+
+
+def test_rename_to_class_room_name_is_409_even_without_class_room(classes, users):
+    mine, _ = classes
+    ChatRoom.objects.filter(classroom=mine, room_type="all").delete()
+    room = ChatRoom.objects.create(classroom=mine, name="코테", room_type="topic")
+
+    response = client_for(users["leader"]).patch(
+        detail_url(room.pk), {"name": DEFAULT_NAME}, format="json"
+    )
+
+    assert response.status_code == 409
+    room.refresh_from_db()
+    assert room.name == "코테"
+
+
+def test_class_room_can_take_back_its_name(classes, users):
+    room = ensure_default_room(classes[0])
+    client = client_for(users["leader"])
+    client.patch(detail_url(room.pk), {"name": "우리 반"}, format="json")
+
+    response = client.patch(detail_url(room.pk), {"name": DEFAULT_NAME}, format="json")
+
+    assert response.status_code == 200
+    room.refresh_from_db()
+    assert room.name == DEFAULT_NAME
+
+
+def test_approval_succeeds_when_old_room_already_uses_class_room_name(classes, users):
+    """막기 전에 만든 주제방이 기본 이름을 쓰고 있어도 승인 · 반 전체방 생성 · 참여가 된다."""
+    mine, _ = classes
+    ChatRoom.objects.filter(classroom=mine, room_type="all").delete()
+    topic = ChatRoom.objects.create(classroom=mine, name=DEFAULT_NAME, room_type="topic")
+    newcomer = make_user("newcomer", mine, status=User.Status.PENDING)
+
+    response = client_for(users["root"]).post(
+        f"/api/v1/admin/signup-requests/{newcomer.pk}/decision/", {"decision": "approve"}
+    )
+
+    assert response.status_code == 200, response.json()
+    newcomer.refresh_from_db()
+    assert newcomer.status == User.Status.APPROVED
+    class_room = ChatRoom.objects.get(classroom=mine, room_type="all")
+    assert class_room.name == f"{DEFAULT_NAME} 2"
+    assert ChatRoomMember.objects.filter(room=class_room, user=newcomer).exists()
+    assert ChatRoom.objects.get(pk=topic.pk).name == DEFAULT_NAME
+
+
+def test_send_to_room_closed_after_it_was_read_is_blocked(classes, users):
+    """보내기 전에 읽은 방 정보가 '열림'이어도, 그사이 닫혔으면 메시지를 남기지 않는다."""
+    room = ensure_default_room(classes[0])
+    stale = ChatRoom.objects.get(pk=room.pk)
+    client_for(users["leader"]).patch(detail_url(room.pk), {"is_archived": True}, format="json")
+
+    with pytest.raises(BusinessError) as error:
+        send_message(users["member"], stale, "닫히기 직전에 보낸 메시지")
+
+    assert error.value.code == "CHAT_ROOM_ARCHIVED"
+    assert not room.messages.exists()
+    assert not ChatOutbox.objects.exists()
+
+
+# 금칙어 (방 이름 · 설명도 반 사람 모두에게 보인다)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"name": "나쁜말 방"}, {"name": "코테", "description": "우리반나쁜말 금지"}],
+)
+def test_create_with_banned_word_is_400(classes, users, body):
+    mine, _ = classes
+    BannedWord.objects.create(word="나쁜말")
+    BannedWord.objects.create(word="우리반나쁜말", classroom=mine)
+
+    response = create(users["leader"], **body)
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "BANNED_WORD_INCLUDED"
+    assert not ChatRoom.objects.filter(classroom=mine, room_type="topic").exists()
+
+
+def test_rename_with_banned_word_is_400(classes, users):
+    mine, _ = classes
+    BannedWord.objects.create(word="나쁜말")
+    room = ChatRoom.objects.create(classroom=mine, name="코테", room_type="topic")
+    client = client_for(users["leader"])
+
+    response = client.patch(detail_url(room.pk), {"description": "나쁜말"}, format="json")
+
+    assert response.status_code == 400
+    room.refresh_from_db()
+    assert room.description == ""
+    # 닫기 · 다시 열기만 할 때는 이미 있는 이름을 다시 검사하지 않는다
+    assert (
+        client.patch(detail_url(room.pk), {"is_archived": True}, format="json").status_code == 200
+    )
+
+
+def test_other_class_banned_word_is_allowed(classes, users):
+    _, other = classes
+    BannedWord.objects.create(word="다른반단어", classroom=other)
+
+    assert create(users["leader"], name="다른반단어 방").status_code == 201
