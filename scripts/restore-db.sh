@@ -65,7 +65,9 @@ if [[ "${1:-}" == "--check" ]]; then
   take_lock
   load_config
   domain="$(service_domain)"
-  if wait_backend_db && check_http && check_channel_layer >/dev/null; then
+  # Redis 확인 출력은 성공하면 버리고, 실패하면 원인을 보여 준다
+  if wait_backend_db && check_http && { layer_out="$(check_channel_layer 2>&1)" \
+      || { printf 'Redis 채널 레이어 확인 실패:\n%s\n' "$layer_out" >&2; false; }; }; then
     echo "SERVICE_OK (backend DB · migrate --check · HTTP · Redis 확인 통과)"
     exit 0
   fi
@@ -97,10 +99,7 @@ if [[ "$mode" == "restore" ]]; then
 fi
 command -v python3 >/dev/null || fail "python3가 없습니다. sudo apt-get install -y python3"
 docker info >/dev/null 2>&1 || fail "Docker에 연결할 수 없습니다 (docker info 실패)."
-# 커밋 안 된 수정이 있으면 HEAD와 다른 코드로 이미지가 빌드된다
-dirty="$(git status --porcelain)" || fail "git 상태를 읽지 못했습니다."
-[[ -z "$dirty" ]] || fail "커밋되지 않은 변경이 있습니다. 서버에서는 코드를 고치지 않습니다:
-$dirty"
+require_clean_tree
 load_config
 domain="$(service_domain)"
 backend_image="$(config_value image backend)"

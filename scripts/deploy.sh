@@ -40,6 +40,19 @@ source "$ROOT/scripts/lib/common.sh"
 # 인증서 폴더는 보통 root만 열 수 있어(700) sudo로 확인한다. 읽을 수 있으면 sudo 없이 확인한다
 as_root() { if [[ -r "$cert_dir" && -x "$cert_dir" ]]; then "$@"; else sudo "$@"; fi; }
 
+# 인증서 파일이 있는지, 개인 키는 소유자만 읽는지 확인한다
+check_cert() {
+  # sudo 명령에 들어가는 경로라 절대 경로 · 안전한 문자만 받는다 (값은 항상 따옴표로 넘겨 셸이 해석하지 않는다)
+  [[ "$cert_dir" =~ ^/[A-Za-z0-9._/-]+$ ]] || fail "인증서 폴더 경로가 올바르지 않습니다: $cert_dir"
+  # -s: 파일이 있고 비어 있지 않음
+  as_root test -s "$cert_dir/origin.pem" || fail "$cert_dir/origin.pem 이 없습니다."
+  as_root test -s "$cert_dir/origin.key" || fail "$cert_dir/origin.key 가 없습니다."
+  # 그룹 · 다른 사용자 권한이 하나라도 있으면 중단
+  local key_mode
+  key_mode="$(as_root stat -c '%a' "$cert_dir/origin.key")"
+  [[ "$key_mode" =~ ^[0-7]00$ ]] || fail "origin.key 권한이 $key_mode 입니다. sudo chmod 600 $cert_dir/origin.key 후 다시 실행해 주세요."
+}
+
 # compose 설정 · .env · 인증서를 확인하고 값을 꺼내 둔다. git pull로 compose 파일이 바뀔 수 있어 pull 뒤에 한 번 더 부른다
 check_config() {
   # 빌드 전에 compose 파일 · .env 값이 제대로 합쳐지는지 먼저 확인한다
@@ -51,13 +64,7 @@ check_config() {
   [[ -n "$backend_image" ]] || fail "backend 이미지 이름을 읽지 못했습니다."
   cert_dir="$(config_value mount web /etc/nginx/certs)"
   [[ -n "$cert_dir" ]] || fail "web 서비스에 인증서 폴더가 마운트되지 않습니다 (docker-compose.prod.yml 확인)."
-  # -s: 파일이 있고 비어 있지 않음
-  as_root test -s "$cert_dir/origin.pem" || fail "$cert_dir/origin.pem 이 없습니다."
-  as_root test -s "$cert_dir/origin.key" || fail "$cert_dir/origin.key 가 없습니다."
-  # 개인 키는 소유자만 읽을 수 있어야 한다 (그룹 · 다른 사용자 권한이 하나라도 있으면 중단)
-  local key_mode
-  key_mode="$(as_root stat -c '%a' "$cert_dir/origin.key")"
-  [[ "$key_mode" =~ ^[0-7]00$ ]] || fail "origin.key 권한이 $key_mode 입니다. sudo chmod 600 $cert_dir/origin.key 후 다시 실행해 주세요."
+  check_cert
   domain="$(service_domain)"
 }
 
@@ -82,7 +89,8 @@ record() {
 # (잠금을 잡았을 때만. 잠금을 못 잡았으면 다른 작업이 쓰는 중일 수 있다)
 on_exit() {
   local code=$?
-  [[ $HAVE_LOCK -eq 1 ]] && rm -f -- backups/.wekey-*.sql.gz.partial 2>/dev/null || true
+  # 임시 백업은 잠금을 잡은 작업만 만들므로, 잠금을 쥔 지금 남은 것은 이 배포나 예전에 끊긴 작업의 찌꺼기뿐이다
+  [[ ${HAVE_LOCK:-0} -eq 1 ]] && rm -f -- backups/.wekey-*.sql.gz.partial 2>/dev/null || true
   if [[ $started -eq 1 && $deployed -eq 0 ]]; then
     record failed || true
     printf 'DEPLOY_FAILED (배포 ID %s, 단계: %s). 백업은 지우지 않았습니다.\n' "$deployment_id" "$stage" >&2
@@ -92,15 +100,13 @@ on_exit() {
 trap on_exit EXIT
 
 # 두 배포가 동시에 돌면 백업 · 빌드 · 재시작이 섞인다. 먼저 잡은 쪽만 진행하고 나머지는 바로 멈춘다
+# 잠금 파일은 common.sh의 LOCK_FILE (기본 /var/lib/wekey/deploy.lock, restore-db.sh와 같은 파일)
 take_lock
 
 log "1/7 사전 확인 (배포 ID $deployment_id)"
 # 0이나 음수면 정리 단계가 기존 백업을 모두 지운다. 너무 큰 수는 셸 계산이 넘친다. 백업 전에 먼저 막는다
 [[ "$BACKUP_KEEP" =~ ^[1-9][0-9]{0,2}$ ]] || fail "BACKUP_KEEP은 1~999 사이의 정수여야 합니다 (지금: $BACKUP_KEEP)."
-# 커밋 안 된 수정 · 새 파일이 있으면 master와 다른 코드가 빌드된다. .env · backups/는 .gitignore라 안 잡힌다
-dirty="$(git status --porcelain)"
-[[ -z "$dirty" ]] || fail "커밋되지 않은 변경이 있습니다. 서버에서는 코드를 고치지 않습니다:
-$dirty"
+require_clean_tree
 [[ -f .env ]] || fail ".env가 없습니다. cp .env.example .env 후 값을 채워 주세요."
 # 설정 JSON을 읽는 데 쓴다 (GCP Ubuntu 이미지에는 기본으로 들어 있다)
 command -v python3 >/dev/null || fail "python3가 없습니다. sudo apt-get install -y python3"

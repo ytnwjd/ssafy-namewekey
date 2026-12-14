@@ -12,7 +12,8 @@ HAVE_LOCK=0  # 잠금을 잡은 뒤에만 임시 백업을 지운다 (다른 작
 # 서버 안에서 443으로 상태를 확인할 주소 (보통 그대로 둔다)
 CHECK_ADDR="${DEPLOY_CHECK_ADDR:-127.0.0.1}"
 # 이미지에 붙는 커밋 라벨 (backend/Dockerfile의 LABEL)
-COMMIT_LABEL="org.wekey.commit"
+# docker inspect 형식 문자열에 그대로 들어가므로 외부 값으로 바꾸지 않는 고정 상수로 둔다
+readonly COMMIT_LABEL="org.wekey.commit"
 
 compose() { docker compose "$@"; }
 log() { printf '\n==> %s\n' "$*"; }
@@ -21,7 +22,9 @@ log() { printf '\n==> %s\n' "$*"; }
 take_lock() {
   [[ -f "$LOCK_FILE" ]] || fail "$LOCK_FILE 이 없습니다. sudo bash scripts/server-setup.sh 를 한 번 실행해 주세요."
   # >>: 파일을 비우지 않고 연다 (다른 계정이 만든 잠금 파일도 그룹 쓰기 권한으로 연다)
-  exec 9>>"$LOCK_FILE"
+  # 파일은 있어도 권한이 없으면 열기가 실패한다. 그냥 두면 set -e로 안내 없이 끝나므로 직접 알려 준다
+  { exec 9>>"$LOCK_FILE"; } 2>/dev/null \
+    || fail "$LOCK_FILE 을 열 수 없습니다. 이 계정이 docker 그룹인지(id), 다시 접속했는지 확인해 주세요."
   flock -n 9 || fail "다른 배포나 DB 복원이 진행 중입니다. 끝난 뒤 다시 실행해 주세요."
   HAVE_LOCK=1
 }
@@ -63,6 +66,9 @@ service_domain() {
   local domain
   domain="$(config_value env backend ALLOWED_HOSTS | cut -d, -f1 | tr -d '[:space:]')"
   [[ -n "$domain" ]] || fail ".env의 ALLOWED_HOSTS가 비어 있습니다."
+  # curl 주소 · --resolve에 그대로 들어가므로 도메인 문자만 받는다 (Django의 '*' · '.example.com' 같은 패턴도 안 됨)
+  [[ "$domain" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$ ]] \
+    || fail "ALLOWED_HOSTS의 첫 값은 도메인이어야 합니다 (지금: $domain). 예: wekey.example.com"
   printf '%s' "$domain"
 }
 
@@ -81,7 +87,9 @@ running_backend_image() {
   docker inspect -f '{{.Image}}' "$id"
 }
 
-# 서버 안에서 443으로 바로 확인한다. Origin 인증서는 Cloudflare 전용이라 -k로 검증을 건너뛴다
+# 서버 안에서 443으로 바로 확인한다. -k로 인증서 검증을 건너뛴다: Origin 인증서는 Cloudflare Origin CA가 서명해
+# 공개 신뢰 목록에 없어서, 서버에 제대로 있어도 curl 검증은 항상 실패한다. 인증서가 없으면 nginx가 아예 뜨지 않아
+# 여기까지 오지 않는다. 확인 대상은 같은 서버(127.0.0.1)라 중간자 위험도 없다
 http_code() {
   curl -sk -o /dev/null -w '%{http_code}' --max-time 10 --resolve "$domain:443:$CHECK_ADDR" \
     "https://$domain$1" || true
@@ -110,15 +118,24 @@ check_http() {
 
 # 떠 있는 backend 컨테이너 설정 그대로 확인한다
 #   SELECT 1 (DB 접속 · 인증), migrate --check (적용 안 된 마이그레이션이 있으면 실패)
+# 파이썬 코드는 따옴표가 겹치지 않게 heredoc으로 변수에 받아 -c로 넘긴다.
+# 표준 입력으로 넘기지 않는 이유: manage.py shell은 시작 순간 입력이 아직 도착하지 않았으면 대화형 셸로 바뀌어,
+# 예외가 나도 종료 코드 0으로 끝날 수 있다 (확인이 잘못 통과)
 check_backend_db() {
-  compose exec -T backend python manage.py shell -c \
-    "from django.db import connection; connection.cursor().execute('SELECT 1')" \
+  local code
+  code="$(cat <<'PY'
+from django.db import connection
+connection.cursor().execute("SELECT 1")
+PY
+)"
+  compose exec -T backend python manage.py shell -c "$code" \
     && compose exec -T backend python manage.py migrate --check >/dev/null
 }
 
 # Redis 채널 레이어로 메시지를 보내고 다시 받아 본다 (채팅 실시간 전달이 쓰는 길)
 check_channel_layer() {
-  compose exec -T backend python manage.py shell -c "
+  local code
+  code="$(cat <<'PY'
 import asyncio
 from channels.layers import get_channel_layer
 
@@ -130,7 +147,20 @@ async def main():
     assert message['type'] == 'deploy.check'
 
 asyncio.run(main())
-"
+PY
+)"
+  compose exec -T backend python manage.py shell -c "$code"
+}
+
+# 커밋 안 된 수정 · 새 파일이 있으면 HEAD와 다른 코드가 빌드된다. .env · backups/는 .gitignore라 안 잡힌다
+# git status는 특이한 경로를 따옴표 · 이스케이프로 감싸 한 줄에 하나씩 준다. 개수와 앞 10줄만 보여 준다
+require_clean_tree() {
+  local dirty count
+  dirty="$(git status --porcelain)" || fail "git 상태를 읽지 못했습니다."
+  [[ -z "$dirty" ]] && return 0
+  count="$(printf '%s\n' "$dirty" | wc -l | tr -d ' ')"
+  fail "커밋되지 않은 변경이 ${count}개 있습니다. 서버에서는 코드를 고치지 않습니다 (앞 10개):
+$(printf '%s\n' "$dirty" | head -n 10)"
 }
 
 # backend 컨테이너가 떠서 DB 확인을 통과할 때까지 최대 60초 기다린다
