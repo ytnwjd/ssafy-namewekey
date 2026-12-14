@@ -3,8 +3,13 @@ import { describe, expect, it } from 'vitest'
 import {
   companyAliases,
   companyInitial,
+  companySubmitError,
+  createCompanyForm,
+  parseAliases,
   parseCompanyQuery,
+  toCompanyPayload,
   toCompanyQuery,
+  validateCompanyForm,
 } from '@/utils/companies'
 
 describe('기업 목록 주소', () => {
@@ -46,5 +51,79 @@ describe('기업 카드', () => {
     expect(companyAliases(['a', 'b', 'c'])).toEqual({ shown: ['a', 'b'], rest: 1 })
     expect(companyAliases(['a'])).toEqual({ shown: ['a'], rest: 0 })
     expect(companyAliases()).toEqual({ shown: [], rest: 0 })
+  })
+})
+
+describe('기업 추가 폼', () => {
+  it('별칭은 쉼표로 나누고, 빈 값 · 이름과 같은 값 · 겹치는 값(공백 · 대소문자 무시)은 뺀다', () => {
+    expect(parseAliases(' Woori ,woori, 우리 회사,, 배달의  민족 ', '우리회사')).toEqual([
+      'Woori',
+      '배달의 민족',
+    ])
+  })
+
+  it('이름은 글자 · 숫자가 있어야 하고 길이 제한을 지킨다', () => {
+    const form = { ...createCompanyForm(), name: '  !! ' }
+
+    expect(validateCompanyForm(form)).toEqual({ name: '기업 이름을 입력해 주세요.' })
+    expect(validateCompanyForm({ ...form, name: '가'.repeat(101) }).name).toContain('100자')
+    expect(validateCompanyForm({ ...form, name: '42dot' })).toEqual({})
+  })
+
+  it('별칭 수 · 길이, 업종 길이', () => {
+    const base = { ...createCompanyForm(), name: '회사' }
+    const many = Array.from({ length: 11 }, (_, index) => `별칭${index}`).join(',')
+
+    expect(validateCompanyForm({ ...base, aliases: many }).aliases).toContain('10개')
+    expect(validateCompanyForm({ ...base, aliases: '가'.repeat(51) }).aliases).toContain('50자')
+    expect(validateCompanyForm({ ...base, industry: '가'.repeat(31) }).industry).toContain('30자')
+  })
+
+  it('보낼 본문은 공백을 정리한다', () => {
+    expect(
+      toCompanyPayload({ name: ' 우리  회사 ', aliases: 'Woori, ', industry: ' IT ' }),
+    ).toEqual({
+      name: '우리 회사',
+      aliases: ['Woori'],
+      industry: 'IT',
+    })
+  })
+})
+
+describe('기업 추가 실패', () => {
+  it('겹치면 후보를 돌려준다', () => {
+    const candidates = [{ id: 1, name: '네이버', aliases: [] }]
+
+    expect(
+      companySubmitError({
+        code: 'COMPANY_DUPLICATED',
+        message: '이미 있는 기업이에요.',
+        details: { candidates },
+      }),
+    ).toEqual({ fields: {}, message: '이미 있는 기업이에요.', candidates })
+  })
+
+  it('필드 검사 실패는 필드 문구로. 별칭은 목록 안쪽 문구까지 찾는다', () => {
+    const error = {
+      code: 'VALIDATION_ERROR',
+      message: '입력값을 확인해 주세요.',
+      details: { name: ['이름 문구'], aliases: { 2: ['별칭 문구'] } },
+    }
+
+    expect(companySubmitError(error)).toEqual({
+      fields: { name: '이름 문구', aliases: '별칭 문구' },
+      message: '',
+      candidates: [],
+    })
+  })
+
+  it('그 밖의 실패는 전체 문구', () => {
+    expect(
+      companySubmitError({ code: 'BANNED_WORD_INCLUDED', message: '쓸 수 없는 단어가 있어요' }),
+    ).toEqual({
+      fields: {},
+      message: '쓸 수 없는 단어가 있어요',
+      candidates: [],
+    })
   })
 })
