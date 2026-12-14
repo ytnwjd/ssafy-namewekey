@@ -5,6 +5,7 @@ from pathlib import PurePosixPath
 from django.core.files.storage import default_storage
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
+from django.db.models.functions import Collate
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -41,7 +42,7 @@ from apps.chat.services import join_default_rooms
 from apps.common.exceptions import BusinessError
 from apps.common.models import BannedWord
 from apps.common.permissions import ClassScopedMixin, IsClassLeader, IsRootAdmin, is_root
-from apps.companies.models import Company
+from apps.companies.models import Company, make_name_key
 from apps.feedback.models import Feedback
 from apps.main.models import Notice
 from apps.wiki.services import create_personal_wiki
@@ -498,6 +499,12 @@ class CompanyOptionListView(generics.GenericAPIView):
         companies = Company.objects.filter(is_hidden=False)
         query = params.validated_data["q"].strip()
         if query:
-            companies = companies.filter(name__icontains=query)
-        companies = companies.order_by("name", "id")[:COMPANY_OPTION_LIMIT]
+            # 띄어쓰기 · 대소문자가 달라도 찾는다 (예: lgcns → LG CNS)
+            key = make_name_key(query)
+            condition = Q(name__icontains=query)
+            if key:
+                condition |= Q(name_key__contains=key)
+            companies = companies.filter(condition)
+        # 한글 이름이 가나다순으로 오도록 바이트 순 정렬 (기업 목록과 같다)
+        companies = companies.order_by(Collate("name", "C"), "id")[:COMPANY_OPTION_LIMIT]
         return Response(CompanyBriefSerializer(companies, many=True).data)
