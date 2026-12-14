@@ -196,7 +196,7 @@ onBeforeUnmount(() => controller?.abort())
               <span aria-hidden="true">·</span>
               <span>편집 {{ item.wikiEditCount.toLocaleString() }}</span>
             </template>
-            <span v-else>아직 아무도 쓰지 않았어요. 첫 내용을 채워 주세요.</span>
+            <span v-else>아직 편집 기록이 없어요. 아는 내용을 더해 주세요.</span>
           </p>
         </RouterLink>
       </li>
