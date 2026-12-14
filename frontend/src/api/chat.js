@@ -12,3 +12,8 @@ export function fetchChatMessages(roomId, { cursor, signal } = {}) {
     signal,
   })
 }
+
+/** 읽음 처리. messageId까지 읽었다고 기록하고 { unreadCount }를 받는다. */
+export function markChatRead(roomId, messageId) {
+  return client.put(`/chat-rooms/${roomId}/read/`, { messageId })
+}

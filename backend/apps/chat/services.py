@@ -4,7 +4,8 @@ import uuid
 from datetime import UTC
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, IntegerField, OuterRef, Q, Subquery, Value
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from apps.chat.models import ChatMessage, ChatOutbox, ChatRoom, ChatRoomMember
@@ -114,12 +115,17 @@ def send_message(user, room, content):
 
     - 닫힌 방은 읽기만 된다 (400 CHAT_ROOM_ARCHIVED).
     - 금칙어는 모든 반 단어와 방의 반 단어로 검사한다 (400 BANNED_WORD_INCLUDED).
+    - 같은 방 메시지는 방 행을 잠그고 저장한다. id를 받은 순서대로 커밋돼서,
+      id가 작은 메시지가 늦게 보여 안 읽은 수(마지막 읽은 id보다 큰 메시지)에서 빠지는 일이 없다.
     """
-    if room.is_archived:
-        raise BusinessError("CHAT_ROOM_ARCHIVED", "닫힌 채팅방이라 메시지를 보낼 수 없어요.", 400)
-
     content = clean_content(content)
     check_banned_words(content, classroom_id=room.classroom_id)
+
+    # 잠금은 커밋까지 유지된다. 닫힘 여부도 잠근 행으로 다시 본다.
+    # no_key: 방에 사람이 들어오는 것(참여자 insert의 외래 키 확인)까지 막지는 않는다
+    locked = ChatRoom.objects.select_for_update(no_key=True).only("is_archived").get(pk=room.pk)
+    if locked.is_archived:
+        raise BusinessError("CHAT_ROOM_ARCHIVED", "닫힌 채팅방이라 메시지를 보낼 수 없어요.", 400)
 
     message = ChatMessage.objects.create(room=room, sender=user, content=content)
 
@@ -128,6 +134,9 @@ def send_message(user, room, content):
     ChatRoom.objects.filter(
         Q(last_message_at__isnull=True) | Q(last_message_at__lt=message.created_at), pk=room.pk
     ).update(last_message_at=message.created_at)
+
+    # 메시지를 보냈으면 그 앞은 다 본 것이다 (내 메시지가 안 읽은 수에 남지 않게)
+    move_last_read(user, room, message.pk)
 
     # 메시지와 같은 트랜잭션에 쓴다 → 메시지가 저장됐으면 이벤트도 반드시 남는다.
     # Kafka 발행은 outbox를 읽는 발행기가 따로 맡는다 (M3에서 진행)
@@ -144,3 +153,62 @@ def send_message(user, room, content):
     )
 
     return message
+
+
+def move_last_read(user, room, message_id):
+    """마지막으로 읽은 메시지를 message_id로 옮긴다. 앞으로만 움직인다.
+
+    요청이 엇갈려 오래된 id가 늦게 와도 뒤로 돌아가지 않게, 조건부 update 한 번으로 처리한다.
+    참여자가 아니면 바뀌는 행이 없다.
+    """
+    ChatRoomMember.objects.filter(room=room, user=user).filter(
+        Q(last_read_message__isnull=True) | Q(last_read_message_id__lt=message_id)
+    ).update(last_read_message_id=message_id)
+
+
+@transaction.atomic
+def mark_read(user, room, message_id):
+    """방을 message_id까지 읽었다고 기록하고, 남은 안 읽은 수를 돌려준다.
+
+    message_id는 이 방의 메시지여야 한다 (아니면 404 CHAT_MESSAGE_NOT_FOUND).
+    """
+    if not ChatMessage.objects.filter(pk=message_id, room=room).exists():
+        raise BusinessError("CHAT_MESSAGE_NOT_FOUND", "이 채팅방의 메시지가 아니에요.", 404)
+
+    move_last_read(user, room, message_id)
+    return with_unread_count(ChatRoom.objects.filter(pk=room.pk), user).get().unread_count
+
+
+def with_unread_count(rooms, user):
+    """방마다 내가 안 읽은 메시지 수를 unread_count로 붙인다.
+
+    세는 메시지: 마지막으로 읽은 메시지 뒤에 온 것 중
+    - 다른 사람이 보낸 일반 메시지 (내 메시지 · system 안내는 빼고)
+    - 숨기거나 지우지 않은 것 (본문이 안 보이는 메시지는 알릴 게 없다)
+    - 내가 들어온 뒤에 온 것 (들어오기 전 대화가 전부 안 읽음으로 잡히지 않게)
+    """
+    membership = ChatRoomMember.objects.filter(room=OuterRef("pk"), user=user)
+    rooms = rooms.annotate(
+        my_last_read_id=Subquery(membership.values("last_read_message_id")[:1]),
+        my_joined_at=Subquery(membership.values("created_at")[:1]),
+    )
+
+    unread = (
+        ChatMessage.objects.filter(
+            room=OuterRef("pk"),
+            message_type=ChatMessage.MessageType.TEXT,
+            is_hidden=False,
+            deleted_at__isnull=True,
+            created_at__gte=OuterRef("my_joined_at"),
+            # 아직 아무것도 안 읽었으면 0 → 들어온 뒤 메시지 전부
+            id__gt=Coalesce(OuterRef("my_last_read_id"), Value(0)),
+        )
+        .exclude(sender=user)
+        .order_by()
+        .values("room")
+        .annotate(count=Count("id"))
+        .values("count")
+    )
+    return rooms.annotate(
+        unread_count=Coalesce(Subquery(unread, output_field=IntegerField()), Value(0))
+    )

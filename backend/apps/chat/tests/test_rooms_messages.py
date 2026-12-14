@@ -154,6 +154,8 @@ def test_room_list_shows_my_rooms_with_last_message(classroom, me, room):
                 "sender_name": "나",
                 "created_at": data[0]["last_message"]["created_at"],
             },
+            # 내가 마지막에 보냈으니 앞 메시지도 읽은 것
+            "unread_count": 0,
         }
     ]
     assert data[0]["last_message_at"] is not None

@@ -1,8 +1,8 @@
-<!-- 내 채팅방 목록. 최근 메시지가 있는 방부터 보이고, 고른 방을 강조한다. -->
+<!-- 내 채팅방 목록. 최근 메시지가 있는 방부터 보이고, 고른 방을 강조한다. 안 읽은 수는 배지로. -->
 <script setup>
 import { RouterLink } from 'vue-router'
 
-import { lastMessagePreview } from '@/utils/chat'
+import { lastMessagePreview, unreadLabel } from '@/utils/chat'
 import { formatRelative } from '@/utils/date'
 
 defineProps({
@@ -29,7 +29,17 @@ defineProps({
               {{ formatRelative(room.lastMessageAt) }}
             </span>
           </span>
-          <span class="preview">{{ lastMessagePreview(room) }}</span>
+          <!-- 보고 있는 방은 읽음 요청이 오가는 중에도 배지를 띄우지 않는다 -->
+          <span class="bottom">
+            <span class="preview">{{ lastMessagePreview(room) }}</span>
+            <span
+              v-if="room.id !== activeId && unreadLabel(room.unreadCount)"
+              class="unread"
+              :aria-label="`안 읽은 메시지 ${room.unreadCount}개`"
+            >
+              {{ unreadLabel(room.unreadCount) }}
+            </span>
+          </span>
         </RouterLink>
       </li>
     </ul>
@@ -88,6 +98,26 @@ ul {
   flex-shrink: 0;
   color: var(--color-text-sub);
   font-size: 12px;
+}
+
+.bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.unread {
+  flex-shrink: 0;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--color-primary-strong);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 20px;
+  text-align: center;
 }
 
 .preview {
