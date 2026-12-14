@@ -4,8 +4,10 @@ from rest_framework import serializers
 
 from apps.accounts.models import Classroom, User
 from apps.accounts.serializers import ClassBriefSerializer
+from apps.chat.models import ChatRoom
 from apps.common.banned_words import normalize_word
 from apps.common.models import BannedWord
+from apps.companies.models import Company
 from apps.feedback.models import Feedback
 from apps.main.models import Notice
 
@@ -223,3 +225,95 @@ class NoticeAdminParamsSerializer(serializers.Serializer):
     """공지 관리 목록 쿼리."""
 
     is_active = serializers.BooleanField(required=False, allow_null=True, default=None)
+
+
+class CompanyBriefSerializer(serializers.ModelSerializer):
+    """기업방의 기업."""
+
+    class Meta:
+        model = Company
+        fields = ["id", "name"]
+
+
+class ChatRoomAdminSerializer(serializers.ModelSerializer):
+    """채팅방 관리 목록의 한 줄. 만들기 · 고치기 응답도 같은 모양이다."""
+
+    company = CompanyBriefSerializer(read_only=True, allow_null=True)
+    created_by = UserBriefSerializer(read_only=True, allow_null=True)
+    member_count = serializers.IntegerField(read_only=True)
+
+    class Meta:
+        model = ChatRoom
+        fields = [
+            "id",
+            "room_type",
+            "name",
+            "description",
+            "company",
+            "is_default",
+            "is_archived",
+            "member_count",
+            "last_message_at",
+            "created_by",
+            "created_at",
+        ]
+
+    def get_fields(self):
+        """class는 파이썬 예약어라 여기서 추가한다."""
+        fields = super().get_fields()
+        fields["class"] = ClassBriefSerializer(source="classroom", read_only=True)
+        return fields
+
+
+class ChatRoomCreateSerializer(serializers.Serializer):
+    """채팅방 만들기 요청. 반장은 class_id를 보내도 자기 반에 만든다."""
+
+    class_id = serializers.PrimaryKeyRelatedField(
+        queryset=Classroom.objects.all(),
+        source="classroom",
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text="루트는 필수, 반장은 무시하고 자기 반",
+    )
+    room_type = serializers.ChoiceField(choices=ChatRoom.RoomType.choices)
+    name = serializers.CharField(max_length=50)
+    description = serializers.CharField(
+        max_length=200, required=False, allow_blank=True, default=""
+    )
+    company_id = serializers.PrimaryKeyRelatedField(
+        queryset=Company.objects.filter(is_hidden=False),
+        source="company",
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text="기업방이면 필수, 아니면 비움",
+    )
+    is_default = serializers.BooleanField(
+        default=False, help_text="가입 승인 때 자동 참여. 반 전체방은 항상 true"
+    )
+
+    def validate(self, attrs):
+        """기업방만 기업을 고른다."""
+        is_company = attrs["room_type"] == ChatRoom.RoomType.COMPANY
+        if is_company and attrs["company"] is None:
+            raise serializers.ValidationError({"company_id": ["기업을 골라 주세요."]})
+        if not is_company and attrs["company"] is not None:
+            raise serializers.ValidationError(
+                {"company_id": ["기업방에서만 기업을 고를 수 있어요."]}
+            )
+        return attrs
+
+
+class ChatRoomUpdateSerializer(serializers.Serializer):
+    """채팅방 고치기 · 닫기 요청. 보낸 필드만 바꾼다. 반 · 방 종류 · 기업은 바꾸지 않는다."""
+
+    name = serializers.CharField(max_length=50, required=False)
+    description = serializers.CharField(max_length=200, required=False, allow_blank=True)
+    is_archived = serializers.BooleanField(required=False, help_text="true = 닫기 (읽기만)")
+
+
+class CompanyOptionParamsSerializer(serializers.Serializer):
+    """기업방을 만들 때 고를 기업 검색."""
+
+    q = serializers.CharField(max_length=50, required=False, allow_blank=True, default="")

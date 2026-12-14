@@ -8,6 +8,7 @@ from django.db.models import Count, IntegerField, OuterRef, Q, Subquery, Value
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
+from apps.accounts.models import Classroom
 from apps.chat.models import ChatMessage, ChatOutbox, ChatRoom, ChatRoomMember
 from apps.common.banned_words import check_banned_words
 from apps.common.exceptions import BusinessError
@@ -22,26 +23,71 @@ ENVELOPE_SOURCE = "django"
 SCHEMA_VERSION = 1
 
 
+# 방 이름 최대 길이 (ChatRoom.name)
+ROOM_NAME_MAX = 50
+
+
 def default_room_name(classroom):
     """반 전체방 이름. 예: "16기 대전 5반 전체" (방 이름은 50자까지)."""
-    return f"{classroom.name} 전체"[:50]
+    return f"{classroom.name} 전체"[:ROOM_NAME_MAX]
 
 
+def lock_classroom(classroom):
+    """반 행을 잠근다. 같은 반의 채팅방 만들기 · 고치기 · 반 전체방 확인이 한 번에 하나씩 일어난다.
+
+    잠그는 순서는 항상 반 → 채팅방이다.
+    """
+    Classroom.objects.select_for_update().filter(pk=classroom.pk).first()
+
+
+@transaction.atomic
 def ensure_default_room(classroom):
     """반 전체방을 돌려준다. 없으면 만든다.
 
-    두 명이 동시에 승인돼도 방이 하나만 생기도록 (반, 이름) unique에 맡긴다.
+    관리자가 이름을 바꿔도 다시 만들지 않도록 이름이 아니라 방 종류(all)로 찾는다.
+    두 명이 동시에 승인돼도 반 행을 잠가 방이 하나만 생긴다.
     """
-    room, _ = ChatRoom.objects.get_or_create(
-        classroom=classroom,
-        name=default_room_name(classroom),
-        defaults={"room_type": ChatRoom.RoomType.ALL, "is_default": True},
+    lock_classroom(classroom)
+    room = (
+        ChatRoom.objects.filter(classroom=classroom, room_type=ChatRoom.RoomType.ALL)
+        .order_by("id")
+        .first()
     )
+    if room is None:
+        room = ChatRoom.objects.create(
+            classroom=classroom,
+            name=free_room_name(classroom, default_room_name(classroom)),
+            room_type=ChatRoom.RoomType.ALL,
+            is_default=True,
+        )
     return room
 
 
+def free_room_name(classroom, name):
+    """반에서 아직 안 쓴 방 이름. 이미 있으면 뒤에 " 2", " 3" …을 붙인다 (50자 안에서).
+
+    반 전체방 이름은 다른 방이 못 쓰게 막지만, 그 전에 만든 방이 같은 이름을 쓰고 있을 수 있다.
+    그래도 가입 승인(반 전체방 자동 생성)이 (반, 이름) unique에 걸려 실패하지 않게 한다.
+    반 행을 잠근 뒤에 부른다.
+    """
+    taken = set(ChatRoom.objects.filter(classroom=classroom).values_list("name", flat=True))
+    candidate, number = name, 1
+
+    while candidate in taken:
+        number += 1
+        suffix = f" {number}"
+        candidate = f"{name[: ROOM_NAME_MAX - len(suffix)]}{suffix}"
+
+    return candidate
+
+
+@transaction.atomic
 def join_default_rooms(user):
-    """승인된 사용자를 자기 반의 기본 방(반 전체방)에 넣는다. 반이 없으면(루트) 하지 않는다."""
+    """승인된 사용자를 자기 반의 기본 방(반 전체방)에 넣는다. 반이 없으면(루트) 하지 않는다.
+
+    ensure_default_room이 잠근 반 행을 끝까지 쥐고 있어서, 관리자가 기본 방을 만들거나 다시
+    여는 것과 겹쳐도 둘 중 하나가 끝난 뒤에 기본 방 목록을 읽는다 (새 기본 방을 놓치지 않는다).
+    """
     if user.classroom_id is None:
         return
 

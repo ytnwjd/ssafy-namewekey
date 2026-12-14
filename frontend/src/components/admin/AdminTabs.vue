@@ -13,6 +13,7 @@ const tabs = computed(() => [
   { name: 'admin-signup-requests', label: '가입 승인' },
   { name: 'admin-banned-words', label: '금칙어' },
   { name: 'admin-notices', label: '공지' },
+  { name: 'admin-chat-rooms', label: '채팅방' },
   ...(auth.isRoot
     ? [
         { name: 'admin-class-leaders', label: '반장' },
