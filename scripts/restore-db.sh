@@ -22,7 +22,7 @@
 #   1  RESTORE_ABORTED           전환 전에 멈춤. 서비스 DB · 이미지는 그대로
 #   2  RESTORE_REVERTED          전환 뒤 확인 실패 → 원래 DB · 이미지로 되돌렸고, 되돌린 서비스 확인도 통과
 #   3  RESTORE_REVERT_FAILED     되돌리기나 되돌린 뒤 확인이 실패. web은 멈춘 상태 (사용자 쓰기 없음), 안내대로 직접 복구
-#   4  RESTORE_WEB_FAILED        새 DB · backend 확인은 통과, web 시작이나 HTTP 확인만 실패. DB는 새 DB
+#   4  RESTORE_WEB_FAILED        새 DB · backend 확인은 통과, web 시작이나 HTTP 확인만 실패. DB는 새 DB, web은 멈춤
 
 set -euo pipefail
 
@@ -323,6 +323,13 @@ backend_runs() {
   sha="$(image_commit "$id" || true)"
   [[ "$sha" == "$1" ]]
 }
+# 떠 있는 backend 컨테이너가 지금 이미지 이름표가 가리키는 이미지(ID)로 실행 중인지
+# 커밋 라벨만 보면 라벨 없는 이미지끼리는 구별이 안 돼서, 되돌리기에서는 이미지 ID를 비교한다
+backend_runs_tag() {
+  local want got
+  want="$(docker image inspect -f '{{.Id}}' "$backend_image" 2>/dev/null)" && [[ -n "$want" ]] || return 1
+  got="$(running_backend_image)" && [[ "$got" == "$want" ]]
+}
 # backend를 지금 이미지 이름표로 다시 띄운다. 이미지가 바뀌었으면 컨테이너를 새로 만든다
 # --no-deps: backend-init(migrate)을 돌리지 않는다
 up_backend() { compose up -d --no-deps backend; }
@@ -331,13 +338,18 @@ up_backend() { compose up -d --no-deps backend; }
 up_web() { compose up -d --no-deps web; }
 
 # 원래 DB · 원래 이미지로 서비스를 다시 띄우고 확인한다 (원래 DB가 이미 <DB> 이름일 때)
-# 확인까지 통과하면 0. 실패하면 web을 멈춰 사용자 쓰기를 막고 1
+# backend 실행 · 원래 이미지로 떴는지 · DB · HTTP를 모두 확인해서 통과하면 0. 실패하면 web을 멈춰 사용자 쓰기를 막고 1
 bring_back_original() {
   restore_prev_tag || { echo "backend 이미지 이름표를 되돌리지 못했습니다." >&2; compose stop web || true; return 1; }
-  up_backend || true
-  if ! wait_backend_db; then
+  if ! up_backend; then
     compose logs --tail=50 backend >&2 || true
-    echo "원래 DB로 backend 확인(SELECT 1 · migrate --check)이 실패했습니다." >&2
+    echo "원래 이미지로 backend를 띄우지 못했습니다 (docker compose up 실패)." >&2
+    compose stop web || true
+    return 1
+  fi
+  if ! wait_backend_db || ! backend_runs_tag; then
+    compose logs --tail=50 backend >&2 || true
+    echo "원래 DB · 원래 이미지로 backend 확인(실행 이미지 · SELECT 1 · migrate --check)이 실패했습니다." >&2
     compose stop web || true
     return 1
   fi
@@ -382,8 +394,8 @@ fi
 switched=1
 
 log "5/5 새 DB 확인 (web은 아직 멈춘 상태)"
-up_backend || true
-if ! wait_backend_db || ! backend_runs "$head"; then
+# 띄우기 실패도 아래 확인 실패와 같이 원래 DB로 되돌린다
+if ! up_backend || ! wait_backend_db || ! backend_runs "$head"; then
   compose logs --tail=50 backend >&2 || true
   echo "새 DB 확인 실패. 원래 DB로 되돌립니다 (web을 열지 않아 새 DB에 사용자 쓰기는 없었습니다)." >&2
   compose stop backend || true
@@ -408,11 +420,14 @@ fi
 
 if ! up_web || ! check_http; then
   compose logs --tail=50 web backend >&2 || true
+  # HTTP로 확인되지 않은 상태에서 사용자 요청이 새 DB에 들어오지 않게 web을 멈춘다
+  compose stop web >&2 || echo "경고: web을 멈추지 못했습니다. docker compose stop web 을 직접 실행해 주세요." >&2
   cat >&2 <<EOF
-새 DB · backend 확인은 통과했지만 web 시작이나 HTTP 확인이 실패했습니다.
+새 DB · backend 확인은 통과했지만 web 시작이나 HTTP 확인이 실패해 web을 멈췄습니다 (사용자 접속 없음).
   - $db : 들어온 DB (backend 확인 통과)
   - $keep_as : 이전 서비스 DB
-web 로그로 원인을 확인한 뒤 docker compose up -d --no-deps web 으로 띄우고 bash scripts/restore-db.sh --check 로 확인합니다.
+web 로그로 원인을 확인한 뒤 docker compose up -d --no-deps web 으로 띄우고 바로 bash scripts/restore-db.sh --check 로 확인합니다.
+--check가 실패하면 docker compose stop web 으로 다시 막습니다.
 EOF
   echo "RESTORE_WEB_FAILED" >&2
   exit 4
