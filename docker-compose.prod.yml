@@ -1,0 +1,17 @@
+# 운영 서버용 덧붙임 설정 (HTTPS). docker-compose.yml 위에 겹쳐서 쓴다
+#
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# 서버 .env에 COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml 을 넣으면 -f 없이 써도 된다
+# 인증서: CERT_DIR(기본 /etc/wekey/certs)에 origin.pem · origin.key (Cloudflare Origin 인증서)
+
+services:
+  web:
+    ports:
+      # 기본 설정의 80에 443을 더한다 (compose는 ports를 합친다)
+      - "443:443"
+    volumes:
+      # 이미지에 든 http 설정(default.conf)을 https 설정으로 덮어쓴다
+      - ./nginx/nginx-https.conf:/etc/nginx/conf.d/default.conf:ro
+      # 인증서는 이미지에 넣지 않고 서버 폴더를 읽기 전용으로 붙인다 (개인 키가 이미지 · 레포에 남지 않게)
+      - ${CERT_DIR:-/etc/wekey/certs}:/etc/nginx/certs:ro
