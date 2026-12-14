@@ -135,6 +135,8 @@ cd ~/wekey && bash scripts/deploy.sh
 
 - **동시 실행 금지**: 서버에 하나 있는 `/var/lib/wekey/deploy.lock`을 잡은 배포 하나만 진행하고, 두 번째는 바로
   멈춘다. 폴더 · 계정이 달라도 같은 파일을 쓰고, DB 복원(`restore-db.sh`)도 같은 잠금을 쓴다.
+  잠금은 `flock -n`이라 기다리지 않는다. 배포 중에 배포나 복원을 또 실행하면(반대도 같다) 아무것도 바꾸지 않고
+  "다른 배포나 DB 복원이 진행 중입니다"로 바로 끝난다. 잠금은 프로세스가 끝나면(실패 · Ctrl+C 포함) 자동으로 풀린다.
 - **커밋 안 된 변경**: `git status`에 수정 · 새 파일이 있으면 멈춘다. 서버에서는 코드를 고치지 않는다.
 - **기존 DB 확인**: postgres 컨테이너 · DB 볼륨 조회가 실패하면(Docker 오류) "첫 배포"로 보지 않고 멈춘다.
   컨테이너가 멈춰 있거나, 컨테이너 없이 DB 볼륨만 있으면 백업할 수 없으므로 멈추고 띄우는 명령을 안내한다.
@@ -155,6 +157,8 @@ cd ~/wekey && bash scripts/deploy.sh
 - **설정 값**: 인증서 폴더 · 도메인은 `.env`를 직접 읽지 않고 `docker compose config` 결과에서 꺼낸다.
   따옴표 · 주석 · `${변수}`를 compose와 똑같이 해석한 값이라 컨테이너가 받는 값과 어긋나지 않는다.
 - **배포 기록**: `backups/deploy-history.tsv`에 배포마다 고유한 **배포 ID**(`<시각>-<무작위 6자리>`)로 줄을 남긴다.
+  시각은 초 단위(`YYYYmmdd-HHMMSS`), 무작위 6자리는 `/dev/urandom` 3바이트를 16진수로 바꾼 값이다(`$RANDOM` 아님).
+  배포는 잠금 때문에 한 번에 하나만 돌아서 같은 초에 두 배포가 시작될 수 없고, 같은 초라도 1,600만분의 1 확률로만 겹친다.
   `start`(롤백 기준 커밋 · 배포 직전 백업) → 성공하면 `ok`, 백업 이후 어느 단계에서든 실패하면 `failed`,
   배포는 성공했는데 정리만 실패하면 `cleanup_failed`.
   칸: 시각 · 상태 · 롤백 기준 커밋(서비스 중이던 이미지) · 배포 직전 백업 · 배포 커밋 · 배포 ID · 배포 전 git HEAD.
@@ -212,9 +216,24 @@ gcloud compute scp <VM 이름>:~/wekey/backups/<파일>.sql.gz . --zone asia-nor
 - VM 디스크가 사라지는 경우에 대비해 발표 전에는 업로드 파일도 받아 둔다 (서버에서 만든 뒤 위처럼 `gcloud compute scp`):
 
   ```bash
-  docker run --rm -v wekey_media:/media:ro -v "$PWD/backups":/out alpine \
-    tar czf /out/media-$(date +%Y%m%d_%H%M%S).tar.gz -C /media .
+  cd ~/wekey
+  f="backups/media-$(date +%Y%m%d_%H%M%S).tar.gz"
+  # 컨테이너는 읽기만 하고 파일은 내 셸이 쓴다: 파일 주인이 root가 되지 않고 umask 077로 600이 된다
+  (umask 077 && docker run --rm -v wekey_media:/media:ro alpine tar czf - -C /media . > "$f")
+  # 검증: 압축이 온전한지, 볼륨의 파일 수와 백업 안의 파일 수가 같은지
+  gzip -t "$f" && tar tzf "$f" | grep -vc '/$'
+  docker run --rm -v wekey_media:/media:ro alpine sh -c 'find /media -type f | wc -l'
+  ls -l "$f"    # -rw------- 이어야 한다
   ```
+
+  `-v "$PWD/backups":/out`처럼 폴더를 컨테이너에 붙여 쓰면 파일 주인이 root(권한 644)가 되어, 다음 배포의
+  백업 권한 정리(`chmod 600`)가 실패하고 일반 계정으로 지울 수도 없다. 그래서 표준 출력으로 받는다.
+
+**내 컴퓨터로 받은 백업 다루기**: DB · 업로드 백업에는 사용자 이메일 · 비밀번호 해시 · 업로드 파일이 모두 들어 있다.
+- 서버의 `backups/`는 폴더 `700` · 파일 `600`(내 계정만)이다. 받은 파일도 내 컴퓨터에서 `chmod 600` 한다.
+- 클라우드 동기화 폴더(iCloud · Google Drive 등)나 메신저 · Notion · 레포에 두지 않는다.
+- 다음 백업을 받거나 발표 · 시연이 끝나면 내 컴퓨터의 옛 백업은 지운다(휴지통까지 비운다).
+  서버 쪽 DB 백업은 `deploy.sh`가 개수에 맞춰 정리하고, media 백업은 자동 정리 대상이 아니라 받은 뒤 서버에서도 직접 지운다.
 
 ## DB 백업 되살리기
 
@@ -271,6 +290,12 @@ bash scripts/restore-db.sh backups/<되살릴 파일>.sql.gz
 | `RESTORE_WEB_FAILED` | 4 | 새 DB · backend는 정상, web 시작이나 HTTP 확인만 실패. `docker compose logs web` 확인 후 `docker compose up -d --no-deps web` → `bash scripts/restore-db.sh --check` |
 
 - 3번에서 보여 주는 사용자 수 같은 숫자는 백업 전에 화면에서 본 값과 비교한 뒤 `yes`를 입력한다.
+- **`yes` 확인이 생략되는 경우는 하나뿐이다**: 명령 앞에 `RESTORE_YES=1`을 직접 붙였을 때.
+  - 답은 표준 입력이 아니라 터미널(`/dev/tty`)에서만 받는다. 파이프(`echo yes |`)로는 넘어가지 않고,
+    cron 등 터미널이 없는 실행은 답을 못 받아 **취소**된다.
+  - `.env`는 이 값을 읽지 않는다. `RESTORE_YES`는 `.env` · crontab · 다른 스크립트에 넣지 않는다.
+    `sudo`는 기본으로 환경 변수를 넘기지 않으므로 `RESTORE_YES=1 sudo ...`로도 생략되지 않는다(배포 · 복원은 sudo 없이 실행).
+  - 사람이 화면의 숫자를 이미 확인한 뒤 같은 명령을 다시 돌릴 때만 쓴다.
 - DB 이름이 있는지 조회하는 명령 자체가 실패하면 "없음"으로 보지 않고 멈춘다.
 
 ### 되살리기 취소
@@ -326,6 +351,12 @@ cd ~/wekey
 bash scripts/restore-db.sh --list
 # 시각 · 롤백 기준 커밋 · 백업 파일이 남아 있는지(있음/없음) · 그 배포의 결과(ok/failed) · 배포 직전 백업
 ```
+
+**라벨이 없던 예전 이미지에서 처음 배포한 줄은 주의한다.** 그 배포는 서비스 중이던 이미지에 커밋 라벨이 없어서
+롤백 기준 커밋 칸에 실제 서비스 버전 대신 그때의 git HEAD가 들어갔다(배포 화면에 "커밋 라벨이 없어" 경고가 나온 배포).
+그 전에 빌드가 실패해 HEAD만 앞서 나가 있었다면 이 값이 실제 서비스 버전보다 새 커밋일 수 있다. 이 줄로 롤백할 때는
+`git log --oneline`과 그 배포 직전 배포 기록(`deploy-history.tsv`의 앞 `ok` 줄의 배포 커밋 칸)을 비교해 실제로 서비스되던
+커밋을 확인한 뒤 그 커밋으로 돌린다. 라벨이 붙은 뒤의 배포는 해당하지 않는다.
 
 **되돌릴 수 있는 범위**: 백업은 최근 `BACKUP_KEEP`개(기본 7)와 최근 `BACKUP_KEEP`번 성공한 배포의 직전 백업만 남는다. 백업이 "없음"인 배포는 서버 백업으로
 되돌릴 수 없고, 내 컴퓨터에 받아 둔 사본이 있을 때만 그 파일을 `backups/`에 올려서 쓴다. 롤백을 시작하기 전에
