@@ -165,7 +165,7 @@ cd ~/wekey && bash scripts/deploy.sh
   뒤 칸이 없는 예전 줄도 그대로 읽힌다 (예전 줄의 셋째 칸은 git HEAD). 롤백할 때 이 파일을 본다.
 - **상태 확인**: 관리자 로그인 화면은 DB가 끊겨도 200이 나와서 아래를 모두 따로 확인한다.
   0. 서비스 중인 backend 이미지의 커밋 라벨 = 배포 커밋
-  1. `https` 관리자 로그인 화면 200 (nginx → backend, 최대 60초 기다림)
+  1. `https` 관리자 로그인 화면 200 (nginx → backend, 최대 60초 기다림. curl 대기 시간 포함)
   2. 대표 API `GET /api/v1/job-roles/` 200 (로그인 없이 열리는 API. nginx → backend → DB)
   3. backend 컨테이너에서 `SELECT 1`, `migrate --check` (적용 안 된 마이그레이션이 있으면 실패)
   4. Redis 채널 레이어로 메시지를 보내고 다시 받기 (채팅 실시간 전달이 쓰는 길. Redis가 죽으면 실패)
@@ -276,7 +276,7 @@ bash scripts/restore-db.sh backups/<되살릴 파일>.sql.gz
 **web · backend는 `up -d --no-deps`로 띄운다.** `docker compose start web`은 의존 관계를 따라 backend-init까지 실행하는데,
 그 컨테이너가 다른 버전 이미지로 남아 있으면 방금 넣은 DB에 그 버전의 migrate가 적용된다 (격리 환경에서 확인한 문제).
 
-**HTTP 확인**: 서버 안에서 `https://<도메인>`(443)으로 관리자 로그인 화면 200(최대 60초)과 대표 API `GET /api/v1/job-roles/` 200.
+**HTTP 확인**: 서버 안에서 `https://<도메인>`(443)으로 관리자 로그인 화면 200(최대 60초)과 대표 API `GET /api/v1/job-roles/` 200(최대 10초). 모두 합쳐 최대 약 70초.
 컨테이너 시작 명령의 성공만으로는 성공 · 되돌림을 표시하지 않는다.
 
 결과는 마지막 줄 표시와 종료 코드로 알 수 있다:
@@ -287,7 +287,7 @@ bash scripts/restore-db.sh backups/<되살릴 파일>.sql.gz
 | `RESTORE_ABORTED` | 1 | 전환 전에 멈춤. 서비스 DB · 이미지는 그대로 (이름 바꾸기 실패로 멈춘 경우는 다시 띄운 서비스의 HTTP 확인까지 통과) |
 | `RESTORE_REVERTED` | 2 | 새 DB 확인 실패 → 원래 DB · 원래 이미지로 되돌렸고 HTTP 확인도 통과. 들어온 DB는 `wekey_failed_<시각>` |
 | `RESTORE_REVERT_FAILED` | 3 | 되돌리기나 되돌린 서비스 확인이 실패. **web은 멈춘 상태**(사용자 쓰기 없음). 아래 "되돌리기가 실패했을 때" |
-| `RESTORE_WEB_FAILED` | 4 | 새 DB · backend는 정상, web 시작이나 HTTP 확인만 실패. `docker compose logs web` 확인 후 `docker compose up -d --no-deps web` → `bash scripts/restore-db.sh --check` |
+| `RESTORE_WEB_FAILED` | 4 | 새 DB · backend는 정상, web 시작이나 HTTP 확인만 실패. web은 멈춘 상태(사용자 접속 없음). `docker compose logs web` 확인 후 `docker compose up -d --no-deps web` → `bash scripts/restore-db.sh --check` |
 
 - 3번에서 보여 주는 사용자 수 같은 숫자는 백업 전에 화면에서 본 값과 비교한 뒤 `yes`를 입력한다.
 - **`yes` 확인이 생략되는 경우는 하나뿐이다**: 명령 앞에 `RESTORE_YES=1`을 직접 붙였을 때.

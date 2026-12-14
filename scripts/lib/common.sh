@@ -90,19 +90,23 @@ running_backend_image() {
 # 서버 안에서 443으로 바로 확인한다. -k로 인증서 검증을 건너뛴다: Origin 인증서는 Cloudflare Origin CA가 서명해
 # 공개 신뢰 목록에 없어서, 서버에 제대로 있어도 curl 검증은 항상 실패한다. 인증서가 없으면 nginx가 아예 뜨지 않아
 # 여기까지 오지 않는다. 확인 대상은 같은 서버(127.0.0.1)라 중간자 위험도 없다
+# $1: 경로, $2: 요청 하나의 최대 시간(초, 기본 10)
 http_code() {
-  curl -sk -o /dev/null -w '%{http_code}' --max-time 10 --resolve "$domain:443:$CHECK_ADDR" \
+  curl -sk -o /dev/null -w '%{http_code}' --max-time "${2:-10}" --resolve "$domain:443:$CHECK_ADDR" \
     "https://$domain$1" || true
 }
 
 # web까지 실제 HTTP로 확인한다 (domain이 정해져 있어야 한다)
-#   1. 관리자 로그인 화면 200: nginx → backend (최대 60초 기다림, DB를 읽지 않는 화면)
-#   2. 대표 API(로그인 없이 열리는 직군 목록) 200: nginx → backend → DB(ORM)
+#   1. 관리자 로그인 화면 200: nginx → backend (DB를 읽지 않는 화면). 뜰 때까지 다시 시도한다
+#   2. 대표 API(로그인 없이 열리는 직군 목록) 200: nginx → backend → DB(ORM), 한 번 (최대 10초)
+# 걸리는 시간은 최대 약 70초 (1단계 60초 + 2단계 10초). 1단계는 시도 횟수가 아니라 마감 시각으로 세고,
+# 요청 하나도 남은 시간을 넘지 않게 해서 curl 대기 시간까지 60초 안에 들어간다
 check_http() {
-  local code="" _
-  for _ in $(seq 1 30); do
-    code="$(http_code /django-admin/login/)"
+  local code="" left deadline=$((SECONDS + 60))
+  while (( (left = deadline - SECONDS) > 0 )); do
+    code="$(http_code /django-admin/login/ $(( left < 5 ? left : 5 )))"
     [[ "$code" == "200" ]] && break
+    (( deadline - SECONDS > 2 )) || break  # 남은 시간이 쉬는 시간보다 짧으면 다시 시도하지 않는다
     sleep 2
   done
   if [[ "$code" != "200" ]]; then
@@ -163,10 +167,11 @@ require_clean_tree() {
 $(printf '%s\n' "$dirty" | head -n 10)"
 }
 
-# backend 컨테이너가 떠서 DB 확인을 통과할 때까지 최대 60초 기다린다
+# backend 컨테이너가 떠서 DB 확인을 통과할 때까지 기다린다
+# 60초가 지나면 새 시도를 하지 않는다 (시도 횟수가 아니라 마감 시각으로 센다)
 wait_backend_db() {
-  local _
-  for _ in $(seq 1 30); do
+  local deadline=$((SECONDS + 60))
+  while (( SECONDS < deadline )); do
     [[ -n "$(compose ps -q --status running backend 2>/dev/null)" ]] && check_backend_db 2>/dev/null && return 0
     sleep 2
   done

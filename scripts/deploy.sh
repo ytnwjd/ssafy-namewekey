@@ -210,7 +210,7 @@ compose ps
 running_image="$(running_backend_image)" || fail "backend 컨테이너를 조회하지 못했습니다."
 [[ -n "$running_image" && "$(image_commit "$running_image" || true)" == "$deploy_sha" ]] \
   || fail "서비스 중인 backend 이미지가 배포 커밋(${deploy_sha:0:7})이 아닙니다."
-# 1. 관리자 로그인 화면 200 (nginx → backend, 최대 60초), 2. 대표 API 200 (nginx → backend → DB)
+# 1. 관리자 로그인 화면 200 (nginx → backend, 최대 60초), 2. 대표 API 200 (nginx → backend → DB, 최대 10초)
 check_http || { compose logs --tail=50 backend web; fail "HTTP 확인 실패"; }
 # 3. backend 컨테이너 설정 그대로 SELECT 1 · migrate --check
 check_backend_db || { compose logs --tail=50 backend; fail "DB 질의 또는 마이그레이션 확인 실패"; }
