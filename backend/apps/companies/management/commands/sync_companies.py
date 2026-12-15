@@ -20,6 +20,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError, transaction
 
 from apps.companies.models import Company, make_name_key
+from apps.companies.services import lock_company_names
 
 RELATIVE_PATH = Path("data") / "config" / "companies.yaml"
 
@@ -101,6 +102,8 @@ class Command(BaseCommand):
 
         try:
             with transaction.atomic():
+                # 사용자 기업 추가와 겹치지 않게 같은 잠금을 쓴다
+                lock_company_names()
                 results = self.sync(entries, dry_run)
         except DatabaseError as exc:
             raise CommandError(f"ERROR: {exc}") from exc

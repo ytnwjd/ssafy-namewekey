@@ -133,6 +133,28 @@ def test_duplicate_of_hidden_company_has_no_candidates(client):
     assert body["details"]["candidates"] == []
 
 
+def test_wiki_failure_is_not_reported_as_duplicate(client):
+    """위키를 만들다 DB 오류가 나면 기업 중복(409)이 아니라 서버 오류이고, 기업도 남지 않는다."""
+    from django.db import IntegrityError
+
+    client.raise_request_exception = False
+    with mock.patch.object(services, "create_company_wiki", side_effect=IntegrityError("wiki")):
+        response = client.post(URL, {"name": "위키실패회사"}, format="json")
+
+    assert response.status_code == 500
+    assert not Company.objects.filter(name="위키실패회사").exists()
+
+
+def test_similar_search_accepts_full_name_length(client):
+    """기업 이름(100자)을 그대로 비슷한 기업 검색에 넣어도 400이 아니다."""
+    name = "가" * 100
+
+    assert client.post(URL, {"name": name}, format="json").status_code == 201
+    response = client.get(URL, {"q": name})
+    assert response.status_code == 200
+    assert [item["name"] for item in response.json()["data"]["results"]] == [name]
+
+
 def test_race_on_save_returns_duplicated(client):
     """검사를 통과했는데 저장 직전에 다른 요청이 같은 이름을 넣은 경우."""
     Company.objects.create(name="동시회사")
