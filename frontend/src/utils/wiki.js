@@ -255,3 +255,8 @@ export function removeChild(sections, childId) {
 export function replaceRevision(revisions, updated) {
   return revisions.map((revision) => (revision.id === updated.id ? updated : revision))
 }
+
+/** 같은 화면에서 다른 위키 문서로 가는지 (주소의 문서 id만 비교한다. #섹션 이동은 아니다). */
+export function isOtherDocument(to, from) {
+  return String(to.params.id) !== String(from.params.id)
+}

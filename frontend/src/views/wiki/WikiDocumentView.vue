@@ -4,7 +4,7 @@ import { History, Plus } from '@lucide/vue'
 import Button from 'primevue/button'
 import { useToast } from 'primevue/usetoast'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { onBeforeRouteLeave, RouterLink, useRoute } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, RouterLink, useRoute } from 'vue-router'
 
 import { deleteWikiSection, fetchWikiDocument, reorderWikiSections } from '@/api/wiki'
 import WikiProfileHeader from '@/components/wiki/WikiProfileHeader.vue'
@@ -17,6 +17,7 @@ import {
   buildToc,
   canAddSubsection,
   canManageSubsection,
+  isOtherDocument,
   moveId,
   removeChild,
   replaceSection,
@@ -110,6 +111,10 @@ const LEAVE_MESSAGE = '저장하지 않은 내용이 있어요. 나갈까요?'
 
 // 다른 화면으로 가거나 새로고침 · 탭 닫기 때 쓰던 내용을 잃지 않게 묻는다
 onBeforeRouteLeave(() => !isEditorDirty.value || window.confirm(LEAVE_MESSAGE))
+// 같은 화면에서 다른 사람 위키로 갈 때도 (컴포넌트를 다시 쓰므로 Leave가 불리지 않는다)
+onBeforeRouteUpdate(
+  (to, from) => !isEditorDirty.value || !isOtherDocument(to, from) || window.confirm(LEAVE_MESSAGE),
+)
 
 function warnBeforeUnload(event) {
   if (isEditorDirty.value) {
