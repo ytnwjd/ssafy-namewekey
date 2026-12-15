@@ -73,6 +73,8 @@ watch(
   (name) => {
     clearTimeout(timer)
     controller?.abort()
+    // 이전 이름으로 찾은 결과는 새 이름과 맞지 않으므로 바로 지운다
+    similar.value = []
 
     if (duplicates.value.length || submitError.value) {
       duplicates.value = []
@@ -80,7 +82,6 @@ watch(
     }
 
     if (!name) {
-      similar.value = []
       return
     }
 
@@ -172,6 +173,7 @@ onBeforeUnmount(() => {
         <label :for="FIELD_IDS.name">기업 이름</label>
         <InputText
           :id="FIELD_IDS.name"
+          :disabled="isSubmitting"
           v-model="form.name"
           fluid
           autofocus
@@ -199,7 +201,12 @@ onBeforeUnmount(() => {
         </p>
         <ul>
           <li v-for="candidate in shownCandidates" :key="candidate.id">
+            <!-- 추가 요청 중에는 다른 기업으로 옮기지 않는다 (요청 결과를 볼 수 없게 된다) -->
+            <span v-if="isSubmitting" class="candidate-name" aria-disabled="true">
+              {{ candidate.name }}
+            </span>
             <RouterLink
+              v-else
               :to="{ name: 'company-detail', params: { id: String(candidate.id) } }"
               @click="emit('close')"
             >
@@ -218,6 +225,7 @@ onBeforeUnmount(() => {
         </label>
         <InputText
           :id="FIELD_IDS.aliases"
+          :disabled="isSubmitting"
           v-model="form.aliases"
           fluid
           autocomplete="off"
@@ -238,6 +246,7 @@ onBeforeUnmount(() => {
         <label :for="FIELD_IDS.industry">업종 <span>선택</span></label>
         <InputText
           :id="FIELD_IDS.industry"
+          :disabled="isSubmitting"
           v-model="form.industry"
           fluid
           autocomplete="off"
@@ -347,7 +356,8 @@ onBeforeUnmount(() => {
   gap: 6px;
 }
 
-.candidates a {
+.candidates a,
+.candidate-name {
   color: var(--color-primary-strong);
   font-weight: 500;
 }
