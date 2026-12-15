@@ -63,3 +63,34 @@ export function briefingSummary(briefing) {
   }
   return `이번 주 새 자료 ${newPostCount}개, 오늘 위키 편집 ${wikiEditCount}번이 있었어요.`
 }
+
+/** 스크랩 마감 임박을 찾을 때 한 번에 받는 개수 · 최대 페이지 (서버 page_size 최대 100) */
+export const SCRAP_PAGE_SIZE = 50
+export const SCRAP_MAX_PAGES = 10
+
+/**
+ * 마감 임박 스크랩을 limit개 찾을 때까지 페이지를 이어 받는다.
+ * 목록이 마감일 순이라 앞쪽에 이미 지난 공고가 몰려 있을 수 있다. 첫 페이지만 보면 그 뒤의
+ * 마감 임박 공고를 놓친다. 마감일이 있는 공고가 끝나면(상시 · 마감일 없음) 더 받지 않는다.
+ * fetchPage(page, pageSize)는 { results, next }를 돌려준다.
+ */
+export async function loadUpcomingScraps(
+  fetchPage,
+  { now = new Date(), limit = 5, pageSize = SCRAP_PAGE_SIZE, maxPages = SCRAP_MAX_PAGES } = {},
+) {
+  const scraps = []
+
+  for (let page = 1; page <= maxPages; page += 1) {
+    const { results = [], next = null } = await fetchPage(page, pageSize)
+    scraps.push(...results)
+
+    const enough = upcomingDeadlines(scraps, { now, limit }).length >= limit
+    const datedOver = results.some((job) => job.isAlwaysOpen || !job.deadlineAt)
+
+    if (enough || datedOver || !next) {
+      break
+    }
+  }
+
+  return upcomingDeadlines(scraps, { now, limit })
+}

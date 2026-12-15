@@ -7,6 +7,7 @@ import {
   dDayLabel,
   daysLeft,
   filterClassmates,
+  loadUpcomingScraps,
   primaryRoleName,
   upcomingDeadlines,
 } from '@/utils/main'
@@ -132,5 +133,57 @@ describe('useWidgetData', () => {
     expect(widget.data.value).toBe('새 값')
     expect(widget.isLoading.value).toBe(false)
     scope.stop()
+  })
+})
+
+describe('loadUpcomingScraps', () => {
+  const now = new Date(2026, 11, 15, 10)
+  const past = (n) => ({ id: n, deadlineAt: '2026-12-01T09:00:00', isClosed: true })
+  const soon = (n, day) => ({ id: n, deadlineAt: `2026-12-${day}T09:00:00`, isClosed: false })
+  const always = (n) => ({ id: n, deadlineAt: null, isAlwaysOpen: true })
+
+  function pager(pages) {
+    const calls = []
+    const fetchPage = async (page) => {
+      calls.push(page)
+      return { results: pages[page - 1] ?? [], next: page < pages.length ? 'next' : null }
+    }
+    return { calls, fetchPage }
+  }
+
+  it('첫 페이지가 지난 공고로 차 있어도 다음 페이지에서 마감 임박을 찾는다', async () => {
+    const { calls, fetchPage } = pager([
+      [past(1), past(2)],
+      [soon(3, 16), soon(4, 17)],
+    ])
+
+    const jobs = await loadUpcomingScraps(fetchPage, { now, limit: 5 })
+
+    expect(jobs.map((job) => job.id)).toEqual([3, 4])
+    expect(calls).toEqual([1, 2])
+  })
+
+  it('limit개를 찾으면 더 받지 않는다', async () => {
+    const { calls, fetchPage } = pager([[soon(1, 16), soon(2, 17)], [soon(3, 18)]])
+
+    const jobs = await loadUpcomingScraps(fetchPage, { now, limit: 2 })
+
+    expect(jobs.map((job) => job.id)).toEqual([1, 2])
+    expect(calls).toEqual([1])
+  })
+
+  it('상시 · 마감일 없는 공고가 나오면 멈춘다', async () => {
+    const { calls, fetchPage } = pager([[soon(1, 16), always(2)], [soon(3, 18)]])
+
+    await loadUpcomingScraps(fetchPage, { now, limit: 5 })
+
+    expect(calls).toEqual([1])
+  })
+
+  it('최대 페이지까지만 받는다', async () => {
+    const { calls, fetchPage } = pager(Array.from({ length: 20 }, (_, n) => [past(n)]))
+
+    expect(await loadUpcomingScraps(fetchPage, { now, maxPages: 3 })).toEqual([])
+    expect(calls).toEqual([1, 2, 3])
   })
 })

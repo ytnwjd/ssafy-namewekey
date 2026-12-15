@@ -7,12 +7,14 @@ import { fetchJobScraps } from '@/api/jobs'
 import BaseCard from '@/components/common/BaseCard.vue'
 import WidgetState from '@/components/main/WidgetState.vue'
 import { useWidgetData } from '@/composables/useWidgetData'
-import { URGENT_DAYS, dDayLabel, upcomingDeadlines } from '@/utils/main'
+import { URGENT_DAYS, dDayLabel, loadUpcomingScraps } from '@/utils/main'
 
 const { data, isLoading, error, reload } = useWidgetData((signal) =>
-  fetchJobScraps({ ordering: 'deadline_at', page_size: 50 }, { signal }),
+  loadUpcomingScraps((page, pageSize) =>
+    fetchJobScraps({ ordering: 'deadline_at', page, page_size: pageSize }, { signal }),
+  ),
 )
-const jobs = computed(() => upcomingDeadlines(data.value?.results ?? []))
+const jobs = computed(() => data.value ?? [])
 </script>
 
 <template>
