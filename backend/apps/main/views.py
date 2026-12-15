@@ -20,7 +20,6 @@ from apps.wiki.views import member_documents
 # 위젯마다 보여 줄 개수
 RECENT_POST_LIMIT = 5
 RECENT_WIKI_EDIT_LIMIT = 5
-CLASSMATE_LIMIT = 50
 
 
 @extend_schema(tags=["main"])
@@ -56,11 +55,25 @@ def visible_class_documents(user):
     )
 
 
-def recent_wiki_edits(user, documents):
-    """우리 반 최근 위키 편집. 숨긴 버전과 위키를 처음 만들 때 생긴 기본 섹션은 뺀다."""
-    revisions = (
+def visible_wiki_edits(documents):
+    """메인에 보여 주고 세는 위키 편집. 문서에서 안 보이는 것은 뺀다.
+
+    - 숨긴 버전
+    - 숨긴 섹션과 숨긴 상위 섹션 아래 하위 섹션의 편집 (문서 · 이력 화면과 같은 기준)
+    - 위키를 처음 만들 때 생긴 기본 섹션
+    """
+    return (
         WikiRevision.objects.filter(document__in=documents, is_hidden=False)
+        .exclude(section__is_hidden=True)
+        .exclude(section__parent__is_hidden=True)
         .exclude(summary=CREATED_SUMMARY)
+    )
+
+
+def recent_wiki_edits(user, documents):
+    """우리 반 최근 위키 편집 (visible_wiki_edits 기준)."""
+    revisions = (
+        visible_wiki_edits(documents)
         .select_related("document", "editor")
         .order_by("-created_at", "-id")[:RECENT_WIKI_EDIT_LIMIT]
     )
@@ -89,7 +102,9 @@ class CommunityView(APIView):
     - briefing: 최근 7일 새 자료 수 · 오늘 위키 편집 수 · 우리 반 구성원 수
     - recent_posts: 최근 게시된 자료 5개 (숨긴 글 제외)
     - recent_wiki_edits: 최근 위키 편집 5개
-    - classmates: 우리 반 개인 위키 카드 (최근 편집순, 최대 50명)
+    - classmates: 우리 반 개인 위키 카드 (최근 편집순, 반 전체).
+      화면이 직군으로 거르므로 자르지 않는다 (자르면 잘린 뒤의 친구가 필터에서 빠진다).
+      한 반 인원이라 크기가 정해져 있다.
     반이 없는 루트는 모두 비어 있다.
     """
 
@@ -124,10 +139,8 @@ class CommunityView(APIView):
         data = {
             "briefing": {
                 "new_post_count": posts.filter(published_at__gte=now - timedelta(days=7)).count(),
-                "wiki_edit_count": WikiRevision.objects.filter(
-                    document__in=documents, is_hidden=False, created_at__gte=today_start
-                )
-                .exclude(summary=CREATED_SUMMARY)
+                "wiki_edit_count": visible_wiki_edits(documents)
+                .filter(created_at__gte=today_start)
                 .count(),
                 "classmate_count": documents.count(),
             },
@@ -135,6 +148,6 @@ class CommunityView(APIView):
                 "-published_at", "-id"
             )[:RECENT_POST_LIMIT],
             "recent_wiki_edits": recent_wiki_edits(user, documents),
-            "classmates": classmates[:CLASSMATE_LIMIT],
+            "classmates": classmates,
         }
         return Response(CommunitySerializer(data).data)

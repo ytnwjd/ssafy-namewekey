@@ -177,3 +177,69 @@ def test_query_count_does_not_grow_with_members(rooms, django_assert_max_num_que
 
 def test_login_required(client):
     assert client.get(URL).status_code == 401
+
+
+def add_child(owner, heading):
+    """owner 위키 취준 현황 아래 하위 섹션을 만든다."""
+    parent = WikiSection.objects.get(document__owner=owner, template_key="job_status")
+    return WikiSection.objects.create(
+        document=parent.document, parent=parent, heading=heading, sort_order=0, edit_scope="owner"
+    )
+
+
+def edit_section(user, section, body):
+    section.version += 1
+    section.save(update_fields=["version"])
+    return WikiRevision.objects.create(
+        section=section,
+        document=section.document,
+        version=section.version,
+        heading=section.heading,
+        body=body,
+        editor=user,
+        summary="고침",
+    )
+
+
+def test_hidden_section_edits_are_not_shown_or_counted(rooms):
+    """숨긴 섹션 · 숨긴 상위 섹션의 하위 섹션 편집은 문서처럼 메인에서도 안 보인다."""
+    mine, _ = rooms
+    me = member("나", mine)
+    friend = member("친구", mine)
+    shown = edit(friend, friend, "보이는 편집", heading_key="tmi")
+    hidden_section = WikiSection.objects.get(document__owner=friend, template_key="quotes")
+    edit_section(friend, hidden_section, "숨긴 섹션 편집")
+    hidden_section.is_hidden = True
+    hidden_section.save(update_fields=["is_hidden"])
+    child = add_child(friend, "Java")
+    edit_section(friend, child, "숨긴 상위 아래 편집")
+    WikiSection.objects.filter(pk=child.parent_id).update(is_hidden=True)
+
+    data = get(me)
+
+    assert [item["id"] for item in data["recent_wiki_edits"]] == [shown.pk]
+    assert data["briefing"]["wiki_edit_count"] == 1
+
+
+def test_visible_child_section_edit_is_shown(rooms):
+    mine, _ = rooms
+    me = member("나", mine)
+    child_edit = edit_section(me, add_child(me, "Java"), "자바 공부")
+
+    data = get(me)
+
+    assert [item["id"] for item in data["recent_wiki_edits"]] == [child_edit.pk]
+    assert data["briefing"]["wiki_edit_count"] == 1
+
+
+def test_classmates_are_not_cut_before_role_filter(rooms):
+    """화면이 직군으로 거르므로 반 친구를 자르지 않고 모두 준다."""
+    mine, _ = rooms
+    me = member("나", mine)
+    for n in range(55):
+        member(f"친구{n}", mine)
+
+    data = get(me)
+
+    assert len(data["classmates"]) == 56
+    assert data["briefing"]["classmate_count"] == 56
