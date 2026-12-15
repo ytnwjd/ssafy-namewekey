@@ -58,6 +58,7 @@ def test_add_skill_makes_wiki_subsection(me):
     assert response.status_code == 201
     skills = response.json()["data"]["skills"]
     assert {"slug": "test-java", "name": "Test Java", "level": 2} in skills
+    assert response.json()["data"]["wiki_section_added"] is True
     assert skill_children(me) == ["Test Java"]
     section = WikiSection.objects.get(document__owner=me, heading="Test Java")
     # 취준 현황과 같은 권한(주인만)으로, 편집 이력 v1과 함께 생긴다
@@ -134,15 +135,55 @@ def test_full_subsections_still_add_skill(me):
     skill("test-java", "Test Java")
 
     # 하위 섹션이 꽉 차도 기술은 추가되고, 섹션만 만들지 않는다
-    assert add(me, "test-java").status_code == 201
+    response = add(me, "test-java")
+    assert response.status_code == 201
+    assert response.json()["data"]["wiki_section_added"] is False
     assert "Test Java" not in skill_children(me)
+
+
+def fill_subsections(user, count, duplicated=False):
+    """취준 현황 아래 하위 섹션을 count개 만든다. duplicated면 마지막 두 개를 같은 제목으로."""
+    parent = WikiSection.objects.get(document__owner=user, template_key="job_status")
+    headings = [f"섹션 {n}" for n in range(count)]
+    if duplicated:
+        headings[-1] = headings[-2]
+    WikiSection.objects.bulk_create(
+        WikiSection(
+            document=parent.document,
+            parent=parent,
+            heading=heading,
+            sort_order=n,
+            edit_scope="owner",
+        )
+        for n, heading in enumerate(headings)
+    )
+
+
+@pytest.mark.parametrize(
+    ("count", "duplicated", "expected"),
+    [
+        (SUBSECTION_LIMIT - 1, False, SUBSECTION_LIMIT),
+        (SUBSECTION_LIMIT, False, SUBSECTION_LIMIT),
+        # 리뷰: 제목이 겹치는 섹션이 있으면 중복을 뺀 개수로 세서 한도를 넘었다
+        (SUBSECTION_LIMIT, True, SUBSECTION_LIMIT),
+        (SUBSECTION_LIMIT - 1, True, SUBSECTION_LIMIT),
+    ],
+)
+def test_subsection_limit_counts_real_sections(me, count, duplicated, expected):
+    fill_subsections(me, count, duplicated)
+    skill("test-java", "Test Java")
+
+    assert add(me, "test-java").status_code == 201
+    assert len(skill_children(me)) == expected
 
 
 def test_hidden_job_status_gets_no_subsection(me):
     WikiSection.objects.filter(document__owner=me, template_key="job_status").update(is_hidden=True)
     skill("test-java", "Test Java")
 
-    assert add(me, "test-java").status_code == 201
+    response = add(me, "test-java")
+    assert response.status_code == 201
+    assert response.json()["data"]["wiki_section_added"] is False
     assert skill_children(me) == []
 
 

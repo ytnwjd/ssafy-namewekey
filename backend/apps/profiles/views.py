@@ -20,6 +20,7 @@ from apps.profiles.serializers import (
     JobRoleSerializer,
     MyProfileSerializer,
     MyProfileUpdateSerializer,
+    MySkillAddedSerializer,
     MySkillCreateSerializer,
     MySkillUpdateSerializer,
     ProfileImageUploadSerializer,
@@ -170,7 +171,7 @@ def my_skill_or_404(user, slug):
 class MySkillListView(APIView):
     """보유 기술 추가."""
 
-    @extend_schema(request=MySkillCreateSerializer, responses={201: MyProfileSerializer})
+    @extend_schema(request=MySkillCreateSerializer, responses={201: MySkillAddedSerializer})
     def post(self, request):
         """보유 기술을 하나 추가하고, 내 위키 취준 현황 아래에 그 기술의 하위 섹션을 만든다.
 
@@ -194,9 +195,13 @@ class MySkillListView(APIView):
             UserSkill.objects.create(
                 user=user, skill=skill, level=serializer.validated_data["level"]
             )
-            add_skill_subsections(user, [skill.name])
+            added = add_skill_subsections(user, [skill.name])
 
-        return Response(MyProfileSerializer(load_my_profile(user.pk)).data, status=201)
+        # 화면이 "위키에도 섹션이 생겼어요"를 실제로 만들었을 때만 안내하게 같이 준다
+        data = MySkillAddedSerializer(
+            load_my_profile(user.pk), context={"wiki_section_added": bool(added)}
+        ).data
+        return Response(data, status=201)
 
 
 class MySkillDetailView(APIView):

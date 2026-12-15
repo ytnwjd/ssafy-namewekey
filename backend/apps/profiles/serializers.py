@@ -130,6 +130,21 @@ class MySkillCreateSerializer(serializers.Serializer):
         return find_by_slug(skills, [value], "기술")[0]
 
 
+class MySkillAddedSerializer(MyProfileSerializer):
+    """보유 기술 추가 응답. 내 정보에 위키 하위 섹션을 새로 만들었는지 더한다."""
+
+    wiki_section_added = serializers.SerializerMethodField(
+        help_text="false = 위키가 없음 · 취준 현황 숨김 · 같은 제목이 이미 있음 · 하위 섹션 한도"
+    )
+
+    class Meta(MyProfileSerializer.Meta):
+        fields = [*MyProfileSerializer.Meta.fields, "wiki_section_added"]
+
+    def get_wiki_section_added(self, obj) -> bool:
+        """view가 context로 넘긴 값."""
+        return self.context.get("wiki_section_added", False)
+
+
 class MySkillUpdateSerializer(serializers.Serializer):
     """보유 기술 숙련도 변경 요청."""
 
