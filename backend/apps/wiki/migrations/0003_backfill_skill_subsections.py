@@ -44,16 +44,19 @@ def backfill(apps, schema_editor):
             continue
 
         children = WikiSection.objects.using(db).filter(parent=parent)
+        # 제목 중복 검사용. 같은 제목이 여러 개일 수 있어 개수는 따로 센다
         existing = {heading.casefold() for heading in children.values_list("heading", flat=True)}
+        room = SUBSECTION_LIMIT - children.count()
         last_order = children.aggregate(last=Max("sort_order"))["last"]
         next_order = 0 if last_order is None else last_order + 1
 
         for name in names:
-            if len(existing) >= SUBSECTION_LIMIT:
+            if room <= 0:
                 break
             if name.casefold() in existing:
                 continue
             existing.add(name.casefold())
+            room -= 1
             section = WikiSection.objects.using(db).create(
                 document=document,
                 parent=parent,

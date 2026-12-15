@@ -387,8 +387,9 @@ def add_skill_subsections(user, skill_names):
 def _add_skill_children(user, document, parent, skill_names, touch=True):
     """parent 아래에 기술 이름으로 빈 하위 섹션을 붙인다. 문서를 잠근 뒤 부른다."""
     children = parent.children.all()
+    # 제목 중복 검사용. 같은 제목이 여러 개일 수 있어 개수는 따로 센다
     existing = {heading.casefold() for heading in children.values_list("heading", flat=True)}
-    room = SUBSECTION_LIMIT - len(existing)
+    room = SUBSECTION_LIMIT - children.count()
     last_order = children.aggregate(last=Max("sort_order"))["last"]
     next_order = 0 if last_order is None else last_order + 1
 
