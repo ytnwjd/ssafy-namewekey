@@ -27,6 +27,7 @@ import {
   toProfileChanges,
   toProfileFailure,
   toProfileForm,
+  mergeSavedProfile,
   validateProfileForm,
   validateProfileImage,
 } from '@/utils/myProfile'
@@ -127,7 +128,10 @@ async function save() {
   isSaving.value = true
 
   try {
-    apply(await updateMyProfile(changes.value))
+    const saved = await updateMyProfile(changes.value)
+
+    // 저장하는 사이 바뀐 보유 기술 · 사진을 저장 응답이 덮지 않게, 응답이 온 뒤의 화면 값과 합친다
+    apply(mergeSavedProfile(profile.value, saved))
     toast.add({ severity: 'success', summary: '기본 정보를 저장했어요.', life: 3000 })
   } catch (error) {
     const result = toProfileFailure(error)

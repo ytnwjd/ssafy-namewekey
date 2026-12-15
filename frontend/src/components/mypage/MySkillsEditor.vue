@@ -13,6 +13,7 @@ import { RouterLink } from 'vue-router'
 
 import { addMySkill, deleteMySkill, searchSkills, updateMySkill } from '@/api/profiles'
 import BaseTag from '@/components/common/BaseTag.vue'
+import { skillAddedMessage } from '@/utils/myProfile'
 import { MAX_SKILLS, SKILL_LEVELS } from '@/utils/signupForm'
 
 const props = defineProps({
@@ -57,6 +58,7 @@ async function search({ query: value }) {
   }
 }
 
+/** message는 문구 또는 응답을 받아 문구를 만드는 함수 */
 async function run(slug, request, message) {
   if (busy.value) {
     return
@@ -65,8 +67,13 @@ async function run(slug, request, message) {
   busy.value = slug
 
   try {
-    emit('updated', await request())
-    toast.add({ severity: 'success', summary: message, life: 3000 })
+    const data = await request()
+    emit('updated', data)
+    toast.add({
+      severity: 'success',
+      summary: typeof message === 'function' ? message(data) : message,
+      life: 3000,
+    })
   } catch (failure) {
     toast.add({ severity: 'error', summary: failure.message, life: 5000 })
   } finally {
@@ -79,7 +86,7 @@ function add({ value }) {
   run(
     value.slug,
     () => addMySkill(value.slug, level.value),
-    `${value.name}을(를) 추가했어요. 내 위키 취준 현황에도 섹션이 생겨요.`,
+    (data) => skillAddedMessage(value.name, data.wikiSectionAdded),
   )
 }
 

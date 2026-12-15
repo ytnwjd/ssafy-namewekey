@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  mergeSavedProfile,
+  skillAddedMessage,
   toProfileChanges,
   toProfileFailure,
   toProfileForm,
@@ -121,5 +123,33 @@ describe('validateProfileImage', () => {
   it('다른 형식이나 큰 파일은 막는다', () => {
     expect(validateProfileImage({ type: 'image/gif', size: 1000 })).toBeTruthy()
     expect(validateProfileImage({ type: 'image/jpeg', size: 5 * 1024 * 1024 + 1 })).toBeTruthy()
+  })
+})
+
+describe('mergeSavedProfile', () => {
+  const current = {
+    headline: '이전',
+    skills: [{ slug: 'java', name: 'Java', level: 2 }],
+    profileImage: '/media/new.png',
+  }
+  const saved = { headline: '새 소개', skills: [], profileImage: '/media/old.png' }
+
+  it('기본 정보는 저장 응답으로, 보유 기술 · 사진은 지금 화면 값으로', () => {
+    expect(mergeSavedProfile(current, saved)).toEqual({
+      headline: '새 소개',
+      skills: current.skills,
+      profileImage: '/media/new.png',
+    })
+  })
+
+  it('처음 불러올 때는 응답 그대로', () => {
+    expect(mergeSavedProfile(null, saved)).toBe(saved)
+  })
+})
+
+describe('skillAddedMessage', () => {
+  it('위키 섹션을 만들었을 때만 위키를 말한다', () => {
+    expect(skillAddedMessage('Java', true)).toContain('취준 현황')
+    expect(skillAddedMessage('Java', false)).toBe('Java을(를) 추가했어요.')
   })
 })
