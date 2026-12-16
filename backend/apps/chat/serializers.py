@@ -5,10 +5,13 @@ from rest_framework import serializers
 
 from apps.accounts.models import User
 from apps.chat.models import ChatMessage, ChatRoom
+from apps.profiles.images import ProfileImageField
 
 
 class ChatSenderSerializer(serializers.ModelSerializer):
     """보낸 사람. 탈퇴했거나 system 메시지면 null."""
+
+    profile_image = ProfileImageField()
 
     class Meta:
         model = User

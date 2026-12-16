@@ -12,7 +12,12 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.models import User
-from apps.profiles.images import delete_profile_image, open_profile_image, save_profile_image
+from apps.profiles.images import (
+    delete_profile_image,
+    delete_profile_image_on_commit,
+    open_profile_image,
+    save_profile_image,
+)
 from apps.profiles.models import JobRole, Skill, UserDesiredRole, UserSkill
 from apps.profiles.selectors import search_skills
 from apps.profiles.serializers import (
@@ -89,6 +94,7 @@ def replace_profile_image(user, new_path):
 
     다른 요청이 그 사이 사진을 바꿨을 수 있어 행을 잠그고 옛 경로를 다시 읽는다.
     DB 저장이 실패하면 방금 만든 새 파일을 지워 고아 파일이 남지 않게 한다.
+    옛 파일 삭제는 커밋 뒤에 robust로 돌려, 실패해도 새 파일은 지우지 않는다.
     """
     try:
         with transaction.atomic():
@@ -96,7 +102,7 @@ def replace_profile_image(user, new_path):
             old_path = locked.profile_image
             locked.profile_image = new_path
             locked.save(update_fields=["profile_image", "updated_at"])
-            transaction.on_commit(lambda: delete_profile_image(old_path))
+            delete_profile_image_on_commit(old_path)
     except Exception:
         delete_profile_image(new_path)
         raise
