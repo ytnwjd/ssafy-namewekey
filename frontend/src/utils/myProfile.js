@@ -16,6 +16,15 @@ export function toProfileForm(profile) {
 }
 
 /**
+ * 기본 정보 저장(PATCH) 응답을 화면 상태에 합친다. 사진은 지금 화면의 값을 그대로 둔다.
+ * 사진은 사진 API 응답만 바꾼다. 그래야 사진 변경 · 삭제 뒤에 늦게 도착한 PATCH 응답이
+ * 옛 사진 주소로 되돌리지 않는다.
+ */
+export function withCurrentImage(profile, current) {
+  return { ...profile, profileImage: current?.profileImage ?? profile.profileImage }
+}
+
+/**
  * 칸별 오류 문구. 비어 있으면 통과.
  * 희망 직군이 원래 없던 계정(루트 등)은 직군을 안 골라도 다른 칸을 저장할 수 있다.
  */

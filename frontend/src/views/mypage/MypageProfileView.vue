@@ -28,6 +28,7 @@ import {
   toProfileForm,
   validateProfileForm,
   validateProfileImage,
+  withCurrentImage,
 } from '@/utils/myProfile'
 import { MAX_DESIRED_ROLES, SKILL_LEVELS, toggleRole } from '@/utils/signupForm'
 import { initialOf } from '@/utils/wiki'
@@ -121,7 +122,8 @@ async function save() {
   isSaving.value = true
 
   try {
-    apply(await updateMyProfile(changes.value))
+    // 저장 중에 사진을 바꿨을 수 있어 사진은 응답 값으로 덮지 않는다
+    apply(withCurrentImage(await updateMyProfile(changes.value), profile.value))
     toast.add({ severity: 'success', summary: '기본 정보를 저장했어요.', life: 3000 })
   } catch (error) {
     const result = toProfileFailure(error)

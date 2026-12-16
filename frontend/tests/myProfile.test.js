@@ -6,6 +6,7 @@ import {
   toProfileForm,
   validateProfileForm,
   validateProfileImage,
+  withCurrentImage,
 } from '@/utils/myProfile'
 
 const profile = {
@@ -121,5 +122,27 @@ describe('validateProfileImage', () => {
   it('다른 형식이나 큰 파일은 막는다', () => {
     expect(validateProfileImage({ type: 'image/gif', size: 1000 })).toBeTruthy()
     expect(validateProfileImage({ type: 'image/jpeg', size: 5 * 1024 * 1024 + 1 })).toBeTruthy()
+  })
+})
+
+describe('withCurrentImage', () => {
+  it('늦게 온 저장 응답이 바뀐 사진을 되돌리지 않는다', () => {
+    const response = { headline: '새 소개', profileImage: '/api/v1/profile-images/old.webp' }
+    const current = { headline: '옛 소개', profileImage: '/api/v1/profile-images/new.webp' }
+
+    expect(withCurrentImage(response, current)).toEqual({
+      headline: '새 소개',
+      profileImage: '/api/v1/profile-images/new.webp',
+    })
+  })
+
+  it('사진을 지운 뒤에도 빈 값을 유지한다', () => {
+    const response = { profileImage: '/api/v1/profile-images/old.webp' }
+
+    expect(withCurrentImage(response, { profileImage: '' }).profileImage).toBe('')
+  })
+
+  it('화면 상태가 없으면 응답 값을 쓴다', () => {
+    expect(withCurrentImage({ profileImage: '/a.webp' }, null).profileImage).toBe('/a.webp')
   })
 })
