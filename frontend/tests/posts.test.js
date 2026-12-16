@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   addTag,
   authorName,
+  canLikePost,
   categoryLabel,
   createPostDraft,
   isPostDraftDirty,
@@ -13,6 +14,7 @@ import {
   toListQuery,
   toPostPatch,
   toPostPayload,
+  toggledLike,
   validatePostDraft,
 } from '@/utils/posts'
 
@@ -141,5 +143,22 @@ describe('표시', () => {
     expect(categoryLabel('unknown')).toBe('unknown')
     expect(authorName({ name: '수정' })).toBe('수정')
     expect(authorName(null)).toBe('탈퇴한 사용자')
+  })
+})
+
+describe('좋아요', () => {
+  it('게시된 글만 누를 수 있다', () => {
+    expect(canLikePost({ status: 'published', isHidden: false })).toBe(true)
+    expect(canLikePost({ status: 'draft', isHidden: false })).toBe(false)
+    expect(canLikePost({ status: 'published', isHidden: true })).toBe(false)
+  })
+
+  it('누르면 1 늘고, 취소하면 1 줄어든다', () => {
+    expect(toggledLike({ isLiked: false, likeCount: 2 })).toEqual({ isLiked: true, likeCount: 3 })
+    expect(toggledLike({ isLiked: true, likeCount: 3 })).toEqual({ isLiked: false, likeCount: 2 })
+  })
+
+  it('개수는 0 밑으로 내려가지 않는다', () => {
+    expect(toggledLike({ isLiked: true, likeCount: 0 })).toEqual({ isLiked: false, likeCount: 0 })
   })
 })

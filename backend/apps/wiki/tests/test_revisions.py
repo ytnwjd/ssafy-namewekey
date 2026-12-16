@@ -98,6 +98,7 @@ def test_list_shows_newest_first_with_previous_version(document, owner, classmat
         "summary": "TMI 추가",
         "editor": {"id": classmate.pk, "name": "친구"},
         "is_hidden": False,
+        "can_hide": False,
         "previous_id": first.pk,
         "created_at": rows[0]["created_at"],
     }

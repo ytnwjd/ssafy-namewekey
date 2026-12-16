@@ -12,6 +12,9 @@ x-backend: &backend
   build:
     context: .
     dockerfile: backend/Dockerfile
+    args:
+      # 빌드한 커밋을 이미지 라벨로 남긴다 (deploy.sh가 넘긴다. 로컬 빌드는 unknown)
+      GIT_SHA: ${GIT_SHA:-unknown}
   env_file: .env
   environment:
     POSTGRES_HOST: postgres

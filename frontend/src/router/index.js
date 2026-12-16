@@ -77,7 +77,18 @@ const router = createRouter({
 
     // 아직 준비 중인 메뉴 (화면을 만들면 위로 옮긴다)
     { path: '/trends', name: 'trends', component: comingSoon, meta: { title: '트렌드' } },
-    { path: '/jobs', name: 'jobs', component: comingSoon, meta: { title: '채용' } },
+    {
+      path: '/jobs',
+      name: 'jobs',
+      component: () => import('@/views/jobs/JobsView.vue'),
+      meta: { title: '채용' },
+    },
+    {
+      path: '/jobs/:id(\\d+)',
+      name: 'job-detail',
+      component: () => import('@/views/jobs/JobDetailView.vue'),
+      meta: { title: '채용 공고 상세' },
+    },
     {
       // 방을 바꿔도 화면을 다시 만들지 않도록 방 id는 선택 파라미터로 둔다
       path: '/chat/:roomId(\\d+)?',
@@ -85,7 +96,19 @@ const router = createRouter({
       component: () => import('@/views/chat/ChatView.vue'),
       meta: { title: '채팅' },
     },
-    { path: '/companies', name: 'companies', component: comingSoon, meta: { title: '기업 위키' } },
+    {
+      path: '/companies',
+      name: 'companies',
+      component: () => import('@/views/companies/CompanyListView.vue'),
+      meta: { title: '기업 위키' },
+    },
+    {
+      // 기업 분석 문서는 다음 작업. 그때까지는 준비 중 화면
+      path: '/companies/:id(\\d+)',
+      name: 'company-detail',
+      component: comingSoon,
+      meta: { title: '기업 위키' },
+    },
 
     // 로그인 · 가입 (로그인 전) · 승인 대기 (승인 전)
     {
@@ -131,6 +154,12 @@ const router = createRouter({
       name: 'admin-notices',
       component: () => import('@/views/admin/NoticesView.vue'),
       meta: { title: '공지 관리', access: ACCESS.ADMIN },
+    },
+    {
+      path: '/admin/chat-rooms',
+      name: 'admin-chat-rooms',
+      component: () => import('@/views/admin/ChatRoomsView.vue'),
+      meta: { title: '채팅방 관리', access: ACCESS.ADMIN },
     },
     {
       path: '/admin/class-leaders',

@@ -4,7 +4,8 @@ from pathlib import PurePosixPath
 
 from django.core.files.storage import default_storage
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import Count, Q
+from django.db.models.functions import Collate
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -18,8 +19,13 @@ from apps.accounts.models import Classroom, User
 from apps.adminpanel.serializers import (
     BannedWordCreateSerializer,
     BannedWordSerializer,
+    ChatRoomAdminSerializer,
+    ChatRoomCreateSerializer,
+    ChatRoomUpdateSerializer,
     ClassMemberRoleSerializer,
     ClassMemberSerializer,
+    CompanyBriefSerializer,
+    CompanyOptionParamsSerializer,
     FeedbackAdminSerializer,
     FeedbackUpdateSerializer,
     NoticeAdminParamsSerializer,
@@ -30,10 +36,13 @@ from apps.adminpanel.serializers import (
     SignupDecisionResponseSerializer,
     SignupRequestSerializer,
 )
+from apps.chat.models import ChatRoom
+from apps.chat.room_admin import create_room, update_room
 from apps.chat.services import join_default_rooms
 from apps.common.exceptions import BusinessError
 from apps.common.models import BannedWord
 from apps.common.permissions import ClassScopedMixin, IsClassLeader, IsRootAdmin, is_root
+from apps.companies.models import Company, make_name_key
 from apps.feedback.models import Feedback
 from apps.main.models import Notice
 from apps.wiki.services import create_personal_wiki
@@ -403,3 +412,99 @@ class NoticeUpdateView(generics.GenericAPIView):
         notice.save()
 
         return Response(NoticeAdminSerializer(notice).data)
+
+
+# 기업 검색 결과는 이만큼만 준다 (고르는 용도)
+COMPANY_OPTION_LIMIT = 20
+
+
+def admin_rooms():
+    """채팅방 관리에서 보는 방. 참여자 수를 붙인다."""
+    return ChatRoom.objects.select_related("classroom", "company", "created_by").annotate(
+        member_count=Count("members")
+    )
+
+
+@extend_schema(
+    parameters=[OpenApiParameter("class_id", int, description="루트만. 없으면 모든 반")],
+)
+class ChatRoomAdminListCreateView(ClassScopedMixin, generics.ListCreateAPIView):
+    """채팅방 관리 목록 · 만들기. 반장은 자기 반, 루트는 모든 반."""
+
+    permission_classes = [IsClassLeader]
+
+    def get_queryset(self):
+        """열린 방 먼저 → 반 → 기본 방 먼저 → 만든 순."""
+        self.queryset = admin_rooms()
+        return super().get_queryset().order_by("is_archived", "classroom_id", "-is_default", "id")
+
+    def get_serializer_class(self):
+        """만들기는 요청 모양이 다르다."""
+        return (
+            ChatRoomCreateSerializer if self.request.method == "POST" else ChatRoomAdminSerializer
+        )
+
+    @extend_schema(responses={201: ChatRoomAdminSerializer})
+    def post(self, request):
+        """채팅방을 만든다. 루트는 반을 골라야 한다."""
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        classroom = data.pop("classroom")
+
+        user = request.user
+        if not is_root(user):
+            classroom = user.classroom
+        elif classroom is None:
+            raise ValidationError({"class_id": ["채팅방을 만들 반을 골라 주세요."]})
+
+        room = create_room(user, classroom, data)
+        return Response(ChatRoomAdminSerializer(admin_rooms().get(pk=room.pk)).data, status=201)
+
+
+class ChatRoomAdminUpdateView(generics.GenericAPIView):
+    """채팅방 고치기 · 닫기. 반장은 자기 반 방만 (다른 반은 404)."""
+
+    permission_classes = [IsClassLeader]
+    serializer_class = ChatRoomUpdateSerializer
+
+    def get_queryset(self):
+        """참여자 수가 붙은 방."""
+        return admin_rooms()
+
+    @extend_schema(responses=ChatRoomAdminSerializer)
+    def patch(self, request, pk):
+        """보낸 필드만 바꾸고 바뀐 방을 돌려준다."""
+        room = self.get_object()
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        update_room(room, serializer.validated_data)
+        return Response(ChatRoomAdminSerializer(admin_rooms().get(pk=room.pk)).data)
+
+
+class CompanyOptionListView(generics.GenericAPIView):
+    """기업방을 만들 때 고를 기업. 이름 일부로 찾고, 이름순 20개까지 (페이지 없음)."""
+
+    permission_classes = [IsClassLeader]
+    serializer_class = CompanyBriefSerializer
+
+    @extend_schema(
+        parameters=[CompanyOptionParamsSerializer], responses=CompanyBriefSerializer(many=True)
+    )
+    def get(self, request):
+        """숨긴 기업은 빼고 찾는다."""
+        params = CompanyOptionParamsSerializer(data=request.query_params)
+        params.is_valid(raise_exception=True)
+        companies = Company.objects.filter(is_hidden=False)
+        query = params.validated_data["q"].strip()
+        if query:
+            # 띄어쓰기 · 대소문자가 달라도 찾는다 (예: lgcns → LG CNS)
+            key = make_name_key(query)
+            condition = Q(name__icontains=query)
+            if key:
+                condition |= Q(name_key__contains=key)
+            companies = companies.filter(condition)
+        # 한글 이름이 가나다순으로 오도록 바이트 순 정렬 (기업 목록과 같다)
+        companies = companies.order_by(Collate("name", "C"), "id")[:COMPANY_OPTION_LIMIT]
+        return Response(CompanyBriefSerializer(companies, many=True).data)

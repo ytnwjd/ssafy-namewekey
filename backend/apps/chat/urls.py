@@ -13,4 +13,6 @@ urlpatterns = [
         views.ChatMessageListView.as_view(),
         name="chat-message-list",
     ),
+    # PUT 읽음 처리
+    path("chat-rooms/<int:pk>/read/", views.ChatRoomReadView.as_view(), name="chat-room-read"),
 ]

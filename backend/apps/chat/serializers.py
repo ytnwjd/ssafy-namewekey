@@ -5,7 +5,11 @@ from rest_framework import serializers
 
 from apps.accounts.models import User
 from apps.chat.models import ChatMessage, ChatRoom
+<<<<<<< HEAD
 from apps.profiles.images import ProfileImageField
+=======
+from apps.common.permissions import MAX_BIGINT
+>>>>>>> origin/develop
 
 
 class ChatSenderSerializer(serializers.ModelSerializer):
@@ -78,9 +82,13 @@ class ChatLastMessageSerializer(serializers.ModelSerializer):
 
 
 class ChatRoomSerializer(serializers.ModelSerializer):
-    """채팅방 목록의 한 줄. context["last_messages"]에 방 id → 마지막 메시지를 넣는다."""
+    """채팅방 목록의 한 줄. context["last_messages"]에 방 id → 마지막 메시지를 넣는다.
+
+    unread_count는 services.with_unread_count로 붙인 값이다.
+    """
 
     last_message = serializers.SerializerMethodField()
+    unread_count = serializers.IntegerField(read_only=True)
 
     class Meta:
         model = ChatRoom
@@ -92,6 +100,7 @@ class ChatRoomSerializer(serializers.ModelSerializer):
             "is_default",
             "last_message_at",
             "last_message",
+            "unread_count",
         ]
 
     @extend_schema_field(ChatLastMessageSerializer(allow_null=True))
@@ -99,3 +108,15 @@ class ChatRoomSerializer(serializers.ModelSerializer):
         """메시지가 없으면 null."""
         message = self.context["last_messages"].get(room.pk)
         return ChatLastMessageSerializer(message).data if message else None
+
+
+class ChatReadSerializer(serializers.Serializer):
+    """읽음 처리 요청. 화면에서 본 마지막 메시지 id."""
+
+    message_id = serializers.IntegerField(min_value=1, max_value=MAX_BIGINT)
+
+
+class ChatReadResponseSerializer(serializers.Serializer):
+    """읽음 처리 뒤 이 방의 안 읽은 수."""
+
+    unread_count = serializers.IntegerField()

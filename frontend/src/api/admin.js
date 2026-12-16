@@ -76,3 +76,30 @@ export function createNotice({ classId, title, body, isPinned }) {
 export function updateNotice(id, changes) {
   return client.patch(`/admin/notices/${id}/`, changes)
 }
+
+/** 채팅방 관리 목록. 반장은 자기 반, 루트는 전체 (classId로 반 고르기). */
+export function fetchAdminChatRooms({ classId, page }) {
+  return client.get('/admin/chat-rooms/', { params: { classId: classId ?? undefined, page } })
+}
+
+/** 채팅방 만들기. classId는 루트만 쓰고, 반장은 서버가 자기 반으로 넣는다. */
+export function createChatRoom({ classId, roomType, name, description, companyId, isDefault }) {
+  return client.post('/admin/chat-rooms/', {
+    classId,
+    roomType,
+    name,
+    description,
+    companyId,
+    isDefault,
+  })
+}
+
+/** 채팅방 이름 · 설명 · 닫기. 보낸 값만 바뀐다. */
+export function updateChatRoom(id, changes) {
+  return client.patch(`/admin/chat-rooms/${id}/`, changes)
+}
+
+/** 기업방에 고를 기업. 이름 일부로 찾고 20개까지. */
+export function fetchCompanyOptions(q, { signal } = {}) {
+  return client.get('/admin/companies/', { params: { q }, signal })
+}

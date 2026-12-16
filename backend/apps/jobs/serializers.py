@@ -16,9 +16,32 @@ class JobSearchParamsSerializer(serializers.Serializer):
     )
     job_role = serializers.CharField(max_length=50, required=False)
     skill = serializers.CharField(max_length=100, required=False)
+    skills = serializers.CharField(max_length=2000, required=False)
+    is_closed = serializers.BooleanField(required=False, default=False)
     ordering = serializers.ChoiceField(
         choices=("latest", "deadline", "match"),
         required=False,
+    )
+
+    def validate_skills(self, value):
+        slugs = list(dict.fromkeys(slug.strip() for slug in value.split(",")))
+
+        if any(not slug or len(slug) > 100 for slug in slugs):
+            raise serializers.ValidationError("올바른 기술 슬러그를 입력해주세요.")
+
+        if len(slugs) > 20:
+            raise serializers.ValidationError("기술 필터는 최대 20개까지 입력할 수 있습니다.")
+
+        return slugs
+
+
+class JobScrapSearchParamsSerializer(serializers.Serializer):
+    """스크랩 목록 정렬 조건."""
+
+    ordering = serializers.ChoiceField(
+        choices=("-created_at", "deadline_at"),
+        required=False,
+        default="-created_at",
     )
 
 
@@ -38,6 +61,7 @@ class JobPostingListSerializer(serializers.ModelSerializer):
     """채용 공고 목록 및 추천 결과."""
 
     company_name = serializers.CharField(source="company_name_raw")
+    is_closed = serializers.BooleanField(read_only=True)
     match_score = serializers.IntegerField(read_only=True, allow_null=True)
     is_scrapped = serializers.BooleanField(read_only=True)
 
@@ -58,6 +82,7 @@ class JobPostingListSerializer(serializers.ModelSerializer):
             "posted_at",
             "deadline_at",
             "is_always_open",
+            "is_closed",
             "match_score",
             "is_scrapped",
         )
@@ -90,8 +115,21 @@ class JobRecommendationSerializer(JobPostingListSerializer):
         read_only_fields = fields
 
 
+class JobPostingCompanySerializer(serializers.Serializer):
+    """채용 공고에 연결된 기업의 기본 정보."""
+
+    id = serializers.IntegerField(read_only=True)
+    name = serializers.CharField(read_only=True)
+
+
 class JobPostingDetailSerializer(JobRecommendationSerializer):
     """채용 공고 상세 정보."""
+
+    company = JobPostingCompanySerializer(
+        read_only=True,
+        allow_null=True,
+    )
+    company_name_raw = serializers.CharField(read_only=True)
 
     required_skills = JobPostingSkillSerializer(
         source="posting_skills",
@@ -101,6 +139,8 @@ class JobPostingDetailSerializer(JobRecommendationSerializer):
 
     class Meta(JobRecommendationSerializer.Meta):
         fields = JobRecommendationSerializer.Meta.fields + (
+            "company",
+            "company_name_raw",
             "url",
             "description",
             "career_min",

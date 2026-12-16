@@ -189,6 +189,33 @@ class WikiSectionUpdateSerializer(serializers.Serializer):
     )
 
 
+class WikiSectionCreateSerializer(serializers.Serializer):
+    """하위 섹션 추가 요청. parent_id는 취준 현황 섹션 id."""
+
+    parent_id = serializers.IntegerField(min_value=1, max_value=MAX_BIGINT)
+    heading = serializers.CharField(max_length=100)
+    body = serializers.CharField(
+        max_length=20000, required=False, allow_blank=True, trim_whitespace=False, default=""
+    )
+    summary = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
+
+
+class WikiSectionOrderSerializer(serializers.Serializer):
+    """하위 섹션 순서 변경 요청. 한 상위 섹션의 하위 섹션 id 전부를 보여 줄 순서대로."""
+
+    section_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1, max_value=MAX_BIGINT),
+        min_length=1,
+        max_length=50,
+    )
+
+    def validate_section_ids(self, value):
+        """같은 id가 두 번 오면 순서를 정할 수 없다."""
+        if len(set(value)) != len(value):
+            raise serializers.ValidationError("같은 섹션이 두 번 들어 있어요.")
+        return value
+
+
 class WikiMemberEditorSerializer(serializers.Serializer):
     """목록의 마지막 편집. 쿼리셋에서 annotate한 값으로 만든다."""
 
@@ -250,7 +277,9 @@ def _visible_summary(revision):
 class WikiRevisionSerializer(serializers.ModelSerializer):
     """편집 이력 한 줄. 본문은 보내지 않는다 (비교 API에서 받는다).
 
-    previous_id는 같은 섹션의 바로 앞 버전 id (첫 버전이면 null). 쿼리셋에서 annotate한다.
+    previous_id는 같은 섹션의 바로 앞 버전 id (첫 버전이면 null), is_latest는 섹션의 최신
+    버전인지. 둘 다 쿼리셋에서 annotate한다.
+    context의 can_hide는 요청한 사용자가 이 문서의 버전을 숨길 수 있는지.
     """
 
     section_heading = serializers.CharField(source="section.heading")
@@ -258,6 +287,7 @@ class WikiRevisionSerializer(serializers.ModelSerializer):
     summary = serializers.SerializerMethodField()
     editor = WikiEditorSerializer(allow_null=True)
     previous_id = serializers.IntegerField(allow_null=True)
+    can_hide = serializers.SerializerMethodField()
 
     class Meta:
         model = WikiRevision
@@ -270,9 +300,17 @@ class WikiRevisionSerializer(serializers.ModelSerializer):
             "summary",
             "editor",
             "is_hidden",
+            "can_hide",
             "previous_id",
             "created_at",
         ]
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_can_hide(self, revision):
+        """숨길 수 있는 버전인지. 이미 숨긴 버전과 섹션의 최신 버전은 숨길 수 없다."""
+        return (
+            bool(self.context.get("can_hide")) and not revision.is_hidden and not revision.is_latest
+        )
 
     @extend_schema_field(serializers.CharField(allow_null=True))
     def get_heading(self, revision):

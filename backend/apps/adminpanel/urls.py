@@ -78,10 +78,29 @@ notice_urlpatterns = [
     path("admin/notices/<int:pk>/", views.NoticeUpdateView.as_view(), name="admin-notice-update"),
 ]
 
+# 채팅방 관리. 반장은 자기 반 방, 루트는 모든 반 방
+chat_room_urlpatterns = [
+    # GET 목록 (?class_id=는 루트만) · POST 만들기
+    path(
+        "admin/chat-rooms/",
+        views.ChatRoomAdminListCreateView.as_view(),
+        name="admin-chat-room-list",
+    ),
+    # PATCH 이름 · 설명 · 닫기
+    path(
+        "admin/chat-rooms/<int:pk>/",
+        views.ChatRoomAdminUpdateView.as_view(),
+        name="admin-chat-room-update",
+    ),
+    # GET 기업방에 고를 기업 (?q=)
+    path("admin/companies/", views.CompanyOptionListView.as_view(), name="admin-company-options"),
+]
+
 urlpatterns = (
     signup_urlpatterns
     + feedback_urlpatterns
     + banned_word_urlpatterns
     + class_leader_urlpatterns
     + notice_urlpatterns
+    + chat_room_urlpatterns
 )

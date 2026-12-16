@@ -16,7 +16,10 @@ RUN npm run build
 # nginx.conf의 upstream resolve가 1.27.3부터 되므로 버전을 고정한다
 FROM nginx:1.27.5-alpine
 
+# 기본은 http 설정. 운영 서버는 docker-compose.prod.yml이 nginx-https.conf로 바꿔 끼운다
+COPY nginx/snippets/ /etc/nginx/snippets/
 COPY nginx/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist /usr/share/nginx/html
 
-EXPOSE 80
+# 443은 운영에서 docker-compose.prod.yml이 https 설정과 인증서를 붙였을 때만 쓴다 (로컬은 80만)
+EXPOSE 80 443

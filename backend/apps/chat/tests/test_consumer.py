@@ -234,6 +234,107 @@ def test_lost_permission_closes_on_next_send(classroom, room, change, code):
     assert list(ChatMessage.objects.values_list("content", flat=True)) == ["안녕"]
 
 
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        ("deactivate", 4401),
+        ("reject", 4403),
+        ("move_class", 4403),
+        ("leave_room", 4403),
+        ("delete_user", 4401),
+    ],
+)
+def test_lost_permission_closes_listening_connection(classroom, room, change, code):
+    """보내지 않고 받기만 하는 연결도 권한이 사라지면 바로 닫힌다."""
+    me = make_user("나", classroom)
+    friend = make_user("친구", classroom)
+    other = Classroom.objects.create(cohort=16, region="서울", class_number=1, name="16기 서울 1반")
+
+    @database_sync_to_async
+    def revoke():
+        user = User.objects.get(pk=me.pk)
+        if change == "deactivate":
+            user.is_active = False
+            user.save(update_fields=["is_active"])
+        elif change == "reject":
+            user.status = User.Status.REJECTED
+            user.save()
+        elif change == "move_class":
+            user.classroom = other
+            user.save(update_fields=["classroom"])
+        elif change == "leave_room":
+            room.members.filter(user=me).delete()
+        else:
+            user.delete()
+
+    async def scenario():
+        mine = await connect(room.pk, token(me))
+        theirs = await connect(room.pk, token(friend))
+        await revoke()
+        closed = await mine.receive_output()
+        # 닫힌 뒤에는 방 메시지도 받지 않는다
+        await theirs.send_json_to({"type": "chat.send", "content": "안녕"})
+        await theirs.receive_json_from()
+        nothing = await mine.receive_nothing()
+        await theirs.disconnect()
+        return closed, nothing
+
+    closed, nothing = run(scenario)
+    assert closed == {"type": "websocket.close", "code": code}
+    assert nothing is True
+
+
+def test_unrelated_save_keeps_listening_connection(classroom, room):
+    """권한과 상관없는 저장 (로그인 시각 · 한 줄 소개)이나 다른 사람의 변경으로는 닫히지 않는다."""
+    me = make_user("나", classroom)
+    friend = make_user("친구", classroom)
+    stranger = make_user("남", classroom)
+
+    @database_sync_to_async
+    def touch():
+        user = User.objects.get(pk=me.pk)
+        user.last_login = timezone.now()
+        user.save(update_fields=["last_login"])
+        user.headline = "안녕하세요"
+        user.save(update_fields=["headline", "updated_at"])
+        User.objects.get(pk=stranger.pk).delete()
+
+    async def scenario():
+        mine = await connect(room.pk, token(me))
+        theirs = await connect(room.pk, token(friend))
+        await touch()
+        await theirs.send_json_to({"type": "chat.send", "content": "안녕"})
+        await theirs.receive_json_from()
+        received = await mine.receive_json_from()
+        await mine.disconnect()
+        await theirs.disconnect()
+        return received
+
+    assert run(scenario)["message"]["content"] == "안녕"
+
+
+def test_still_allowed_connection_stays_open_on_recheck(classroom, room):
+    """권한이 그대로면 알림을 받아도 연결을 유지한다 (예: 같은 반 안에서 반만 다시 저장)."""
+    me = make_user("나", classroom)
+
+    @database_sync_to_async
+    def resave():
+        User.objects.get(pk=me.pk).save()
+
+    async def scenario():
+        mine = await connect(room.pk, token(me))
+        await resave()
+        nothing = await mine.receive_nothing()
+        await mine.send_json_to({"type": "chat.send", "content": "그대로"})
+        received = await mine.receive_json_from()
+        await mine.disconnect()
+        return nothing, received
+
+    nothing, received = run(scenario)
+    assert nothing is True
+    assert received["message"]["content"] == "그대로"
+
+
 def test_archived_room_keeps_connection_but_rejects_send(classroom, room):
     me = make_user("나", classroom)
 

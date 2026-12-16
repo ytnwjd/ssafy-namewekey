@@ -2,6 +2,7 @@
 
 from django.db.models import Prefetch
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import generics, status
 from rest_framework.response import Response
@@ -20,6 +21,7 @@ from apps.jobs.serializers import (
     JobRecommendationSerializer,
     JobScrapListSerializer,
     JobScrapMemoSerializer,
+    JobScrapSearchParamsSerializer,
     JobScrapSerializer,
     JobSearchParamsSerializer,
 )
@@ -27,7 +29,7 @@ from apps.jobs.serializers import (
 
 @extend_schema(parameters=[JobSearchParamsSerializer])
 class JobPostingListView(generics.ListAPIView):
-    """현재 모집 중인 채용 공고 목록."""
+    """채용 공고 목록 및 모집 상태별 검색."""
 
     serializer_class = JobPostingListSerializer
     queryset = JobPosting.objects.none()
@@ -39,7 +41,13 @@ class JobPostingListView(generics.ListAPIView):
         params = JobSearchParamsSerializer(data=self.request.query_params.dict())
         params.is_valid(raise_exception=True)
 
-        queryset = get_job_postings(self.request.user)
+        queryset = get_job_postings(
+            self.request.user,
+            active_only=False,
+        ).filter(
+            posted_at__lte=timezone.now(),
+            is_closed=params.validated_data["is_closed"],
+        )
 
         queryset = filter_job_postings(
             queryset,
@@ -62,13 +70,19 @@ class JobPostingDetailView(generics.RetrieveAPIView):
         if getattr(self, "swagger_fake_view", False):
             return self.queryset
 
-        return get_job_postings(
-            self.request.user,
-            active_only=False,
-        ).prefetch_related(
-            Prefetch(
-                "posting_skills",
-                queryset=JobPostingSkill.objects.select_related("skill").order_by("skill__slug"),
+        return (
+            get_job_postings(
+                self.request.user,
+                active_only=False,
+            )
+            .select_related("company")
+            .prefetch_related(
+                Prefetch(
+                    "posting_skills",
+                    queryset=JobPostingSkill.objects.select_related("skill").order_by(
+                        "skill__slug"
+                    ),
+                )
             )
         )
 
@@ -87,7 +101,12 @@ class JobRecommendationListView(generics.ListAPIView):
         params = JobSearchParamsSerializer(data=self.request.query_params.dict())
         params.is_valid(raise_exception=True)
 
-        queryset = get_job_postings(self.request.user).filter(match_score__isnull=False)
+        queryset = get_job_postings(self.request.user).filter(
+            match_score__isnull=False,
+        )
+
+        if params.validated_data["is_closed"]:
+            return queryset.none()
 
         queryset = filter_job_postings(
             queryset,
@@ -100,6 +119,7 @@ class JobRecommendationListView(generics.ListAPIView):
         )
 
 
+@extend_schema(parameters=[JobScrapSearchParamsSerializer])
 class JobScrapListView(generics.ListAPIView):
     """현재 사용자의 채용 공고 스크랩 목록."""
 
@@ -110,7 +130,15 @@ class JobScrapListView(generics.ListAPIView):
         if getattr(self, "swagger_fake_view", False):
             return self.queryset
 
-        return get_scrapped_job_postings(self.request.user)
+        params = JobScrapSearchParamsSerializer(
+            data=self.request.query_params.dict(),
+        )
+        params.is_valid(raise_exception=True)
+
+        return get_scrapped_job_postings(
+            self.request.user,
+            ordering=params.validated_data["ordering"],
+        )
 
 
 class JobScrapView(APIView):
