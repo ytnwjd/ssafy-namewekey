@@ -25,7 +25,11 @@ from django.core.validators import URLValidator
 from django.db import DatabaseError, transaction
 
 from apps.companies.models import Company, make_name_key
+<<<<<<< HEAD
 from apps.wiki.services import COMPANY_SECTIONS, seed_company_wiki
+=======
+from apps.companies.services import lock_company_names
+>>>>>>> feature/company-create
 
 RELATIVE_PATH = Path("data") / "config" / "companies.yaml"
 WIKI_FILE = "company_wiki.yaml"
@@ -212,6 +216,8 @@ class Command(BaseCommand):
 
         try:
             with transaction.atomic():
+                # 사용자 기업 추가와 겹치지 않게 같은 잠금을 쓴다
+                lock_company_names()
                 results = self.sync(entries, dry_run)
                 wiki_results = self.sync_wiki(entries, wiki, dry_run)
         except DatabaseError as exc:

@@ -4,7 +4,7 @@
 export const PAGE_SIZE = 20
 
 /** 검색어 길이 제한 (서버와 같음). */
-export const Q_MAX = 50
+export const Q_MAX = 100
 
 /** 카드에 보여 줄 별칭 수. 나머지는 +n */
 const ALIASES_SHOWN = 2

@@ -5,8 +5,10 @@ import {
   companyInitial,
   companySubmitError,
   createCompanyForm,
+  NAME_MAX,
   parseAliases,
   parseCompanyQuery,
+  Q_MAX,
   toCompanyPayload,
   toCompanyQuery,
   validateCompanyForm,
@@ -125,5 +127,11 @@ describe('기업 추가 실패', () => {
       message: '쓸 수 없는 단어가 있어요',
       candidates: [],
     })
+  })
+})
+
+describe('비슷한 기업 검색 길이', () => {
+  it('기업 이름을 그대로 검색어로 보낼 수 있다 (검색 제한 >= 이름 제한)', () => {
+    expect(Q_MAX).toBeGreaterThanOrEqual(NAME_MAX)
   })
 })

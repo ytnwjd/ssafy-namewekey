@@ -6,7 +6,8 @@ from rest_framework import serializers
 
 from apps.companies.models import Company, make_name_key
 
-Q_MAX = 50
+# 기업 이름(100자)으로 비슷한 기업을 찾으므로 같은 길이까지 받는다
+Q_MAX = 100
 
 
 class CompanyListParamsSerializer(serializers.Serializer):
