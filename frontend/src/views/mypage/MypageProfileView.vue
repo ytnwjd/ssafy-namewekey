@@ -20,6 +20,7 @@ import {
 import BaseCard from '@/components/common/BaseCard.vue'
 import BaseTag from '@/components/common/BaseTag.vue'
 import { useAuthStore } from '@/stores/auth'
+import MyInterestCompanies from '@/components/mypage/MyInterestCompanies.vue'
 import {
   MAX_HEADLINE,
   PROFILE_IMAGE_ACCEPT,
@@ -361,6 +362,10 @@ onBeforeUnmount(() => controller?.abort())
           </li>
         </ul>
         <p v-else class="hint">아직 등록한 기술이 없어요.</p>
+      </BaseCard>
+
+      <BaseCard as="section" title="관심 기업" title-tag="h2">
+        <MyInterestCompanies :companies="profile.interestCompanies" />
       </BaseCard>
     </form>
   </section>
