@@ -9,10 +9,12 @@ from rest_framework import serializers
 
 from apps.accounts.models import User
 from apps.accounts.serializers import ClassBriefSerializer
+from apps.companies.models import Company
 from apps.profiles.images import ProfileImageField, make_profile_image
-from apps.profiles.models import JobRole, Skill, UserDesiredRole
+from apps.profiles.models import JobRole, Skill, UserDesiredRole, UserInterestCompany
 
 MAX_DESIRED_ROLES = 3
+MAX_INTEREST_COMPANIES = 10
 GITHUB_HOSTS = {"github.com", "www.github.com"}
 
 
@@ -75,12 +77,21 @@ class MySkillSerializer(serializers.Serializer):
     level = serializers.IntegerField()
 
 
+class MyInterestCompanySerializer(serializers.Serializer):
+    """관심 기업 하나."""
+
+    id = serializers.IntegerField(source="company.id")
+    name = serializers.CharField(source="company.name")
+    industry = serializers.CharField(source="company.industry")
+
+
 class MyProfileSerializer(serializers.ModelSerializer):
     """마이페이지 기본 정보. 이름 · 이메일 · 반 · 보유 기술은 여기서 바꾸지 않는다."""
 
     profile_image = ProfileImageField()
     desired_roles = serializers.SerializerMethodField()
     skills = serializers.SerializerMethodField()
+    interest_companies = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -94,6 +105,7 @@ class MyProfileSerializer(serializers.ModelSerializer):
             "is_demo_consented",
             "desired_roles",
             "skills",
+            "interest_companies",
         ]
         read_only_fields = fields
 
@@ -116,6 +128,15 @@ class MyProfileSerializer(serializers.ModelSerializer):
             user.user_skills.all(), key=lambda item: (-item.level, item.skill.name.lower())
         )
         return MySkillSerializer(skills, many=True).data
+
+    @extend_schema_field(MyInterestCompanySerializer(many=True))
+    def get_interest_companies(self, user):
+        """관심 기업을 담은 순으로. 숨긴 기업은 빼고 보여 준다."""
+        items = sorted(
+            (item for item in user.interest_companies.all() if not item.company.is_hidden),
+            key=lambda item: (item.created_at, item.pk),
+        )
+        return MyInterestCompanySerializer(items, many=True).data
 
 
 class MyProfileUpdateSerializer(serializers.Serializer):
@@ -166,6 +187,45 @@ class MyProfileUpdateSerializer(serializers.Serializer):
                     UserDesiredRole(user=user, job_role=role, priority=priority)
                     for priority, role in enumerate(roles, start=1)
                 )
+        return user
+
+
+class MyInterestCompaniesUpdateSerializer(serializers.Serializer):
+    """관심 기업 저장 요청. 보낸 목록으로 전체를 바꾼다."""
+
+    company_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        max_length=MAX_INTEREST_COMPANIES,
+        allow_empty=True,
+        help_text=f"기업 id. {MAX_INTEREST_COMPANIES}개까지, 빈 목록이면 모두 뺀다",
+    )
+
+    def validate_company_ids(self, value):
+        """겹치거나 없는(숨긴) 기업이 있으면 400."""
+        if len(set(value)) != len(value):
+            raise serializers.ValidationError("같은 기업을 두 번 고를 수 없어요.")
+        found = Company.objects.filter(pk__in=value, is_hidden=False).count()
+        if found != len(value):
+            raise serializers.ValidationError("선택할 수 없는 기업이 있어요.")
+        return value
+
+    def update(self, user, validated_data):
+        """빠진 기업은 지우고 새 기업만 더한다. 이미 있던 기업은 담은 시각을 그대로 둔다.
+
+        사용자 행을 먼저 잠가서, 같은 사람의 저장 요청이 동시에 와도 하나씩 처리한다.
+        숨긴 기업은 화면에 보이지 않아 목록에 없으므로 지우지 않고 남겨 둔다.
+        """
+        company_ids = validated_data["company_ids"]
+        with transaction.atomic():
+            User.objects.select_for_update().filter(pk=user.pk).exists()
+            visible = UserInterestCompany.objects.filter(user=user, company__is_hidden=False)
+            visible.exclude(company_id__in=company_ids).delete()
+            existing = set(visible.values_list("company_id", flat=True))
+            UserInterestCompany.objects.bulk_create(
+                UserInterestCompany(user=user, company_id=company_id)
+                for company_id in company_ids
+                if company_id not in existing
+            )
         return user
 
 

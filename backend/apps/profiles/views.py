@@ -13,10 +13,17 @@ from rest_framework.views import APIView
 
 from apps.accounts.models import User
 from apps.profiles.images import delete_profile_image, open_profile_image, save_profile_image
-from apps.profiles.models import JobRole, Skill, UserDesiredRole, UserSkill
+from apps.profiles.models import (
+    JobRole,
+    Skill,
+    UserDesiredRole,
+    UserInterestCompany,
+    UserSkill,
+)
 from apps.profiles.selectors import search_skills
 from apps.profiles.serializers import (
     JobRoleSerializer,
+    MyInterestCompaniesUpdateSerializer,
     MyProfileSerializer,
     MyProfileUpdateSerializer,
     ProfileImageUploadSerializer,
@@ -56,12 +63,13 @@ class SkillSearchView(generics.ListAPIView):
 
 
 def load_my_profile(user_id):
-    """응답에 쓰는 사용자. 반 · 희망 직군 · 보유 기술을 한 번에 읽어 N+1을 막는다."""
+    """응답에 쓰는 사용자. 반 · 희망 직군 · 보유 기술 · 관심 기업을 한 번에 읽어 N+1을 막는다."""
     return (
         User.objects.select_related("classroom")
         .prefetch_related(
             Prefetch("desired_roles", UserDesiredRole.objects.select_related("job_role")),
             Prefetch("user_skills", UserSkill.objects.select_related("skill")),
+            Prefetch("interest_companies", UserInterestCompany.objects.select_related("company")),
         )
         .get(pk=user_id)
     )
@@ -79,6 +87,18 @@ class MyProfileView(APIView):
     def patch(self, request):
         """보낸 필드만 바꾸고, 바뀐 기본 정보 전체를 돌려준다."""
         serializer = MyProfileUpdateSerializer(request.user, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(MyProfileSerializer(load_my_profile(request.user.pk)).data)
+
+
+class MyInterestCompaniesView(APIView):
+    """관심 기업 저장. 승인된 사용자만 (기본 권한 IsApproved). 조회는 내 프로필 조회에 들어 있다."""
+
+    @extend_schema(request=MyInterestCompaniesUpdateSerializer, responses=MyProfileSerializer)
+    def put(self, request):
+        """보낸 기업 목록으로 전체를 바꾸고, 바뀐 기본 정보 전체를 돌려준다."""
+        serializer = MyInterestCompaniesUpdateSerializer(request.user, data=request.data)
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(MyProfileSerializer(load_my_profile(request.user.pk)).data)
