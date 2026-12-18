@@ -9,6 +9,7 @@ from apps.accounts.models import User
 from apps.companies.models import Company
 from apps.posts.models import Post, PostLike
 from apps.posts.permissions import can_delete_post, can_edit_post
+from apps.profiles.images import ProfileImageField
 
 TITLE_MAX = 150
 BODY_MAX = 50000
@@ -45,6 +46,8 @@ def clean_tags(tags):
 
 class PostAuthorSerializer(serializers.ModelSerializer):
     """작성자. 탈퇴했으면 null."""
+
+    profile_image = ProfileImageField()
 
     class Meta:
         model = User
