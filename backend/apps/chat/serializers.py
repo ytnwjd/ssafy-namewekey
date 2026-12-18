@@ -5,11 +5,8 @@ from rest_framework import serializers
 
 from apps.accounts.models import User
 from apps.chat.models import ChatMessage, ChatRoom
-<<<<<<< HEAD
-from apps.profiles.images import ProfileImageField
-=======
 from apps.common.permissions import MAX_BIGINT
->>>>>>> origin/develop
+from apps.profiles.images import ProfileImageField
 
 
 class ChatSenderSerializer(serializers.ModelSerializer):

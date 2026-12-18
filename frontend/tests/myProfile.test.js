@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  mergeSavedProfile,
+  skillAddedMessage,
   toProfileChanges,
   toProfileFailure,
   toProfileForm,
   validateProfileForm,
   validateProfileImage,
-  withCurrentImage,
 } from '@/utils/myProfile'
 
 const profile = {
@@ -125,24 +126,34 @@ describe('validateProfileImage', () => {
   })
 })
 
-describe('withCurrentImage', () => {
-  it('늦게 온 저장 응답이 바뀐 사진을 되돌리지 않는다', () => {
-    const response = { headline: '새 소개', profileImage: '/api/v1/profile-images/old.webp' }
-    const current = { headline: '옛 소개', profileImage: '/api/v1/profile-images/new.webp' }
+describe('mergeSavedProfile', () => {
+  const current = {
+    headline: '이전',
+    skills: [{ slug: 'java', name: 'Java', level: 2 }],
+    profileImage: '/media/new.png',
+  }
+  const saved = { headline: '새 소개', skills: [], profileImage: '/media/old.png' }
 
-    expect(withCurrentImage(response, current)).toEqual({
+  it('기본 정보는 저장 응답으로, 보유 기술 · 사진은 지금 화면 값으로', () => {
+    expect(mergeSavedProfile(current, saved)).toEqual({
       headline: '새 소개',
-      profileImage: '/api/v1/profile-images/new.webp',
+      skills: current.skills,
+      profileImage: '/media/new.png',
     })
   })
 
-  it('사진을 지운 뒤에도 빈 값을 유지한다', () => {
-    const response = { profileImage: '/api/v1/profile-images/old.webp' }
-
-    expect(withCurrentImage(response, { profileImage: '' }).profileImage).toBe('')
+  it('사진을 지운 뒤 늦게 온 응답도 빈 사진을 유지한다', () => {
+    expect(mergeSavedProfile({ ...current, profileImage: '' }, saved).profileImage).toBe('')
   })
 
-  it('화면 상태가 없으면 응답 값을 쓴다', () => {
-    expect(withCurrentImage({ profileImage: '/a.webp' }, null).profileImage).toBe('/a.webp')
+  it('처음 불러올 때는 응답 그대로', () => {
+    expect(mergeSavedProfile(null, saved)).toBe(saved)
+  })
+})
+
+describe('skillAddedMessage', () => {
+  it('위키 섹션을 만들었을 때만 위키를 말한다', () => {
+    expect(skillAddedMessage('Java', true)).toContain('취준 현황')
+    expect(skillAddedMessage('Java', false)).toBe('Java을(를) 추가했어요.')
   })
 })

@@ -164,7 +164,7 @@ def test_pagination(client):
     assert body["next"] == "/api/v1/companies/?page=2&page_size=2"
 
 
-@pytest.mark.parametrize("params", [{"ordering": "id"}, {"page_size": 101}, {"q": "가" * 51}])
+@pytest.mark.parametrize("params", [{"ordering": "id"}, {"page_size": 101}, {"q": "가" * 101}])
 def test_invalid_params(client, params):
     response = client.get(URL, params)
 

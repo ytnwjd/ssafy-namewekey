@@ -147,3 +147,65 @@ def test_backfill_migration_fills_only_missing(classroom):
     assert set(WikiDocument.objects.values_list("owner__name", flat=True)) == {"이미있음", "빠짐"}
     assert_personal_wiki(missing)
     assert WikiSection.objects.count() == 8 and WikiRevision.objects.count() == 8
+
+
+@pytest.mark.parametrize("duplicated", [False, True])
+def test_skill_backfill_stops_at_real_subsection_count(classroom, duplicated):
+    """하위 섹션이 한도만큼 있으면 (같은 제목이 섞여 있어도) 기술 섹션을 더 만들지 않는다."""
+    from apps.profiles.models import Skill, UserSkill
+    from apps.wiki.services import SUBSECTION_LIMIT
+
+    backfill = importlib.import_module(
+        "apps.wiki.migrations.0003_backfill_skill_subsections"
+    ).backfill
+    user = make_user("백필", classroom=classroom, status=User.Status.APPROVED)
+    create_personal_wiki(user)
+    parent = WikiSection.objects.get(document__owner=user, template_key="job_status")
+    headings = [f"섹션 {n}" for n in range(SUBSECTION_LIMIT)]
+    if duplicated:
+        headings[-1] = headings[-2]
+    WikiSection.objects.bulk_create(
+        WikiSection(
+            document=parent.document, parent=parent, heading=h, sort_order=n, edit_scope="owner"
+        )
+        for n, h in enumerate(headings)
+    )
+    skill, _ = Skill.objects.get_or_create(
+        slug="test-backfill", defaults={"name": "Test Backfill", "category": "backend"}
+    )
+    UserSkill.objects.create(user=user, skill=skill, level=1)
+
+    backfill(apps, SimpleNamespace(connection=connection))
+
+    assert parent.children.count() == SUBSECTION_LIMIT
+    assert not parent.children.filter(heading="Test Backfill").exists()
+
+
+def test_skill_backfill_fills_up_to_limit(classroom):
+    """한도까지 한 자리가 남으면 기술 하나만 만든다."""
+    from apps.profiles.models import Skill, UserSkill
+    from apps.wiki.services import SUBSECTION_LIMIT
+
+    backfill = importlib.import_module(
+        "apps.wiki.migrations.0003_backfill_skill_subsections"
+    ).backfill
+    user = make_user("백필2", classroom=classroom, status=User.Status.APPROVED)
+    create_personal_wiki(user)
+    parent = WikiSection.objects.get(document__owner=user, template_key="job_status")
+    headings = [f"섹션 {n}" for n in range(SUBSECTION_LIMIT - 1)]
+    headings[-1] = headings[-2]
+    WikiSection.objects.bulk_create(
+        WikiSection(
+            document=parent.document, parent=parent, heading=h, sort_order=n, edit_scope="owner"
+        )
+        for n, h in enumerate(headings)
+    )
+    for slug in ("test-a", "test-b"):
+        skill, _ = Skill.objects.get_or_create(
+            slug=slug, defaults={"name": slug.upper(), "category": "backend"}
+        )
+        UserSkill.objects.create(user=user, skill=skill, level=1)
+
+    backfill(apps, SimpleNamespace(connection=connection))
+
+    assert parent.children.count() == SUBSECTION_LIMIT

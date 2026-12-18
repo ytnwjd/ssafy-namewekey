@@ -1,5 +1,6 @@
 <!--
   마이페이지 기본 정보. 한 줄 소개 · GitHub · 희망 직군 · 시연 동의를 고친다. 이름 · 반은 읽기만.
+  보유 기술은 폼 저장과 따로, 추가 · 숙련도 변경 · 삭제할 때마다 바로 저장된다.
   프로필 사진은 폼 저장과 따로, 고르면 바로 올라간다.
 -->
 <script setup>
@@ -18,7 +19,7 @@ import {
   uploadProfileImage,
 } from '@/api/profiles'
 import BaseCard from '@/components/common/BaseCard.vue'
-import BaseTag from '@/components/common/BaseTag.vue'
+import MySkillsEditor from '@/components/mypage/MySkillsEditor.vue'
 import { useAuthStore } from '@/stores/auth'
 import {
   MAX_HEADLINE,
@@ -26,12 +27,12 @@ import {
   toProfileChanges,
   toProfileFailure,
   toProfileForm,
+  mergeSavedProfile,
   validateProfileForm,
   validateProfileImage,
-  withCurrentImage,
 } from '@/utils/myProfile'
-import { MAX_DESIRED_ROLES, SKILL_LEVELS, toggleRole } from '@/utils/signupForm'
-import { initialOf } from '@/utils/wiki'
+import { MAX_DESIRED_ROLES, toggleRole } from '@/utils/signupForm'
+import { initialOf, myWikiLocation } from '@/utils/wiki'
 
 const toast = useToast()
 const auth = useAuthStore()
@@ -57,7 +58,7 @@ let controller = null
 const changes = computed(() => toProfileChanges(form, original.value))
 const isDirty = computed(() => Object.keys(changes.value).length > 0)
 const headlineLength = computed(() => form.headline.trim().length)
-const levelLabel = (level) => SKILL_LEVELS.find((item) => item.value === level)?.label ?? ''
+const myWiki = computed(() => myWikiLocation(auth.user))
 
 function rank(slug) {
   return form.desiredRoles.indexOf(slug) + 1
@@ -92,6 +93,11 @@ async function load() {
   }
 }
 
+/** 보유 기술만 바꾼다. 아직 저장하지 않은 폼 입력은 그대로 둔다. */
+function applySkills(data) {
+  profile.value = { ...profile.value, skills: data.skills }
+}
+
 function clearError(field) {
   fieldErrors.value = { ...fieldErrors.value, [field]: '' }
   failure.value = ''
@@ -122,8 +128,10 @@ async function save() {
   isSaving.value = true
 
   try {
-    // 저장 중에 사진을 바꿨을 수 있어 사진은 응답 값으로 덮지 않는다
-    apply(withCurrentImage(await updateMyProfile(changes.value), profile.value))
+    const saved = await updateMyProfile(changes.value)
+
+    // 저장하는 사이 바뀐 보유 기술 · 사진을 저장 응답이 덮지 않게, 응답이 온 뒤의 화면 값과 합친다
+    apply(mergeSavedProfile(profile.value, saved))
     toast.add({ severity: 'success', summary: '기본 정보를 저장했어요.', life: 3000 })
   } catch (error) {
     const result = toProfileFailure(error)
@@ -356,13 +364,7 @@ onBeforeUnmount(() => controller?.abort())
       </BaseCard>
 
       <BaseCard as="section" title="보유 기술" title-tag="h2">
-        <ul v-if="profile.skills.length" class="skills">
-          <li v-for="skill in profile.skills" :key="skill.slug">
-            <BaseTag :label="skill.name" code />
-            <span class="level">{{ levelLabel(skill.level) }}</span>
-          </li>
-        </ul>
-        <p v-else class="hint">아직 등록한 기술이 없어요.</p>
+        <MySkillsEditor :skills="profile.skills" :wiki-to="myWiki" @updated="applySkills" />
       </BaseCard>
     </form>
   </section>
@@ -576,26 +578,6 @@ h1 {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-}
-
-.skills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.skills li {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.level {
-  color: var(--color-text-sub);
-  font-size: 12px;
 }
 
 @media (max-width: 480px) {

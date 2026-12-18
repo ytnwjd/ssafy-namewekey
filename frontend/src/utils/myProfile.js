@@ -16,15 +16,6 @@ export function toProfileForm(profile) {
 }
 
 /**
- * 기본 정보 저장(PATCH) 응답을 화면 상태에 합친다. 사진은 지금 화면의 값을 그대로 둔다.
- * 사진은 사진 API 응답만 바꾼다. 그래야 사진 변경 · 삭제 뒤에 늦게 도착한 PATCH 응답이
- * 옛 사진 주소로 되돌리지 않는다.
- */
-export function withCurrentImage(profile, current) {
-  return { ...profile, profileImage: current?.profileImage ?? profile.profileImage }
-}
-
-/**
  * 칸별 오류 문구. 비어 있으면 통과.
  * 희망 직군이 원래 없던 계정(루트 등)은 직군을 안 골라도 다른 칸을 저장할 수 있다.
  */
@@ -104,4 +95,24 @@ export function validateProfileImage(file) {
   }
 
   return ''
+}
+
+/**
+ * 기본 정보 저장 응답을 화면 상태에 합친다.
+ * 보유 기술 · 프로필 사진은 따로 바로 저장되므로, 저장 응답이 늦게 와도 지금 화면 값을 지킨다.
+ * (사진 변경 · 삭제 뒤에 늦게 온 PATCH 응답이 옛 사진으로 되돌리지 않게)
+ */
+export function mergeSavedProfile(current, saved) {
+  if (!current) {
+    return saved
+  }
+
+  return { ...saved, skills: current.skills, profileImage: current.profileImage }
+}
+
+/** 보유 기술을 추가했을 때 안내. 위키 하위 섹션을 실제로 만들었을 때만 위키를 말한다. */
+export function skillAddedMessage(name, wikiSectionAdded) {
+  return wikiSectionAdded
+    ? `${name}을(를) 추가했어요. 내 위키 취준 현황에도 섹션이 생겼어요.`
+    : `${name}을(를) 추가했어요.`
 }
