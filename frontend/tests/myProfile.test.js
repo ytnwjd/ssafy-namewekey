@@ -142,6 +142,10 @@ describe('mergeSavedProfile', () => {
     })
   })
 
+  it('사진을 지운 뒤 늦게 온 응답도 빈 사진을 유지한다', () => {
+    expect(mergeSavedProfile({ ...current, profileImage: '' }, saved).profileImage).toBe('')
+  })
+
   it('처음 불러올 때는 응답 그대로', () => {
     expect(mergeSavedProfile(null, saved)).toBe(saved)
   })

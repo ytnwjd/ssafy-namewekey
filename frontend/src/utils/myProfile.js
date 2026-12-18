@@ -100,6 +100,7 @@ export function validateProfileImage(file) {
 /**
  * 기본 정보 저장 응답을 화면 상태에 합친다.
  * 보유 기술 · 프로필 사진은 따로 바로 저장되므로, 저장 응답이 늦게 와도 지금 화면 값을 지킨다.
+ * (사진 변경 · 삭제 뒤에 늦게 온 PATCH 응답이 옛 사진으로 되돌리지 않게)
  */
 export function mergeSavedProfile(current, saved) {
   if (!current) {

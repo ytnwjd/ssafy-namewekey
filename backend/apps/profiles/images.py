@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
+from django.db import transaction
 from PIL import Image, ImageOps
 from rest_framework import serializers
 
@@ -83,6 +84,17 @@ def delete_profile_image(path):
     """옛 사진 파일을 지운다. 없으면 그냥 넘어간다."""
     if path:
         default_storage.delete(path)
+
+
+def delete_profile_image_on_commit(path):
+    """DB 저장이 끝난 뒤 파일을 지운다.
+
+    robust=True라 파일 삭제가 실패해도 이미 끝난 요청을 실패로 만들지 않는다.
+    실패는 Django가 로그로 남긴다.
+    지우지 못한 파일은 고아로 남으며, 정리 정책은 따로 정한다.
+    """
+    if path:
+        transaction.on_commit(lambda: delete_profile_image(path), robust=True)
 
 
 def open_profile_image(name):
