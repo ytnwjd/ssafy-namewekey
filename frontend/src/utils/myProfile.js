@@ -96,3 +96,22 @@ export function validateProfileImage(file) {
 
   return ''
 }
+
+/**
+ * 기본 정보 저장 응답을 화면 상태에 합친다.
+ * 보유 기술 · 프로필 사진은 따로 바로 저장되므로, 저장 응답이 늦게 와도 지금 화면 값을 지킨다.
+ */
+export function mergeSavedProfile(current, saved) {
+  if (!current) {
+    return saved
+  }
+
+  return { ...saved, skills: current.skills, profileImage: current.profileImage }
+}
+
+/** 보유 기술을 추가했을 때 안내. 위키 하위 섹션을 실제로 만들었을 때만 위키를 말한다. */
+export function skillAddedMessage(name, wikiSectionAdded) {
+  return wikiSectionAdded
+    ? `${name}을(를) 추가했어요. 내 위키 취준 현황에도 섹션이 생겼어요.`
+    : `${name}을(를) 추가했어요.`
+}
