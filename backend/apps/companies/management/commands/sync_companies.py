@@ -6,7 +6,7 @@
   관리자가 합치기로 더한 별칭을 지우지 않기 위해서다.
 - 업종(industry) · 홈페이지(homepage_url)는 DB 값이 비어 있을 때만 채운다.
 - yaml에서 빠진 시드 기업은 지우지 않고 MISSING으로만 알린다.
-- 같은 폴더의 company_wiki.yaml이 있으면 기업 위키 기본 내용(기업 개요 · 사업 구조)을 넣는다.
+- 같은 폴더의 company_wiki.yaml이 있으면 기업 위키 기본 내용(면접 후기를 뺀 섹션)을 넣는다.
   위키가 없으면 내용을 넣어 만들고, 있으면 아무도 고치지 않은 빈 섹션만 채운다.
 - 전체를 한 트랜잭션으로 저장하므로 중간에 실패하면 아무것도 바뀌지 않는다.
 
@@ -25,11 +25,8 @@ from django.core.validators import URLValidator
 from django.db import DatabaseError, transaction
 
 from apps.companies.models import Company, make_name_key
-<<<<<<< HEAD
-from apps.wiki.services import COMPANY_SECTIONS, seed_company_wiki
-=======
 from apps.companies.services import lock_company_names
->>>>>>> feature/company-create
+from apps.wiki.services import COMPANY_SECTIONS, seed_company_wiki
 
 RELATIVE_PATH = Path("data") / "config" / "companies.yaml"
 WIKI_FILE = "company_wiki.yaml"
