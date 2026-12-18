@@ -3,16 +3,19 @@
 - 목록: GET /companies/?q=
   기업 위키 목록 · 기업 추가 전 중복 안내에서 같이 쓴다.
 - 추가: POST /companies/ (승인된 사용자 누구나, 바로 공개)
+- 상세: GET /companies/{id}/ (숨긴 기업은 루트만, 아니면 404)
 """
 
 from django.db.models import BooleanField, Case, DateTimeField, F, IntegerField, Q, When
 from django.db.models.expressions import RawSQL
 from django.db.models.functions import Coalesce, Collate
 from drf_spectacular.utils import extend_schema
+from rest_framework.exceptions import NotFound
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.common.pagination import PageNumberPagination
+from apps.common.permissions import MAX_BIGINT, is_root
 from apps.companies.models import Company, make_name_key
 from apps.companies.serializers import (
     CompanyCreateSerializer,
@@ -21,6 +24,7 @@ from apps.companies.serializers import (
     CompanyListSerializer,
 )
 from apps.companies.services import create_company
+from apps.wiki.services import create_company_wiki
 
 
 def escape_like(value):
@@ -93,3 +97,25 @@ class CompanyListCreateView(APIView):
 
         company = create_company(request.user, serializer.validated_data)
         return Response(CompanyDetailSerializer(company).data, status=201)
+
+
+@extend_schema(tags=["companies"])
+class CompanyDetailView(APIView):
+    """기업 상세 (기업 분석 문서 화면의 기업 정보)."""
+
+    @extend_schema(responses=CompanyDetailSerializer)
+    def get(self, request, pk):
+        """기업 정보와 기업 위키 문서 id. 위키 본문은 위키 문서 조회 API로 받는다.
+
+        위키가 아직 없으면(수집기로 들어온 기업 등) 처음 열 때 만든다.
+        """
+        if pk > MAX_BIGINT:
+            raise NotFound()
+
+        company = Company.objects.filter(pk=pk).first()
+        if company is None or (company.is_hidden and not is_root(request.user)):
+            raise NotFound()
+
+        create_company_wiki(company)
+        company = Company.objects.select_related("wiki_document").get(pk=company.pk)
+        return Response(CompanyDetailSerializer(company).data)
