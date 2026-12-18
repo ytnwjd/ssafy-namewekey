@@ -30,6 +30,7 @@ from apps.wiki.serializers import (
     WikiSectionUpdateSerializer,
 )
 from apps.wiki.services import (
+    COMPANY_CREATED_SUMMARY,
     add_subsection,
     delete_subsection,
     hide_revision,
@@ -150,8 +151,10 @@ class WikiDocumentDetailView(APIView):
             else:
                 children.setdefault(section.parent_id, []).append(section)
 
+        # 시드 기업 위키를 처음 열 때 만든 첫 버전(편집자 없음)은 사람이 고친 게 아니라 빼고 본다
         last_edit = (
             WikiRevision.objects.filter(document=document)
+            .exclude(editor__isnull=True, version=1, summary=COMPANY_CREATED_SUMMARY)
             .select_related("editor")
             .order_by("-created_at", "-id")
             .first()

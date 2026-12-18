@@ -1,4 +1,4 @@
-"""취준 현황 하위 섹션 추가 · 삭제 · 순서 변경 API."""
+"""하위 섹션 추가 · 삭제 · 순서 변경 API (개인 위키 취준 현황, 기업 위키 기본 섹션)."""
 
 import pytest
 from django.utils import timezone
@@ -9,7 +9,7 @@ from apps.accounts.models import Classroom, User
 from apps.common.models import BannedWord
 from apps.companies.models import Company
 from apps.wiki.models import WikiDocument, WikiRevision, WikiSection
-from apps.wiki.services import SUBSECTION_LIMIT, create_personal_wiki
+from apps.wiki.services import SUBSECTION_LIMIT, create_company_wiki, create_personal_wiki
 
 pytestmark = pytest.mark.django_db
 
@@ -56,6 +56,14 @@ def owner(classroom):
 @pytest.fixture
 def classmate(classroom):
     return make_user("친구", classroom)
+
+
+@pytest.fixture
+def other_class_user():
+    other, _ = Classroom.objects.get_or_create(
+        cohort=16, region="서울", class_number=1, defaults={"name": "16기 서울 1반"}
+    )
+    return make_user("다른반", other)
 
 
 @pytest.fixture
@@ -213,16 +221,91 @@ def test_add_validation(owner, document, job_status, payload):
     assert error_code(response) == "VALIDATION_ERROR"
 
 
-def test_company_wiki_sections_are_not_managed_here(classmate):
-    company = Company.objects.create(name="테스트기업")
-    document = WikiDocument.objects.create(
-        doc_type=WikiDocument.DocType.COMPANY, title="테스트기업", company=company
-    )
-    parent = WikiSection.objects.create(document=document, heading="개요", edit_scope="all")
+# 기업 위키: 누구나 기본 섹션 아래에 추가, 삭제 · 순서 변경은 루트만
 
-    response = add(classmate, document, parent)
+
+@pytest.fixture
+def company_document():
+    company = Company.objects.create(name="테스트기업")
+    return create_company_wiki(company)
+
+
+@pytest.fixture
+def root():
+    return make_user("루트", role=User.Role.ROOT)
+
+
+@pytest.mark.parametrize("template_key", ["overview", "talent", "interview"])
+def test_anyone_adds_subsection_to_company_wiki(
+    classmate, other_class_user, company_document, template_key
+):
+    parent = company_document.sections.get(template_key=template_key)
+
+    for user in (classmate, other_class_user):
+        response = add(user, company_document, parent, heading=f"{user.name} 메모")
+        assert response.status_code == 201
+
+    children = parent.children.order_by("sort_order")
+    assert [child.heading for child in children] == ["친구 메모", "다른반 메모"]
+    # 기업 위키 섹션처럼 누구나 고칠 수 있다
+    assert {child.edit_scope for child in children} == {"all"}
+
+
+def test_company_subsection_cannot_be_parent(classmate, company_document):
+    parent = company_document.sections.get(template_key="overview")
+    child = make_child(parent, "하위", 0)
+
+    response = add(classmate, company_document, child)
+
+    assert response.status_code == 404
+
+
+def test_company_hidden_parent_rejects_subsection(classmate, company_document):
+    parent = company_document.sections.get(template_key="overview")
+    parent.is_hidden = True
+    parent.save()
+
+    response = add(classmate, company_document, parent)
 
     assert response.status_code == 403
+
+
+def test_member_cannot_delete_or_reorder_company_subsection(classmate, company_document):
+    parent = company_document.sections.get(template_key="overview")
+    first, second = make_child(parent, "첫째", 0), make_child(parent, "둘째", 1)
+    client = client_for(classmate)
+
+    deleted = client.delete(section_url(company_document.pk, first.pk))
+    reordered = client.put(
+        order_url(company_document.pk), {"section_ids": [second.pk, first.pk]}, format="json"
+    )
+
+    assert (deleted.status_code, error_code(deleted)) == (403, "WIKI_SECTION_FORBIDDEN")
+    assert (reordered.status_code, error_code(reordered)) == (403, "WIKI_SECTION_FORBIDDEN")
+    assert WikiSection.objects.filter(pk=first.pk).exists()
+
+
+def test_root_deletes_and_reorders_company_subsection(root, company_document):
+    parent = company_document.sections.get(template_key="overview")
+    first, second, third = (make_child(parent, name, i) for i, name in enumerate("가나다"))
+    client = client_for(root)
+
+    deleted = client.delete(section_url(company_document.pk, first.pk))
+    reordered = client.put(
+        order_url(company_document.pk), {"section_ids": [third.pk, second.pk]}, format="json"
+    )
+
+    assert deleted.status_code == 200
+    assert reordered.status_code == 200
+    assert [c.heading for c in parent.children.order_by("sort_order")] == ["다", "나"]
+
+
+def test_company_base_section_cannot_be_deleted_even_by_root(root, company_document):
+    parent = company_document.sections.get(template_key="overview")
+
+    response = client_for(root).delete(section_url(company_document.pk, parent.pk))
+
+    assert response.status_code == 400
 
 
 # 삭제

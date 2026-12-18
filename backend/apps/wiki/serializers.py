@@ -13,7 +13,7 @@ from apps.companies.models import Company
 from apps.profiles.images import ProfileImageField
 from apps.profiles.models import UserSkill
 from apps.wiki.models import WikiDocument, WikiRevision, WikiSection
-from apps.wiki.permissions import can_edit_section
+from apps.wiki.permissions import can_add_subsection, can_edit_section, can_manage_sections
 
 
 class WikiDesiredRoleSerializer(serializers.Serializer):
@@ -123,10 +123,16 @@ class WikiChildSectionSerializer(serializers.ModelSerializer):
 class WikiSectionSerializer(WikiChildSectionSerializer):
     """상위 섹션과 그 아래 하위 섹션 (한 단계)."""
 
+    can_add_child = serializers.SerializerMethodField()
     children = serializers.SerializerMethodField()
 
     class Meta(WikiChildSectionSerializer.Meta):
-        fields = [*WikiChildSectionSerializer.Meta.fields, "children"]
+        fields = [*WikiChildSectionSerializer.Meta.fields, "can_add_child", "children"]
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_can_add_child(self, section):
+        """요청한 사용자가 이 섹션 아래에 하위 섹션을 추가할 수 있는지 (개수 상한은 화면이 본다)."""
+        return can_add_subsection(self.context["user"], self.context["document"], section)
 
     @extend_schema_field(WikiChildSectionSerializer(many=True))
     def get_children(self, section):
@@ -143,6 +149,7 @@ class WikiDocumentSerializer(serializers.ModelSerializer):
     owner = serializers.SerializerMethodField()
     company = WikiCompanySerializer(read_only=True, allow_null=True)
     last_edit = serializers.SerializerMethodField()
+    can_manage_sections = serializers.SerializerMethodField()
     sections = serializers.SerializerMethodField()
 
     class Meta:
@@ -155,6 +162,7 @@ class WikiDocumentSerializer(serializers.ModelSerializer):
             "owner",
             "company",
             "last_edit",
+            "can_manage_sections",
             "sections",
         ]
 
@@ -170,6 +178,11 @@ class WikiDocumentSerializer(serializers.ModelSerializer):
         """가장 최근 편집 이력."""
         revision = self.context["last_edit"]
         return None if revision is None else WikiLastEditSerializer(revision).data
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_can_manage_sections(self, document):
+        """하위 섹션을 지우거나 순서를 바꿀 수 있는지. 개인 위키는 주인, 기업 위키는 루트."""
+        return can_manage_sections(self.context["user"], document)
 
     @extend_schema_field(WikiSectionSerializer(many=True))
     def get_sections(self, document):
@@ -190,7 +203,7 @@ class WikiSectionUpdateSerializer(serializers.Serializer):
 
 
 class WikiSectionCreateSerializer(serializers.Serializer):
-    """하위 섹션 추가 요청. parent_id는 취준 현황 섹션 id."""
+    """하위 섹션 추가 요청. parent_id는 상위 섹션 id (개인: 취준 현황, 기업: 기본 섹션)."""
 
     parent_id = serializers.IntegerField(min_value=1, max_value=MAX_BIGINT)
     heading = serializers.CharField(max_length=100)

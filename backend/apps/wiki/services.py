@@ -9,10 +9,12 @@ from apps.common.banned_words import check_banned_words
 from apps.common.exceptions import BusinessError
 from apps.wiki.models import WikiDocument, WikiRevision, WikiSection
 from apps.wiki.permissions import (
+    SUBSECTION_PARENT_KEYS,
     can_change_edit_scope,
     can_edit_section,
     can_hide_revision,
     can_manage_sections,
+    is_personal_owner,
 )
 from apps.wiki.serializers import WikiChildSectionSerializer
 
@@ -257,8 +259,8 @@ def section_payload(user, document, section):
     return WikiChildSectionSerializer(section, context=context).data
 
 
-# 하위 섹션은 취준 현황 아래에만 둔다 (기능 명세: AI 자소서 재료로 쓰려고 취준 내용을 구조화)
-SUBSECTION_PARENT_KEYS = (WikiSection.TemplateKey.JOB_STATUS,)
+# 개인 위키 하위 섹션은 취준 현황 아래에만 둔다 (permissions.SUBSECTION_PARENT_KEYS).
+# 기능 명세: AI 자소서 재료로 쓰려고 취준 내용을 구조화. 기업 위키는 기본 섹션 어디에나 둔다
 # 한 상위 섹션 아래 하위 섹션 최대 개수 (문서가 끝없이 길어지지 않게)
 SUBSECTION_LIMIT = 20
 ADDED_SUMMARY = "하위 섹션 추가"
@@ -272,9 +274,18 @@ def _lock_document(document):
     WikiDocument.objects.select_for_update().filter(pk=document.pk).first()
 
 
+def _is_company(document):
+    return document.doc_type == WikiDocument.DocType.COMPANY
+
+
 def _check_manage(user, document):
-    if not can_manage_sections(user, document):
-        raise BusinessError(SECTION_FORBIDDEN, "하위 섹션은 문서 주인만 바꿀 수 있어요.", 403)
+    if can_manage_sections(user, document):
+        return
+    if _is_company(document):
+        message = "기업 위키의 하위 섹션은 관리자만 지우거나 옮길 수 있어요."
+    else:
+        message = "하위 섹션은 문서 주인만 바꿀 수 있어요."
+    raise BusinessError(SECTION_FORBIDDEN, message, 403)
 
 
 def _touch_document(document):
@@ -286,18 +297,21 @@ def _touch_document(document):
 
 @transaction.atomic
 def add_subsection(user, document, data):
-    """취준 현황 아래에 하위 섹션을 추가한다. 만든 섹션을 돌려준다.
+    """상위 섹션 아래에 하위 섹션을 추가한다. 만든 섹션을 돌려준다.
 
-    - 개인 위키 주인만. 편집 권한은 상위 섹션 것으로 시작한다.
+    - 개인 위키: 주인만, 취준 현황 아래에. 기업 위키: 누구나, 기본 섹션 아래에.
+    - 편집 권한은 상위 섹션 것으로 시작한다.
     - 맨 뒤에 붙고, 편집 이력 version 1을 남긴다. 금칙어가 있으면 400.
     """
-    _check_manage(user, document)
+    is_company = _is_company(document)
+    if not is_company and not is_personal_owner(user, document):
+        raise BusinessError(SECTION_FORBIDDEN, "하위 섹션은 문서 주인만 바꿀 수 있어요.", 403)
     _lock_document(document)
 
     parent = document.sections.filter(pk=data["parent_id"], parent__isnull=True).first()
     if parent is None:
         raise NotFound()
-    if parent.template_key not in SUBSECTION_PARENT_KEYS:
+    if not is_company and parent.template_key not in SUBSECTION_PARENT_KEYS:
         raise BusinessError(
             "WIKI_SECTION_INVALID", "하위 섹션은 취준 현황 아래에만 추가할 수 있어요.", 400
         )
