@@ -803,6 +803,19 @@ companies:
       - **주요 그룹사**: KT클라우드, KT스카이라이프, BC카드, KT에스테이트 등
 
       출처: [KT](https://corp.kt.com) · [KT AI · 클라우드 전략 보도 (지디넷)](https://zdnet.co.kr/view/?no=20241010100928) (2026년 12월 확인)
+    talent: |
+      KT 채용 사이트에는 인재상 페이지가 따로 없어요. 최근 KT가 강조하는 가치는 **KT Professionalism**이에요.
+
+      - 2026년 대졸 신입 공채 자기소개서에 'KT Professionalism을 행동으로 보여 준 경험'을 묻는 문항이 있었어요.
+      - 젊은 직원 협의체 '블루보드'가 고객 우선 · 동료 존중 · 전문성을 바탕으로 책임 있게 성과를 내는 문화를 퍼뜨리고 있어요.
+      - 공채에서는 직무 전문성과 함께 **AI를 실제 업무에 활용하는 역량**을 본다고 밝혔어요.
+
+      출처: [디지털데일리](https://www.ddaily.co.kr/page/view/2026082511042750389), [디지털투데이](https://www.digitaltoday.co.kr/en/view/68997/kt-steps-up-blueboard-youth-board-activities-to-spread-professionalism-values) (2026년 12월 확인)
+    recent_issues: |
+      - **2025년 하반기**: 불법 초소형 기지국(펨토셀)을 이용한 휴대폰 해킹 · 무단 소액결제 사고가 일어났어요. ([보안뉴스](http://www.boannews.com/news/articleView.html?idxno=140998))
+      - **2026년 3월**: 내부 출신 박윤영 대표가 취임했어요. 해킹 사고 수습과 AI 사업 강화를 주요 과제로 꼽았고, 'AX(AI 전환) 플랫폼 회사'로의 도약을 선언했어요. ([네이트 뉴스](https://m.news.nate.com/view/20260329n14354))
+
+      (2026년 12월 확인)
 
   SK텔레콤:
     overview: |
@@ -863,6 +876,20 @@ companies:
         - 솔루션: AI 고객센터(AICC) · 스마트모빌리티 등
 
       출처: [LG유플러스 실적 보도 (디지털데일리)](https://www.ddaily.co.kr/page/view/2026080615552651133) (2026년 12월 확인)
+    talent: |
+      LG 그룹 공통 경영철학 **LG Way**예요. LG Careers는 이를 모든 임직원의 사고와 행동 기반이라고 소개해요.
+
+      - **비전 - 일등LG**: 시장에서 인정받으며 시장을 이끄는 선도기업
+      - **행동방식 - 정도경영**: 윤리경영을 바탕으로 실력을 키워 정정당당하게 경쟁
+      - **경영이념 - 고객을 위한 가치창조 · 인간존중의 경영**
+
+      출처: [LG Careers - LG Way](https://careers.lg.com/culture/lg-way) (2026년 12월 확인)
+    recent_issues: |
+      - **2026년 3월**: MWC26에서 AI 기반 계정 관리 솔루션 · 양자내성암호 장비 같은 보안 기술을 공개하고 '사전 차단' 중심의 보안 전략을 내세웠어요. ([이코노믹리뷰](https://www.econovill.com/news/articleView.html?idxno=731051))
+      - **2026년**: 통신망과 데이터센터 보안을 하나로 묶은 기업용 보안 서비스 'U+SASE'를 내놓았어요. ([스페셜타임스](https://www.specialtimes.co.kr/news/articleView.html?idxno=485957))
+      - **2026년 하반기**: 신입 공채에서 AIDC(AI 데이터센터) 사업 · 엔지니어 직무를 따로 뽑았어요. ([고려대 경영대 채용 공지](https://biz.korea.ac.kr/cdc/eng/recruitment/recruitment_view?no=14699))
+
+      (2026년 12월 확인)
 
   현대오토에버:
     overview: |
@@ -880,6 +907,42 @@ companies:
       - **스마트팩토리**: 공장 IT · 지능화
 
       출처: [현대오토에버 미래차 SW 전략 (테크42)](https://www.tech42.co.kr/?p=14634) (2026년 12월 확인)
+    talent: |
+      채용 사이트의 **Talent Value** 여섯 가지예요. 마인드셋 · 일 · 사람 세 축으로 나뉘어요.
+
+      MINDSET
+      - **Make It Yours**: 맡은 일의 의미와 가치를 스스로 만들어 가요.
+      - **Make Bold Moves**: 더 나은 방법을 찾아 과감히 도전해요.
+
+      WORK
+      - **Work With Grit**: 문제의 본질을 끝까지 파고들되 빠르게 해결해요.
+      - **Win Through Growth**: 개인의 성장으로 조직의 경쟁력을 높여요.
+
+      PEOPLE
+      - **Partner With Purpose**: 공동의 목표를 위해 협력하고 소통해요.
+      - **Practice Recognition**: 서로의 기여를 인정하고 배려해요.
+
+      출처: [현대오토에버 채용 - Talent Value](https://career.hyundai-autoever.com/ko/talent-value) (2026년 12월 확인)
+    hiring_process: |
+      채용 사이트의 신입사원 합류 과정이에요.
+
+      1. **지원서 접수**: 신입 채용은 별도 페이지에서 받아요.
+      2. **ACT · 온라인 역량테스트**
+         - ACT(Autoever Culture-fit Test)는 인성검사를 Talent Value 관점으로 고도화한 온라인 검사예요.
+         - 역량테스트는 포지션에 따라 **코딩테스트** 또는 **과제테스트**를 봐요.
+      3. **1차 면접**: 함께 일할 동료들이 코딩테스트 리뷰 또는 과제 발표를 포함해 기초 지식과 역량을 봐요.
+      4. **2차 면접**: 리더와 채용담당자가 성장 가능성과 컬처핏을 봐요.
+      5. **채용 검진**
+      6. **최종 합격 · 입사**
+
+      자체 교육 과정 **모빌리티 SW스쿨**(6개월, 웹/앱 · 스마트팩토리 · 클라우드 · IT보안)을 수료하면 채용 우대를 받아요.
+
+      출처: [현대오토에버 채용 - Hiring Process](https://career.hyundai-autoever.com/ko/process1) (2026년 12월 확인)
+    recent_issues: |
+      - **2026년 6월**: 소프트웨어 중심 자동차(SDV)와 로보틱스를 핵심 축으로 글로벌 사업을 키우겠다고 밝혔어요. ([지디넷코리아](https://zdnet.co.kr/view/?no=20260630172719))
+      - **2026년 9월**: 현대차그룹 SDV의 개발 · 통합 · 검증 · 운영을 맡는 통합 사업자로 바뀌고 있다는 증권가 분석이 나왔어요. ([이투데이](https://www.etoday.co.kr/news/view/2621778))
+
+      (2026년 12월 확인)
 
   현대자동차:
     overview: |
@@ -896,6 +959,34 @@ companies:
       - **미래 사업**: 로보틱스(보스턴다이나믹스), 자율주행, 미래 항공 모빌리티
 
       출처: [현대자동차](https://www.hyundai.com/kr) (2026년 12월 확인)
+    talent: |
+      채용 사이트의 **Hyundai Way**예요. 슬로건은 "시작은 과감하게, 마무리까지 집요하게!"이고, 핵심가치 다섯 가지 아래 일하는 방식 열 가지가 있어요.
+
+      - **고객 최우선 (Customer)**: 최고 수준의 안전과 품질 · 집요함
+      - **도전적 실행 (Challenge)**: 시도와 발전 · 민첩한 실행
+      - **소통과 협력 (Collaboration)**: 협업 · 회복탄력성
+      - **인재 존중 (People)**: 다양성 포용 · 전문성
+      - **글로벌 지향 (Globality)**: 윤리준수 · 데이터 기반 사고
+
+      출처: [현대자동차 인재채용 - Hyundai Way](https://talent.hyundai.com/culture/way.hc) (2026년 12월 확인)
+    hiring_process: |
+      채용 사이트의 신입 채용 프로세스예요 (일반 · 연구직, 기술직 기준).
+
+      1. **서류 전형**
+      2. **인적성검사**
+      3. **직무 면접**
+      4. **종합 면접**
+      5. **채용 검진 · 입사**
+
+      - 모집 시기: 3월 · 6월 · 9월 · 12월
+      - 접수 완료일 기준 2년 안에 딴 영어 회화 성적(OPIc · TOEIC Speaking)이 필요하고, 최소 요건은 직무마다 달라요.
+
+      출처: [현대자동차 인재채용 - 채용 프로세스](https://talent.hyundai.com/apply/applyProcess.hc) (2026년 12월 확인)
+    recent_issues: |
+      - **2026년 1월**: CES 2026에서 보스턴다이나믹스와 차세대 전동식 휴머노이드 로봇 '아틀라스'를 공개하고, 2028년부터 글로벌 생산 거점에 배치하겠다고 밝혔어요. ([한국경제TV](https://www.wowtv.co.kr/NewsCenter/News/Read?articleId=A202601290503))
+      - **2026년 3월**: 국내 행사 'AW 2026'에서 아틀라스를 국내에 처음 공개했어요. ([네이트 뉴스](https://news.nate.com/view/20260303n33790))
+
+      (2026년 12월 확인)
 
   현대모비스:
     overview: |
@@ -913,6 +1004,30 @@ companies:
       - **A/S 부품**: 정비용 부품 공급
 
       출처: [현대모비스 기업 분석 (링커리어)](https://linkareer.com/company-analysis/170) (2026년 12월 확인)
+    talent: |
+      채용 사이트 Guide의 **인재상** 네 가지예요.
+
+      - **COLLABORATION**: 시너지를 극대화하는 능동적 협업
+      - **CHALLENGE**: 한계를 넘는 도전
+      - **CREATIVITY**: 세상을 선도하는 창의성
+      - **CONVERGENCE**: 성장가능성을 확장하는 융합
+
+      출처: [MOBIS Careers - Guide](https://careers.mobis.com/guide) (2026년 12월 확인)
+    hiring_process: |
+      채용 사이트의 신입 채용 절차예요.
+
+      1. **지원서 접수**
+      2. **인성/적성 검사** (비대면)
+      3. **1차 면접**: SW 직군은 1차 면접 전에 별도 **코딩테스트**를 봐요. 상황에 따라 대면으로 할 수 있어요.
+      4. **2차 면접**: **영어 면접**도 함께 해요.
+      5. **채용검진 · 입사**
+
+      출처: [MOBIS Careers - Guide](https://careers.mobis.com/guide) (2026년 12월 확인)
+    recent_issues: |
+      - **2026년 1월**: CES 2026에서 보스턴다이나믹스 휴머노이드 '아틀라스'에 들어갈 로봇 액추에이터(관절 부품)를 공급하기로 해 로봇 분야 첫 고객을 확보했어요. ([이투데이](https://www.etoday.co.kr/news/view/2642142))
+      - **2026년**: 차량용 반도체와 로봇 부품을 차세대 성장동력으로 정하고 반도체 설계 역량을 직접 키우고 있어요. ([뉴시스](https://www.newsis.com/view/NISX20260413_0003589356))
+
+      (2026년 12월 확인)
 
   LIG D&A:
     overview: |
@@ -928,6 +1043,22 @@ companies:
       - **해외 수출**: 중동 · 동남아 등
 
       출처: [LIG D&A 기업 분석 (링커리어)](https://linkareer.com/company-analysis/208) (2026년 12월 확인)
+    hiring_process: |
+      2026년 하반기 공채 보도 기준이에요. 공고마다 다를 수 있어요.
+
+      1. **서류전형 · 역량검사**
+      2. **SW 코딩테스트** (SW 직무만)
+      3. **실무진 면접**
+      4. **리더 면접**
+
+      출처: [SBS Biz](https://biz.sbs.co.kr/amp/article/20000332226) (2026년 12월 확인)
+    recent_issues: |
+      - **2026년 3월**: 창립 50주년을 맞아 사명을 LIG넥스원에서 **LIG D&A(LIG 디펜스&에어로스페이스)**로 바꿨어요. 방산에 항공우주를 더하고 위성 · 무인 플랫폼 투자와 유럽 · 미국 · 남미 수출을 늘리겠다고 밝혔어요. ([지디넷코리아](https://zdnet.co.kr/view/?no=20260331104327))
+      - **2026년 9월**: 미사일 · 해양 · 위성 · AI · 사이버보안 분야에서 세 자릿수 규모 하반기 공채를 진행했어요. ([CEO스코어데일리](https://m.ceoscoredaily.com/page/view/2026090208173386971))
+
+      채용 사이트에서 인재상 안내는 찾지 못했어요.
+
+      (2026년 12월 확인)
 
   한화시스템:
     overview: |
@@ -947,6 +1078,22 @@ companies:
       - **신사업**: 관측 위성(SAR) · 위성통신 안테나
 
       출처: [한화시스템 사업 소개](https://www.hanwhasystems.com/kr/business/index.do) (2026년 12월 확인)
+    talent: |
+      공식 채용 페이지는 "한화 구성원이 반드시 갖춰야 할 핵심가치에 부합하고 이에 따른 행동원칙을 실천하는 사람"을 인재상으로 내세워요. 세 가지 마인드셋을 갖춘 **Great Challenger**예요.
+
+      - **책임 있게 몰입하는 주인의식**: 장기적 관점에서 성과를 생각하고, 일의 주인으로서 책임 있게 결정하고 빠르게 실행해요.
+      - **기존의 틀을 넘어선 월등한 차별성**: 업계 상식을 뒤엎는 대담한 목표를 세우고, 한 가지 핵심에 몰입해 디테일로 차별성을 만들어요.
+      - **미래 기회를 선점하는 변화 수용성**: 과거 성과에 안주하지 않고 현실을 직시해 미래를 먼저 준비해요.
+
+      2026년 공채 자기소개서에서는 한화그룹 핵심 가치인 **도전 · 헌신 · 정도** 중 나와 가까운 가치를 묻기도 했어요.
+
+      출처: [한화시스템 - 인재상](https://www.hanwhasystems.com/kr/recruit/recruit1.do), [CATCH 2026년 상반기 공고](https://www.catch.co.kr/NCS/RecruitInfoDetails/542512) (2026년 12월 확인)
+    recent_issues: |
+      - **2026년 8월**: 우주 사업을 이끌 인재를 세 자릿수 규모로 채용한다고 밝혔어요. ([머니투데이](https://www.mt.co.kr/industry/2026/08/04/2026080409063179586))
+      - **2026년 12월**: 방산 전시회 K-DEX 2026에서 레이더 · 전자광학 · 레이저 · 지휘통제를 결합한 대드론 체계를 국내에 처음 공개했어요. ([더파워뉴스](https://www.thepowernews.co.kr/view.php?ud=202612071523346023de3f0aa1be_7))
+      - **2026년**: 천궁-II 다기능 레이더의 중동 수출 등으로 레이더 수출을 넓히고 있어요. ([디지털데일리](https://www.ddaily.co.kr/page/view/2026120910013265958))
+
+      (2026년 12월 확인)
 
   넥슨:
     overview: |
