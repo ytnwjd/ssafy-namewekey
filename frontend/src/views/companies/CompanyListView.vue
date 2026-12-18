@@ -1,6 +1,7 @@
-<!-- 기업 위키 첫 화면. 숨기지 않은 기업을 카드로 보여 준다. 이름 · 별칭으로 찾고 이름순 · 최근 편집순으로 본다. -->
+<!-- 기업 위키 첫 화면. 숨기지 않은 기업을 카드로 보여 준다. 이름 · 별칭으로 찾고 이름순 · 최근 편집순으로 본다.
+     목록에 없는 기업은 누구나 추가할 수 있다. -->
 <script setup>
-import { Search } from '@lucide/vue'
+import { Plus, Search } from '@lucide/vue'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
 import Paginator from 'primevue/paginator'
@@ -10,6 +11,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 import { fetchCompanies } from '@/api/companies'
 import BaseBadge from '@/components/common/BaseBadge.vue'
+import CompanyCreateDialog from '@/components/companies/CompanyCreateDialog.vue'
 import {
   companyAliases,
   companyInitial,
@@ -32,6 +34,8 @@ const error = ref(null)
 // 검색어 · 정렬 · 페이지는 주소(?q=&ordering=&page=)가 기준이다. 새로고침 · 뒤로 가기에도 같은 목록을 본다
 const filters = computed(() => parseCompanyQuery(route.query))
 const searchText = ref(filters.value.q)
+// 기업 추가 창. 검색해도 없을 때 열면 검색어를 이름 칸에 미리 넣는다
+const createName = ref(null)
 
 let controller = null
 
@@ -89,14 +93,29 @@ watch(
   { immediate: true },
 )
 
+function openCreate(name = '') {
+  createName.value = name
+}
+
+/** 추가한 기업의 위키로 간다. */
+function handleCreated(company) {
+  createName.value = null
+  router.push({ name: 'company-detail', params: { id: String(company.id) } })
+}
+
 onBeforeUnmount(() => controller?.abort())
 </script>
 
 <template>
   <section class="page">
     <div class="heading">
-      <h1>기업 위키</h1>
-      <p>함께 채우는 기업 분석 문서예요. 기업 개요부터 면접 후기까지 아는 만큼 더해 주세요.</p>
+      <div>
+        <h1>기업 위키</h1>
+        <p>함께 채우는 기업 분석 문서예요. 기업 개요부터 면접 후기까지 아는 만큼 더해 주세요.</p>
+      </div>
+      <Button label="기업 추가" @click="openCreate()">
+        <template #icon><Plus :size="16" aria-hidden="true" /></template>
+      </Button>
     </div>
 
     <div class="toolbar">
@@ -134,6 +153,11 @@ onBeforeUnmount(() => controller?.abort())
       <p>
         {{ filters.q ? `"${filters.q}"(으)로 찾은 기업이 없어요.` : '아직 등록된 기업이 없어요.' }}
       </p>
+      <Button
+        :label="filters.q ? `${filters.q} 추가하기` : '기업 추가'"
+        severity="secondary"
+        @click="openCreate(filters.q)"
+      />
     </div>
 
     <ul v-else-if="items.length" class="grid" :aria-busy="isLoading">
@@ -185,6 +209,13 @@ onBeforeUnmount(() => controller?.abort())
       :total-records="count"
       @page="goTo({ page: $event.page + 1 })"
     />
+
+    <CompanyCreateDialog
+      v-if="createName !== null"
+      :initial-name="createName"
+      @close="createName = null"
+      @created="handleCreated"
+    />
   </section>
 </template>
 
@@ -206,6 +237,14 @@ h1 {
   font-size: 24px;
   line-height: 32px;
   font-weight: 700;
+}
+
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
 }
 
 .heading p,

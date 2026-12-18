@@ -26,6 +26,19 @@ PERSONAL_SECTIONS = (
 
 CREATED_SUMMARY = "개인 위키 생성"
 
+# 기업 위키 기본 섹션 (template_key, 제목).
+# 기업 위키는 반이 없어서 모두 "승인된 사용자 누구나" 고친다
+COMPANY_SECTIONS = (
+    ("overview", "기업 개요"),
+    ("business", "사업 구조"),
+    ("talent", "인재상"),
+    ("hiring_process", "채용 프로세스"),
+    ("interview", "면접 후기"),
+    ("recent_issues", "최근 이슈"),
+)
+
+COMPANY_CREATED_SUMMARY = "기업 위키 생성"
+
 
 @transaction.atomic
 def create_personal_wiki(user):
@@ -78,6 +91,43 @@ def create_personal_wiki(user):
     )
     # 막 만든 문서라 편집 수 · 최근 편집 시각은 건드리지 않는다
     _add_skill_children(user, document, job_status, skill_names, touch=False)
+    return document
+
+
+@transaction.atomic
+def create_company_wiki(company, user=None):
+    """기업 위키와 기본 섹션 6개를 만든다. 섹션마다 version 1 편집 이력을 같이 남긴다.
+
+    이미 있으면 새로 만들지 않고 그 문서를 돌려준다.
+    user는 기업을 추가한 사람이다. 시드 기업처럼 처음 열 때 만들면 None (편집자 없음).
+    """
+    document, created = WikiDocument.objects.get_or_create(
+        company=company,
+        defaults={"doc_type": WikiDocument.DocType.COMPANY, "title": company.name},
+    )
+
+    if not created:
+        return document
+
+    for sort_order, (template_key, heading) in enumerate(COMPANY_SECTIONS):
+        section = WikiSection.objects.create(
+            document=document,
+            template_key=template_key,
+            heading=heading,
+            sort_order=sort_order,
+            edit_scope=WikiSection.EditScope.ALL,
+            last_edited_by=user,
+        )
+        WikiRevision.objects.create(
+            section=section,
+            document=document,
+            version=section.version,
+            heading=heading,
+            body=section.body,
+            editor=user,
+            summary=COMPANY_CREATED_SUMMARY,
+        )
+
     return document
 
 
