@@ -41,3 +41,18 @@ export function uploadProfileImage(file) {
 export function deleteProfileImage() {
   return client.delete('/users/me/profile-image/')
 }
+
+/** 보유 기술 추가. 내 위키 취준 현황 아래에 그 기술의 하위 섹션도 생긴다. 바뀐 기본 정보 전체가 온다. */
+export function addMySkill(skillSlug, level) {
+  return client.post('/users/me/skills/', { skill_slug: skillSlug, level })
+}
+
+/** 보유 기술 숙련도 변경. 바뀐 기본 정보 전체가 온다. */
+export function updateMySkill(slug, level) {
+  return client.patch(`/users/me/skills/${encodeURIComponent(slug)}/`, { level })
+}
+
+/** 보유 기술 삭제. 위키 하위 섹션은 남는다. 바뀐 기본 정보 전체가 온다. */
+export function deleteMySkill(slug) {
+  return client.delete(`/users/me/skills/${encodeURIComponent(slug)}/`)
+}

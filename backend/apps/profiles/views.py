@@ -12,6 +12,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.models import User
+from apps.common.exceptions import BusinessError
 from apps.profiles.images import delete_profile_image, open_profile_image, save_profile_image
 from apps.profiles.models import (
     JobRole,
@@ -26,10 +27,14 @@ from apps.profiles.serializers import (
     MyInterestCompaniesUpdateSerializer,
     MyProfileSerializer,
     MyProfileUpdateSerializer,
+    MySkillAddedSerializer,
+    MySkillCreateSerializer,
+    MySkillUpdateSerializer,
     ProfileImageUploadSerializer,
     SkillSearchParamsSerializer,
     SkillSearchSerializer,
 )
+from apps.wiki.services import add_skill_subsections
 
 
 class JobRoleListView(generics.ListAPIView):
@@ -164,3 +169,83 @@ class ProfileImageView(APIView):
         response["Cache-Control"] = "private, max-age=31536000, immutable"
         response["X-Content-Type-Options"] = "nosniff"
         return response
+
+
+# 가입 때와 같은 한도 (apps.accounts.signup.MAX_SKILLS)
+MAX_SKILLS = 30
+
+
+def lock_me(user):
+    """내 사용자 행을 잠근다. 같은 사람의 보유 기술 요청이 동시에 와도 하나씩 처리한다."""
+    User.objects.select_for_update().filter(pk=user.pk).exists()
+
+
+def my_skill_or_404(user, slug):
+    """내 보유 기술 하나. 없으면 404."""
+    found = UserSkill.objects.filter(user=user, skill__slug=slug).first()
+    if found is None:
+        raise BusinessError("PROFILE_SKILL_NOT_FOUND", "보유 기술에 없는 기술이에요.", 404)
+    return found
+
+
+class MySkillListView(APIView):
+    """보유 기술 추가."""
+
+    @extend_schema(request=MySkillCreateSerializer, responses={201: MySkillAddedSerializer})
+    def post(self, request):
+        """보유 기술을 하나 추가하고, 내 위키 취준 현황 아래에 그 기술의 하위 섹션을 만든다.
+
+        이미 있는 기술은 409, 30개를 넘으면 400. 같은 제목의 하위 섹션이 이미 있으면
+        새로 만들지 않는다 (지웠다 다시 추가한 기술은 전에 쓴 섹션을 그대로 쓴다).
+        """
+        serializer = MySkillCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        skill = serializer.validated_data["skill_slug"]
+        user = request.user
+
+        with transaction.atomic():
+            lock_me(user)
+            mine = UserSkill.objects.filter(user=user)
+            if mine.filter(skill=skill).exists():
+                raise BusinessError("PROFILE_SKILL_DUPLICATED", "이미 보유 기술에 있어요.", 409)
+            if mine.count() >= MAX_SKILLS:
+                raise BusinessError(
+                    "PROFILE_SKILL_LIMIT", f"보유 기술은 {MAX_SKILLS}개까지 등록할 수 있어요.", 400
+                )
+            UserSkill.objects.create(
+                user=user, skill=skill, level=serializer.validated_data["level"]
+            )
+            added = add_skill_subsections(user, [skill.name])
+
+        # 화면이 "위키에도 섹션이 생겼어요"를 실제로 만들었을 때만 안내하게 같이 준다
+        data = MySkillAddedSerializer(
+            load_my_profile(user.pk), context={"wiki_section_added": bool(added)}
+        ).data
+        return Response(data, status=201)
+
+
+class MySkillDetailView(APIView):
+    """보유 기술 숙련도 변경 · 삭제."""
+
+    @extend_schema(request=MySkillUpdateSerializer, responses=MyProfileSerializer)
+    def patch(self, request, slug):
+        """숙련도를 바꾼다."""
+        serializer = MySkillUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        with transaction.atomic():
+            lock_me(request.user)
+            found = my_skill_or_404(request.user, slug)
+            found.level = serializer.validated_data["level"]
+            found.save(update_fields=["level", "updated_at"])
+
+        return Response(MyProfileSerializer(load_my_profile(request.user.pk)).data)
+
+    @extend_schema(responses=MyProfileSerializer)
+    def delete(self, request, slug):
+        """보유 기술에서 뺀다. 위키 하위 섹션은 내가 쓴 내용이 있을 수 있어 지우지 않는다."""
+        with transaction.atomic():
+            lock_me(request.user)
+            my_skill_or_404(request.user, slug).delete()
+
+        return Response(MyProfileSerializer(load_my_profile(request.user.pk)).data)

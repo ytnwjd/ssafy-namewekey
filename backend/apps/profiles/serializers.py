@@ -11,7 +11,13 @@ from apps.accounts.models import User
 from apps.accounts.serializers import ClassBriefSerializer
 from apps.companies.models import Company
 from apps.profiles.images import ProfileImageField, make_profile_image
-from apps.profiles.models import JobRole, Skill, UserDesiredRole, UserInterestCompany
+from apps.profiles.models import (
+    JobRole,
+    Skill,
+    UserDesiredRole,
+    UserInterestCompany,
+    UserSkill,
+)
 
 MAX_DESIRED_ROLES = 3
 MAX_INTEREST_COMPANIES = 10
@@ -86,7 +92,7 @@ class MyInterestCompanySerializer(serializers.Serializer):
 
 
 class MyProfileSerializer(serializers.ModelSerializer):
-    """마이페이지 기본 정보. 이름 · 이메일 · 반 · 보유 기술은 여기서 바꾸지 않는다."""
+    """마이페이지 기본 정보 (이름 · 이메일 · 반은 못 바꾸고, 보유 기술은 /users/me/skills/)."""
 
     profile_image = ProfileImageField()
     desired_roles = serializers.SerializerMethodField()
@@ -137,6 +143,39 @@ class MyProfileSerializer(serializers.ModelSerializer):
             key=lambda item: (item.created_at, item.pk),
         )
         return MyInterestCompanySerializer(items, many=True).data
+
+
+class MySkillCreateSerializer(serializers.Serializer):
+    """보유 기술 추가 요청."""
+
+    skill_slug = serializers.CharField(max_length=50)
+    level = serializers.ChoiceField(choices=UserSkill.Level.choices)
+
+    def validate_skill_slug(self, value):
+        """slug를 스킬로 바꾼다. 개념(concept)은 공고 매칭용이라 고를 수 없다 (가입과 같다)."""
+        skills = Skill.objects.exclude(category=Skill.Category.CONCEPT)
+        return find_by_slug(skills, [value], "기술")[0]
+
+
+class MySkillAddedSerializer(MyProfileSerializer):
+    """보유 기술 추가 응답. 내 정보에 위키 하위 섹션을 새로 만들었는지 더한다."""
+
+    wiki_section_added = serializers.SerializerMethodField(
+        help_text="false = 위키가 없음 · 취준 현황 숨김 · 같은 제목이 이미 있음 · 하위 섹션 한도"
+    )
+
+    class Meta(MyProfileSerializer.Meta):
+        fields = [*MyProfileSerializer.Meta.fields, "wiki_section_added"]
+
+    def get_wiki_section_added(self, obj) -> bool:
+        """view가 context로 넘긴 값."""
+        return self.context.get("wiki_section_added", False)
+
+
+class MySkillUpdateSerializer(serializers.Serializer):
+    """보유 기술 숙련도 변경 요청."""
+
+    level = serializers.ChoiceField(choices=UserSkill.Level.choices)
 
 
 class MyProfileUpdateSerializer(serializers.Serializer):

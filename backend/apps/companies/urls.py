@@ -2,8 +2,8 @@
 
 from django.urls import path
 
-from apps.companies.views import CompanyListView
+from apps.companies.views import CompanyListCreateView
 
 urlpatterns = [
-    path("companies/", CompanyListView.as_view(), name="company-list"),
+    path("companies/", CompanyListCreateView.as_view(), name="company-list"),
 ]

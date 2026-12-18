@@ -5,7 +5,7 @@ import 'md-editor-v3/lib/style.css'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
 import Select from 'primevue/select'
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 import { updateWikiSection } from '@/api/wiki'
 import {
@@ -27,7 +27,7 @@ const props = defineProps({
   canChangeScope: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['saved', 'cancel', 'refreshed'])
+const emit = defineEmits(['saved', 'cancel', 'refreshed', 'dirty'])
 
 // 본문에서 쓸 도구만 남긴다. 이미지 업로드 · 수식 · 다이어그램은 아직 쓰지 않는다
 const TOOLBARS = [
@@ -61,6 +61,10 @@ const conflict = ref(null)
 
 const headingMessage = computed(() => (showErrors.value ? headingError(draft.value.heading) : ''))
 const isDirty = computed(() => isDraftDirty(draft.value, props.section))
+
+// 문서 화면이 다른 섹션으로 옮기거나 페이지를 떠날 때 확인할지 정하도록 알린다
+watch(isDirty, (dirty) => emit('dirty', dirty), { immediate: true })
+onBeforeUnmount(() => emit('dirty', false))
 
 watch(
   () => draft.value.body,

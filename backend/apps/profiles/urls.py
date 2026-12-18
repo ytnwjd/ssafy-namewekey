@@ -7,6 +7,8 @@ from apps.profiles.views import (
     MyInterestCompaniesView,
     MyProfileImageView,
     MyProfileView,
+    MySkillDetailView,
+    MySkillListView,
     ProfileImageView,
     SkillSearchView,
 )
@@ -15,6 +17,8 @@ urlpatterns = [
     path("job-roles/", JobRoleListView.as_view(), name="job-role-list"),
     path("skills/", SkillSearchView.as_view(), name="skill-search"),
     path("users/me/profile/", MyProfileView.as_view(), name="my-profile"),
+    path("users/me/skills/", MySkillListView.as_view(), name="my-skill-list"),
+    path("users/me/skills/<str:slug>/", MySkillDetailView.as_view(), name="my-skill-detail"),
     path(
         "users/me/interest-companies/",
         MyInterestCompaniesView.as_view(),

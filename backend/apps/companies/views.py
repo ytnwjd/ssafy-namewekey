@@ -2,17 +2,25 @@
 
 - 목록: GET /companies/?q=
   기업 위키 목록 · 기업 추가 전 중복 안내에서 같이 쓴다.
+- 추가: POST /companies/ (승인된 사용자 누구나, 바로 공개)
 """
 
 from django.db.models import BooleanField, Case, DateTimeField, F, IntegerField, Q, When
 from django.db.models.expressions import RawSQL
 from django.db.models.functions import Coalesce, Collate
 from drf_spectacular.utils import extend_schema
+from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.common.pagination import PageNumberPagination
 from apps.companies.models import Company, make_name_key
-from apps.companies.serializers import CompanyListParamsSerializer, CompanyListSerializer
+from apps.companies.serializers import (
+    CompanyCreateSerializer,
+    CompanyDetailSerializer,
+    CompanyListParamsSerializer,
+    CompanyListSerializer,
+)
+from apps.companies.services import create_company
 
 
 def escape_like(value):
@@ -37,8 +45,8 @@ def search_companies(companies, q):
 
 
 @extend_schema(tags=["companies"])
-class CompanyListView(APIView):
-    """기업 목록."""
+class CompanyListCreateView(APIView):
+    """기업 목록 · 추가."""
 
     @extend_schema(
         parameters=[CompanyListParamsSerializer], responses=CompanyListSerializer(many=True)
@@ -76,3 +84,12 @@ class CompanyListView(APIView):
         paginator = PageNumberPagination()
         page = paginator.paginate_queryset(companies, request, view=self)
         return paginator.get_paginated_response(CompanyListSerializer(page, many=True).data)
+
+    @extend_schema(request=CompanyCreateSerializer, responses={201: CompanyDetailSerializer})
+    def post(self, request):
+        """기업 추가. 기업 위키(기본 섹션 6개)도 같이 만든다."""
+        serializer = CompanyCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        company = create_company(request.user, serializer.validated_data)
+        return Response(CompanyDetailSerializer(company).data, status=201)
