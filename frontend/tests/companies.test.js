@@ -5,6 +5,8 @@ import {
   companyInitial,
   companySubmitError,
   createCompanyForm,
+  homepageLabel,
+  homepageLink,
   NAME_MAX,
   parseAliases,
   parseCompanyQuery,
@@ -133,5 +135,20 @@ describe('기업 추가 실패', () => {
 describe('비슷한 기업 검색 길이', () => {
   it('기업 이름을 그대로 검색어로 보낼 수 있다 (검색 제한 >= 이름 제한)', () => {
     expect(Q_MAX).toBeGreaterThanOrEqual(NAME_MAX)
+  })
+})
+
+describe('홈페이지 주소', () => {
+  it('http(s) 주소만 링크로 쓴다', () => {
+    expect(homepageLink(' https://www.example.com/ ')).toBe('https://www.example.com/')
+    expect(homepageLink('http://example.com')).toBe('http://example.com')
+    expect(homepageLink('javascript:alert(1)')).toBe('')
+    expect(homepageLink('example.com')).toBe('')
+    expect(homepageLink()).toBe('')
+  })
+
+  it('보여 줄 때는 https:// · www. · 끝 /를 뺀다', () => {
+    expect(homepageLabel('https://www.example.com/')).toBe('example.com')
+    expect(homepageLabel('http://careers.example.com/ko')).toBe('careers.example.com/ko')
   })
 })

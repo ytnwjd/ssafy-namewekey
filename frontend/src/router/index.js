@@ -103,10 +103,9 @@ const router = createRouter({
       meta: { title: '기업 위키' },
     },
     {
-      // 기업 분석 문서는 다음 작업. 그때까지는 준비 중 화면
       path: '/companies/:id(\\d+)',
       name: 'company-detail',
-      component: comingSoon,
+      component: () => import('@/views/companies/CompanyDetailView.vue'),
       meta: { title: '기업 위키' },
     },
 

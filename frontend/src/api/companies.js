@@ -13,3 +13,8 @@ export function fetchCompanies({ q, ordering, page, pageSize, signal } = {}) {
 export function createCompany(payload) {
   return client.post('/companies/', payload)
 }
+
+/** 기업 상세. 기업 정보와 기업 위키 문서 id (wikiDocumentId). 숨긴 기업은 404 */
+export function fetchCompany(id, { signal } = {}) {
+  return client.get(`/companies/${id}/`, { signal })
+}

@@ -55,6 +55,20 @@ export function companyInitial(name = '') {
   return name.trim().charAt(0).toUpperCase() || '?'
 }
 
+/** 홈페이지 주소. http(s)가 아니면 링크로 쓰지 않게 빈 값 (수집 데이터에 이상한 값이 와도 막는다). */
+export function homepageLink(url = '') {
+  return /^https?:\/\//i.test(url.trim()) ? url.trim() : ''
+}
+
+/** 홈페이지 주소를 짧게 (https:// · www. · 끝 / 빼기). */
+export function homepageLabel(url = '') {
+  return url
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/^www\./i, '')
+    .replace(/\/$/, '')
+}
+
 /** 카드 별칭. 앞의 2개만 보여 주고 나머지는 개수로. */
 export function companyAliases(aliases = []) {
   return {
