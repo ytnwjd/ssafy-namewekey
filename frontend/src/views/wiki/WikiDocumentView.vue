@@ -19,11 +19,13 @@ import {
   buildToc,
   canAddSubsection,
   canManageSubsection,
+  handOffWiki,
   moveId,
   removeChild,
   replaceSection,
   sectionAnchor,
   setChildren,
+  takeHandedOffWiki,
 } from '@/utils/wiki'
 
 const props = defineProps({
@@ -72,7 +74,10 @@ async function load(id) {
   error.value = null
 
   try {
-    const data = await fetchWikiDocument(id, { signal: controller.signal })
+    // 기업 상세로 옮겨 오며 넘겨받은 문서가 있으면 다시 받지 않는다 (조회수가 한 번만 오르게)
+    const data =
+      (props.documentId && takeHandedOffWiki(id)) ||
+      (await fetchWikiDocument(id, { signal: controller.signal }))
 
     if (request !== lastRequest) {
       return
@@ -80,6 +85,7 @@ async function load(id) {
 
     // 기업 위키는 기업 정보와 함께 보도록 기업 상세로 옮긴다
     if (!props.documentId && data.docType === 'company' && data.company) {
+      handOffWiki(data)
       router.replace({ name: 'company-detail', params: { id: String(data.company.id) } })
       return
     }

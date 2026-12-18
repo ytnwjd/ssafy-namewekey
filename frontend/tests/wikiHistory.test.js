@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
 import { diffStats, lineDiff } from '@/utils/diff'
-import { compareLocation, revisionEditorName, revisionHeading } from '@/utils/wiki'
+import {
+  compareLocation,
+  handOffWiki,
+  revisionEditorName,
+  revisionHeading,
+  takeHandedOffWiki,
+} from '@/utils/wiki'
 
 const shape = (lines) => lines.map((line) => `${line.type[0]} ${line.text}`)
 
@@ -87,5 +93,24 @@ describe('cursor', () => {
       'cD0x=',
     )
     expect(cursorOf(null)).toBeNull()
+  })
+})
+
+describe('기업 상세로 넘겨주는 위키 문서', () => {
+  const wiki = { id: 20, docType: 'company' }
+
+  it('같은 문서를 한 번만 꺼낸다', () => {
+    handOffWiki(wiki, 1000)
+
+    expect(takeHandedOffWiki('20', 2000)).toBe(wiki)
+    expect(takeHandedOffWiki(20, 2000)).toBeNull()
+  })
+
+  it('다른 문서이거나 오래되면 꺼내지 않는다', () => {
+    handOffWiki(wiki, 1000)
+    expect(takeHandedOffWiki(21, 2000)).toBeNull()
+
+    handOffWiki(wiki, 1000)
+    expect(takeHandedOffWiki(20, 1000 + 10_001)).toBeNull()
   })
 })

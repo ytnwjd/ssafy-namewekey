@@ -10,6 +10,28 @@ export function myWikiLocation(user) {
   return id ? { name: 'wiki-document', params: { id: String(id) } } : null
 }
 
+// /wiki/:id로 연 기업 위키를 기업 상세로 옮길 때, 이미 받은 문서를 한 번만 넘겨준다.
+// 기업 상세가 같은 문서를 다시 받으면 조회수가 두 번 오르기 때문이다.
+const HANDOFF_TTL_MS = 10_000
+let handedOff = null
+
+/** 받은 위키 문서를 다음 화면에 넘겨 둔다. */
+export function handOffWiki(wiki, now = Date.now()) {
+  handedOff = { wiki, at: now }
+}
+
+/** 넘겨 둔 문서가 이 id이고 막 넘긴 것이면 꺼낸다 (한 번만). 아니면 null. */
+export function takeHandedOffWiki(id, now = Date.now()) {
+  const entry = handedOff
+  handedOff = null
+
+  if (!entry || String(entry.wiki.id) !== String(id) || now - entry.at > HANDOFF_TTL_MS) {
+    return null
+  }
+
+  return entry.wiki
+}
+
 /** 섹션으로 바로 가는 주소 조각. */
 export function sectionAnchor(sectionId) {
   return `section-${sectionId}`
