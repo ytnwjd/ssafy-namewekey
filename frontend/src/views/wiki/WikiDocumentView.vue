@@ -1,10 +1,12 @@
-<!-- 위키 문서. 프로필 헤더 · 목차 · 섹션 본문, 고칠 수 있는 섹션은 그 자리에서 편집한다. -->
+<!-- 위키 문서. 프로필 헤더 · 목차 · 섹션 본문, 고칠 수 있는 섹션은 그 자리에서 편집한다.
+     기업 상세 화면은 documentId를 넘기고 header 슬롯에 기업 정보를 넣는다.
+     주소(/wiki/:id)로 기업 위키를 열면 기업 상세로 옮긴다. -->
 <script setup>
 import { History, Plus } from '@lucide/vue'
 import Button from 'primevue/button'
 import { useToast } from 'primevue/usetoast'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 import { deleteWikiSection, fetchWikiDocument, reorderWikiSections } from '@/api/wiki'
 import WikiProfileHeader from '@/components/wiki/WikiProfileHeader.vue'
@@ -24,7 +26,13 @@ import {
   setChildren,
 } from '@/utils/wiki'
 
+const props = defineProps({
+  /** 기업 상세 화면이 넘기는 문서 id. 없으면 주소의 id */
+  documentId: { type: [Number, String], default: null },
+})
+
 const route = useRoute()
+const router = useRouter()
 const auth = useAuthStore()
 const toast = useToast()
 
@@ -43,11 +51,18 @@ let lastRequest = 0
 
 const toc = computed(() => buildToc(wiki.value?.sections))
 const numberOf = computed(() => Object.fromEntries(toc.value.map((item) => [item.id, item.number])))
-// 개인 위키 주인: 편집 권한 변경 · 하위 섹션 추가 · 순서 변경 · 삭제를 할 수 있다
-const isOwner = computed(
+const id = computed(() => props.documentId ?? route.params.id)
+// 편집 권한 변경은 개인 위키 주인만 (기업 위키는 누구나 고칠 수 있게 고정)
+const canChangeScope = computed(
   () => wiki.value?.docType === 'personal' && wiki.value.owner?.id === auth.user?.id,
 )
-const canChangeScope = isOwner
+// 하위 섹션 삭제 · 순서 변경 (개인 위키는 주인, 기업 위키는 루트)
+const canManage = computed(() => Boolean(wiki.value?.canManageSections))
+const subsectionPlaceholder = computed(() =>
+  wiki.value?.docType === 'company'
+    ? '예: 2026 하반기 코딩테스트, 1차 면접 질문'
+    : '예: 코테 준비, 면접 준비, 포트폴리오',
+)
 
 async function load(id) {
   controller?.abort()
@@ -60,6 +75,12 @@ async function load(id) {
     const data = await fetchWikiDocument(id, { signal: controller.signal })
 
     if (request !== lastRequest) {
+      return
+    }
+
+    // 기업 위키는 기업 정보와 함께 보도록 기업 상세로 옮긴다
+    if (!props.documentId && data.docType === 'company' && data.company) {
+      router.replace({ name: 'company-detail', params: { id: String(data.company.id) } })
       return
     }
 
@@ -127,7 +148,7 @@ function handleRefreshed(latest) {
   }
 
   stopEdit()
-  load(route.params.id)
+  load(id.value)
 }
 
 /** 만든 하위 섹션을 붙이고 바로 본문을 쓰도록 편집기를 연다. */
@@ -160,7 +181,7 @@ async function moveChild(parent, index, delta) {
     // 다른 탭에서 추가 · 삭제해 목록이 달라졌으면 최신으로 다시 불러온다
     if (failure.code === 'WIKI_SECTION_ORDER_INVALID') {
       stopEdit()
-      load(route.params.id)
+      load(id.value)
     }
   } finally {
     isChangingChildren.value = false
@@ -212,13 +233,13 @@ function findSection(id) {
 }
 
 watch(
-  () => route.params.id,
-  (id) => {
+  id,
+  (value) => {
     stopEdit()
     addingParentId.value = null
 
-    if (id) {
-      load(id)
+    if (value) {
+      load(value)
     }
   },
   { immediate: true },
@@ -230,7 +251,7 @@ onBeforeUnmount(() => controller?.abort())
 <template>
   <div v-if="error" class="message" role="alert">
     <p>{{ error.message }}</p>
-    <Button label="다시 시도" @click="load(route.params.id)" />
+    <Button label="다시 시도" @click="load(id.value)" />
   </div>
 
   <p v-else-if="!wiki" class="message" role="status">
@@ -238,13 +259,15 @@ onBeforeUnmount(() => controller?.abort())
   </p>
 
   <article v-else class="wiki" :aria-busy="isLoading">
-    <WikiProfileHeader
-      v-if="wiki.owner"
-      :owner="wiki.owner"
-      :last-edit="wiki.lastEdit"
-      :view-count="wiki.viewCount"
-    />
-    <h1 v-else class="title">{{ wiki.title }}</h1>
+    <slot name="header" :wiki="wiki">
+      <WikiProfileHeader
+        v-if="wiki.owner"
+        :owner="wiki.owner"
+        :last-edit="wiki.lastEdit"
+        :view-count="wiki.viewCount"
+      />
+      <h1 v-else class="title">{{ wiki.title }}</h1>
+    </slot>
 
     <RouterLink :to="{ name: 'wiki-history', params: { id: wiki.id } }" class="history-link">
       <History :size="14" aria-hidden="true" />
@@ -288,7 +311,7 @@ onBeforeUnmount(() => controller?.abort())
             :document-id="wiki.id"
             :is-editing="editingId === child.id"
             :can-change-scope="canChangeScope"
-            :can-manage="canManageSubsection(child, isOwner)"
+            :can-manage="canManageSubsection(child, canManage)"
             :is-first="index === 0"
             :is-last="index === section.children.length - 1"
             :is-busy="isChangingChildren"
@@ -301,11 +324,12 @@ onBeforeUnmount(() => controller?.abort())
             @remove="removeChildSection(child)"
           />
 
-          <template v-if="canAddSubsection(section, isOwner)">
+          <template v-if="canAddSubsection(section)">
             <WikiSubsectionForm
               v-if="addingParentId === section.id"
               :document-id="wiki.id"
               :parent-id="section.id"
+              :placeholder="subsectionPlaceholder"
               @created="handleCreated(section.id, $event)"
               @cancel="addingParentId = null"
             />

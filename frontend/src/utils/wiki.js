@@ -171,9 +171,23 @@ export function toMemberQuery({ q = '', page = 1 } = {}) {
   return query
 }
 
-/** 이력에 보일 편집자 이름. 탈퇴했으면 "탈퇴한 사용자". */
+/** 시드 기업 위키를 처음 열 때 만든 첫 버전의 요약 (서버 COMPANY_CREATED_SUMMARY와 같음). */
+export const COMPANY_CREATED_SUMMARY = '기업 위키 생성'
+
+/**
+ * 이력에 보일 편집자 이름. 탈퇴했으면 "탈퇴한 사용자".
+ * 시드 기업 위키의 첫 버전은 사람이 쓴 게 아니라서 서비스 이름으로 보여 준다.
+ */
 export function revisionEditorName(revision) {
-  return revision.editor?.name ?? '탈퇴한 사용자'
+  if (revision.editor) {
+    return revision.editor.name
+  }
+
+  if (revision.version === 1 && revision.summary === COMPANY_CREATED_SUMMARY) {
+    return '남의 WeKey'
+  }
+
+  return '탈퇴한 사용자'
 }
 
 /** 이력 한 줄의 제목. 숨긴 버전은 제목이 없어서 안내 문구. */
@@ -194,23 +208,27 @@ export function compareLocation(documentId, revision) {
   }
 }
 
-/** 하위 섹션을 둘 수 있는 기본 섹션과 최대 개수 (서버와 같음). */
-export const SUBSECTION_PARENT_KEYS = ['job_status']
+/** 한 상위 섹션 아래 하위 섹션 최대 개수 (서버와 같음). */
 export const SUBSECTION_LIMIT = 20
 
-/** 이 섹션 아래에 하위 섹션을 추가할 수 있는지. 개인 위키 주인 · 취준 현황 · 숨기지 않은 섹션. */
-export function canAddSubsection(section, isOwner) {
+/**
+ * 이 섹션 아래에 하위 섹션을 추가할 수 있는지. 누가 · 어느 섹션 아래에 둘 수 있는지는 서버가
+ * canAddChild로 알려 준다 (개인 위키는 주인 · 취준 현황, 기업 위키는 누구나 · 기본 섹션).
+ */
+export function canAddSubsection(section) {
   return (
-    isOwner &&
-    SUBSECTION_PARENT_KEYS.includes(section.templateKey) &&
+    Boolean(section.canAddChild) &&
     !section.isHidden &&
     (section.children?.length ?? 0) < SUBSECTION_LIMIT
   )
 }
 
-/** 하위 섹션을 지우거나 옮길 수 있는지. 주인이 추가한 섹션이고 숨기지 않았을 때. */
-export function canManageSubsection(section, isOwner) {
-  return isOwner && !section.templateKey && !section.isHidden
+/**
+ * 하위 섹션을 지우거나 옮길 수 있는지. canManage는 서버의 canManageSections
+ * (개인 위키는 주인, 기업 위키는 루트). 기본 섹션 · 숨긴 섹션은 안 된다.
+ */
+export function canManageSubsection(section, canManage) {
+  return Boolean(canManage) && !section.templateKey && !section.isHidden
 }
 
 /** id 목록에서 index번째를 delta만큼 옮긴 새 목록. 끝을 넘으면 null. */

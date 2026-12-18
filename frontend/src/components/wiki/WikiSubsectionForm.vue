@@ -10,6 +10,8 @@ import { HEADING_MAX, headingError } from '@/utils/wiki'
 const props = defineProps({
   documentId: { type: Number, required: true },
   parentId: { type: Number, required: true },
+  /** 제목 입력 예시 (개인 위키 · 기업 위키가 다르다) */
+  placeholder: { type: String, default: '예: 코테 준비, 면접 준비, 포트폴리오' },
 })
 
 const emit = defineEmits(['created', 'cancel'])
@@ -60,7 +62,7 @@ onMounted(() => input.value?.$el?.focus())
         class="input"
         size="small"
         :maxlength="HEADING_MAX"
-        placeholder="예: 코테 준비, 면접 준비, 포트폴리오"
+        :placeholder="placeholder"
         :invalid="Boolean(error)"
         :aria-describedby="error ? `subsection-${parentId}-error` : undefined"
         @keydown.esc="emit('cancel')"

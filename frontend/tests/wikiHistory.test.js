@@ -60,9 +60,20 @@ describe('편집 이력', () => {
     expect(compareLocation(3, { ...revision, previousId: null })).toBeNull()
   })
 
-  it('탈퇴한 편집자 · 숨긴 버전 표시', () => {
+  it('탈퇴한 편집자 표시', () => {
     expect(revisionEditorName(revision)).toBe('탈퇴한 사용자')
     expect(revisionEditorName({ editor: { name: '친구' } })).toBe('친구')
+  })
+
+  it('시드 기업 위키의 첫 버전은 서비스 이름으로', () => {
+    const seed = { editor: null, version: 1, summary: '기업 위키 생성' }
+
+    expect(revisionEditorName(seed)).toBe('남의 WeKey')
+    // 같은 요약이어도 두 번째 버전부터는 사람이 고친 것
+    expect(revisionEditorName({ ...seed, version: 2 })).toBe('탈퇴한 사용자')
+  })
+
+  it('숨긴 버전 표시', () => {
     expect(revisionHeading({ ...revision, isHidden: true, heading: null })).toBe('숨긴 버전')
     expect(revisionHeading(revision)).toBe('TMI')
   })
