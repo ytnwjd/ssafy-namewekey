@@ -1,77 +1,141 @@
 # 관심 기업 목록
 # name: 기업 공식 명칭
 # aliases: 기사 본문/제목에서 매칭에 쓸 별칭(약칭, 영문명, 옛 사명 등)
+# industry: 업종 (30자까지, 기업 위키 목록에 보임)
+# homepage_url: 공식 홈페이지 (확인 못 한 기업은 비워 둠)
+# 위키 기본 내용(기업 개요 · 사업 구조)은 company_wiki.yaml에 있다
 companies:
   # ── IT 서비스 · 플랫폼 ──
   - name: "네이버"
     aliases: ["NAVER", "네이버클라우드"]
+    industry: "인터넷 포털 · 플랫폼"
+    homepage_url: "https://www.navercorp.com"
   - name: "카카오"
     aliases: ["Kakao", "카카오톡"]
+    industry: "모바일 플랫폼 · 콘텐츠"
+    homepage_url: "https://www.kakaocorp.com"
   - name: "쿠팡"
     aliases: ["Coupang"]
+    industry: "이커머스"
+    homepage_url: "https://www.aboutcoupang.com"
   - name: "토스"
     aliases: ["비바리퍼블리카", "Toss"]
+    industry: "핀테크"
+    homepage_url: "https://toss.im"
   - name: "우아한형제들"
     aliases: ["배달의민족", "Woowa Brothers"]
+    industry: "배달 플랫폼"
+    homepage_url: "https://www.woowahan.com"
   - name: "당근마켓"
     aliases: ["Daangn"]
+    industry: "지역 커뮤니티 플랫폼"
+    homepage_url: "https://about.daangn.com"
   - name: "라인플러스"
     aliases: ["LINE Plus"]
+    industry: "메신저 · 글로벌 플랫폼"
+    homepage_url: "https://linepluscorp.com"
   - name: "무신사"
     aliases: ["MUSINSA"]
+    industry: "패션 플랫폼"
+    homepage_url: "https://www.musinsa.com"
   - name: "컬리"
     aliases: ["마켓컬리", "Kurly"]
+    industry: "식품 · 뷰티 커머스"
+    homepage_url: "https://www.kurly.com"
   - name: "야놀자"
     aliases: ["Yanolja"]
+    industry: "여행 플랫폼 · 호텔 솔루션"
+    homepage_url: "https://www.yanolja.com"
 
   # ── 금융 IT ──
   - name: "카카오뱅크"
     aliases: ["KakaoBank"]
+    industry: "인터넷전문은행"
+    homepage_url: "https://www.kakaobank.com"
   - name: "카카오페이"
     aliases: ["KakaoPay"]
+    industry: "핀테크"
+    homepage_url: "https://www.kakaopay.com"
   - name: "네이버페이"
     aliases: ["네이버파이낸셜", "Naver Financial"]
+    industry: "핀테크"
+    homepage_url: "https://www.naverfincorp.com"
 
   # ── 대기업 IT · SI ──
   - name: "삼성전자"
     aliases: ["Samsung Electronics"]
+    industry: "반도체 · 전자"
+    homepage_url: "https://www.samsung.com/sec"
   - name: "삼성SDS"
     aliases: ["삼성에스디에스", "Samsung SDS"]
+    industry: "IT서비스 · 물류"
+    homepage_url: "https://www.samsungsds.com"
   - name: "LG CNS"
     aliases: ["LG씨엔에스", "엘지씨엔에스"]
+    industry: "IT서비스"
+    homepage_url: "https://www.lgcns.com"
   - name: "LG전자"
     aliases: ["LG Electronics"]
+    industry: "가전 · 전자"
+    homepage_url: "https://www.lge.co.kr"
   - name: "SK AX"
     aliases: ["SK C&C", "SK씨앤씨"]
+    industry: "IT서비스 · AI 전환"
+    homepage_url: "https://www.skax.co.kr"
   - name: "SK하이닉스"
     aliases: ["SK hynix"]
+    industry: "반도체"
+    homepage_url: "https://www.skhynix.com"
   - name: "KT"
     aliases: ["케이티"]
+    industry: "통신"
+    homepage_url: "https://corp.kt.com"
   - name: "SK텔레콤"
     aliases: ["SKT"]
+    industry: "통신 · AI"
+    homepage_url: "https://www.sktelecom.com"
   - name: "LG유플러스"
     aliases: ["LGU+", "LG U+"]
+    industry: "통신"
+    homepage_url: "https://www.lguplus.com"
 
   # ── 모빌리티 · 제조 IT ──
   - name: "현대오토에버"
     aliases: ["Hyundai AutoEver"]
+    industry: "모빌리티 SW · IT서비스"
+    homepage_url: "https://www.hyundai-autoever.com"
   - name: "현대자동차"
     aliases: ["현대차", "Hyundai Motor"]
+    industry: "자동차"
+    homepage_url: "https://www.hyundai.com/kr"
   - name: "현대모비스"
     aliases: ["Hyundai Mobis"]
+    industry: "자동차 부품"
+    homepage_url: "https://www.mobis.com"
 
   # ── 방산 ──
   - name: "LIG D&A"
     aliases: ["LIG넥스원", "LIG Nex1", "LIG디펜스앤에어로스페이스"]
+    industry: "방위산업"
   - name: "한화시스템"
     aliases: ["Hanwha Systems"]
+    industry: "방위산업 · ICT"
+    homepage_url: "https://www.hanwhasystems.com"
 
   # ── 게임 ──
   - name: "넥슨"
     aliases: ["NEXON"]
+    industry: "게임"
+    homepage_url: "https://company.nexon.com"
   - name: "엔씨소프트"
     aliases: ["NCSOFT"]
+    industry: "게임"
+    homepage_url: "https://www.ncsoft.com"
   - name: "넷마블"
     aliases: ["Netmarble"]
+    industry: "게임"
+    homepage_url: "https://company.netmarble.com"
   - name: "크래프톤"
     aliases: ["KRAFTON"]
+    industry: "게임"
+    homepage_url: "https://www.krafton.com"
