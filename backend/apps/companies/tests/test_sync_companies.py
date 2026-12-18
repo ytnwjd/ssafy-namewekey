@@ -269,5 +269,7 @@ def test_real_wiki_file_covers_every_seed_company():
     wiki = load_wiki(default_path().with_name(WIKI_FILE), entries)
 
     assert set(wiki) == {entry["name_key"] for entry in entries}
-    assert all(set(bodies) == {"overview", "business"} for bodies in wiki.values())
+    # 기업 개요 · 사업 구조는 모두 채우고, 면접 후기는 사용자가 쓰도록 비워 둔다
+    assert all({"overview", "business"} <= set(bodies) for bodies in wiki.values())
+    assert all("interview" not in bodies for bodies in wiki.values())
     assert all(entry["industry"] for entry in entries)
