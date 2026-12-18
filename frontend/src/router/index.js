@@ -155,6 +155,12 @@ const router = createRouter({
       meta: { title: '공지 관리', access: ACCESS.ADMIN },
     },
     {
+      path: '/admin/chat-rooms',
+      name: 'admin-chat-rooms',
+      component: () => import('@/views/admin/ChatRoomsView.vue'),
+      meta: { title: '채팅방 관리', access: ACCESS.ADMIN },
+    },
+    {
       path: '/admin/class-leaders',
       name: 'admin-class-leaders',
       component: () => import('@/views/admin/ClassLeadersView.vue'),

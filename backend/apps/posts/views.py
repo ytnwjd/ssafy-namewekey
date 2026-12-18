@@ -2,6 +2,7 @@
 
 - 목록 · 작성: GET · POST /posts/
 - 상세 · 수정 · 삭제: GET · PATCH · DELETE /posts/{id}/
+- 좋아요 · 취소: POST · DELETE /posts/{id}/like/
 """
 
 from django.db import transaction
@@ -17,10 +18,11 @@ from apps.common.banned_words import check_banned_words
 from apps.common.exceptions import BusinessError
 from apps.common.pagination import PageNumberPagination
 from apps.common.permissions import MAX_BIGINT, is_root
-from apps.posts.models import Post
+from apps.posts.models import Post, PostLike
 from apps.posts.permissions import can_delete_post, can_edit_post, can_view_post, is_author
 from apps.posts.serializers import (
     PostDetailSerializer,
+    PostLikeResponseSerializer,
     PostListParamsSerializer,
     PostListSerializer,
     PostWriteSerializer,
@@ -186,3 +188,44 @@ class PostDetailView(APIView):
             post.deleted_at = timezone.now()
             post.save(update_fields=["deleted_at", "updated_at"])
         return Response(None)
+
+
+def set_like(user, pk, liked):
+    """좋아요를 누르거나(liked=True) 취소한다. 이미 그 상태면 아무것도 바꾸지 않는다.
+
+    글 행을 잠그고 좋아요 행을 바꾼 뒤, 개수를 실제 행 수로 다시 센다. 그래서 여러 명이
+    동시에 누르거나 한 사람이 연타해도 like_count가 좋아요 행 수와 어긋나지 않고,
+    그사이 글이 숨겨지거나 지워졌으면 그 상태로 판단한다 (404).
+    """
+    with transaction.atomic():
+        post = get_visible_post(user, pk, lock=True)
+        # 임시 저장 · 숨김 글은 작성자 · 관리자에게 보여도 좋아요는 못 누른다
+        if post.status != Post.Status.PUBLISHED or post.is_hidden:
+            raise NotFound()
+
+        likes = PostLike.objects.filter(post=post, user=user)
+        if liked and not likes.exists():
+            PostLike.objects.create(post=post, user=user)
+        elif not liked:
+            likes.delete()
+
+        like_count = post.likes.count()
+        if like_count != post.like_count:
+            Post.objects.filter(pk=post.pk).update(like_count=like_count)
+
+    return Response({"liked": liked, "like_count": like_count})
+
+
+@extend_schema(tags=["posts"])
+class PostLikeView(APIView):
+    """자료 좋아요 누르기 · 취소. 게시된 글만 (임시 저장 · 숨김 · 삭제 글은 404)."""
+
+    @extend_schema(request=None, responses=PostLikeResponseSerializer)
+    def post(self, request, pk):
+        """좋아요를 누른다. 이미 눌렀으면 그대로."""
+        return set_like(request.user, pk, liked=True)
+
+    @extend_schema(responses=PostLikeResponseSerializer)
+    def delete(self, request, pk):
+        """좋아요를 취소한다. 누른 적 없으면 그대로."""
+        return set_like(request.user, pk, liked=False)

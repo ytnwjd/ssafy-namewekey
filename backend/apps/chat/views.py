@@ -8,8 +8,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.chat.models import ChatMessage, ChatRoom
-from apps.chat.serializers import ChatMessageSerializer, ChatRoomSerializer
-from apps.chat.services import member_room
+from apps.chat.serializers import (
+    ChatMessageSerializer,
+    ChatReadResponseSerializer,
+    ChatReadSerializer,
+    ChatRoomSerializer,
+)
+from apps.chat.services import mark_read, member_room, with_unread_count
 from apps.common.pagination import CursorPagination
 from apps.common.permissions import MAX_BIGINT
 
@@ -33,8 +38,11 @@ class ChatRoomListView(APIView):
 
         # 최근 대화가 있는 방이 위로, 대화가 없는 방은 맨 뒤로
         rooms = list(
-            ChatRoom.objects.filter(
-                classroom_id=user.classroom_id, is_archived=False, members__user=user
+            with_unread_count(
+                ChatRoom.objects.filter(
+                    classroom_id=user.classroom_id, is_archived=False, members__user=user
+                ),
+                user,
             ).order_by(F("last_message_at").desc(nulls_last=True), "id")
         )
 
@@ -78,3 +86,20 @@ class ChatMessageListView(generics.ListAPIView):
             raise NotFound()
 
         return ChatMessage.objects.filter(room=room).select_related("sender")
+
+
+class ChatRoomReadView(APIView):
+    """읽음 처리. 방에서 본 마지막 메시지까지 읽었다고 기록한다."""
+
+    @extend_schema(request=ChatReadSerializer, responses=ChatReadResponseSerializer)
+    def put(self, request, pk):
+        """참여 중인 방만 (아니면 404). 읽은 위치는 앞으로만 움직인다."""
+        room = member_room(request.user, pk) if pk <= MAX_BIGINT else None
+        if room is None:
+            raise NotFound()
+
+        serializer = ChatReadSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        unread_count = mark_read(request.user, room, serializer.validated_data["message_id"])
+        return Response({"unread_count": unread_count})

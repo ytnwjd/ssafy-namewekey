@@ -2,8 +2,9 @@
 
 from django.urls import path
 
-from apps.main.views import NoticeListView
+from apps.main.views import CommunityView, NoticeListView
 
 urlpatterns = [
     path("notices/", NoticeListView.as_view(), name="notice-list"),
+    path("main/community/", CommunityView.as_view(), name="main-community"),
 ]

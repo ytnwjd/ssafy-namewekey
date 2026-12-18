@@ -6,9 +6,12 @@ import {
   draftError,
   lastMessagePreview,
   mergeMessages,
+  mergeUnread,
   messageText,
   senderName,
+  setUnread,
   startsGroup,
+  unreadLabel,
 } from '@/utils/chat'
 import { reconnectDelay, socketUrl } from '@/utils/socket'
 
@@ -117,5 +120,53 @@ describe('WebSocket', () => {
 
   it('다시 연결 간격은 두 배씩 늘고 10초를 넘지 않는다', () => {
     expect([0, 1, 2, 3, 4, 10].map(reconnectDelay)).toEqual([1000, 2000, 4000, 8000, 10000, 10000])
+  })
+})
+
+describe('unreadLabel', () => {
+  it('0이면 배지를 숨긴다', () => {
+    expect(unreadLabel(0)).toBe('')
+    expect(unreadLabel(undefined)).toBe('')
+  })
+
+  it('99개까지는 그대로, 넘으면 99+', () => {
+    expect(unreadLabel(1)).toBe('1')
+    expect(unreadLabel(99)).toBe('99')
+    expect(unreadLabel(100)).toBe('99+')
+  })
+})
+
+describe('setUnread', () => {
+  it('고른 방의 안 읽은 수만 바꾼다', () => {
+    const rooms = [
+      { id: 1, unreadCount: 3 },
+      { id: 2, unreadCount: 5 },
+    ]
+
+    expect(setUnread(rooms, 2, 0)).toEqual([
+      { id: 1, unreadCount: 3 },
+      { id: 2, unreadCount: 0 },
+    ])
+    expect(rooms[1].unreadCount).toBe(5)
+  })
+})
+
+describe('mergeUnread', () => {
+  it('새로 받은 목록의 안 읽은 수만 옮긴다', () => {
+    const rooms = [
+      { id: 1, name: '전체', unreadCount: 0 },
+      { id: 2, name: '스터디', unreadCount: 0 },
+    ]
+
+    expect(mergeUnread(rooms, [{ id: 1, name: '바뀐 이름', unreadCount: 3 }])).toEqual([
+      { id: 1, name: '전체', unreadCount: 3 },
+      { id: 2, name: '스터디', unreadCount: 0 },
+    ])
+  })
+
+  it('목록에 없는 방은 그대로 둔다', () => {
+    const rooms = [{ id: 1, unreadCount: 2 }]
+
+    expect(mergeUnread(rooms, [])).toEqual(rooms)
   })
 })

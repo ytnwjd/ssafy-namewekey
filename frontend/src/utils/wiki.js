@@ -231,7 +231,7 @@ export function compareLocation(documentId, revision) {
 }
 
 /** 한 상위 섹션 아래 하위 섹션 최대 개수 (서버와 같음). */
-export const SUBSECTION_LIMIT = 20
+export const SUBSECTION_LIMIT = 40
 
 /**
  * 이 섹션 아래에 하위 섹션을 추가할 수 있는지. 누가 · 어느 섹션 아래에 둘 수 있는지는 서버가
@@ -294,4 +294,9 @@ export function removeChild(sections, childId) {
 /** 이력 목록에서 같은 id의 버전을 바꾼다. */
 export function replaceRevision(revisions, updated) {
   return revisions.map((revision) => (revision.id === updated.id ? updated : revision))
+}
+
+/** 같은 화면에서 다른 위키 문서로 가는지 (주소의 문서 id만 비교한다. #섹션 이동은 아니다). */
+export function isOtherDocument(to, from) {
+  return String(to.params.id) !== String(from.params.id)
 }

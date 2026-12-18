@@ -4,10 +4,10 @@ import Button from 'primevue/button'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 
-import { fetchChatRooms } from '@/api/chat'
+import { fetchChatRooms, markChatRead } from '@/api/chat'
 import ChatRoomList from '@/components/chat/ChatRoomList.vue'
 import ChatRoomPanel from '@/components/chat/ChatRoomPanel.vue'
-import { bumpRoom } from '@/utils/chat'
+import { bumpRoom, mergeUnread, setUnread } from '@/utils/chat'
 
 const route = useRoute()
 
@@ -45,6 +45,47 @@ function handleMessage(message) {
   rooms.value = bumpRoom(rooms.value, message)
 }
 
+// 방마다 서버에 보낸 마지막 읽음 위치. 같은 id를 여러 번 보내지 않는다
+const readSent = new Map()
+
+async function handleRead(roomId, messageId) {
+  if ((readSent.get(roomId) ?? 0) >= messageId) {
+    return
+  }
+
+  readSent.set(roomId, messageId)
+  // 보고 있는 방이라 바로 0으로 보여 주고, 서버가 센 값으로 맞춘다
+  rooms.value = setUnread(rooms.value, roomId, 0)
+
+  try {
+    const { unreadCount } = await markChatRead(roomId, messageId)
+    // 그사이 더 뒤까지 읽었으면 이 응답은 오래된 값이다
+    if (readSent.get(roomId) === messageId) {
+      rooms.value = setUnread(rooms.value, roomId, unreadCount)
+    }
+  } catch {
+    // 읽음 기록은 실패해도 채팅에 지장이 없다. 다음 메시지 때 다시 보낸다
+    if (readSent.get(roomId) === messageId) {
+      readSent.delete(roomId)
+      refreshUnread()
+    }
+  }
+}
+
+// 먼저 0으로 바꿔 둔 배지를 서버 값으로 되돌린다. 이것도 실패하면 다음 목록 조회 때 맞춰진다
+async function refreshUnread() {
+  try {
+    const fresh = await fetchChatRooms()
+    // 그사이 다시 읽음 요청을 보낸 방은 그 응답이 더 새 값이다
+    rooms.value = mergeUnread(
+      rooms.value,
+      fresh.filter((room) => !readSent.has(room.id)),
+    )
+  } catch {
+    // 알릴 것 없음
+  }
+}
+
 onMounted(load)
 onBeforeUnmount(() => controller?.abort())
 </script>
@@ -67,6 +108,7 @@ onBeforeUnmount(() => controller?.abort())
       :room="activeRoom"
       class="main"
       @message="handleMessage"
+      @read="handleRead"
     />
     <div v-else class="main placeholder">
       <p v-if="isLoading">채팅방을 불러오는 중이에요.</p>

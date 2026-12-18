@@ -7,7 +7,7 @@ from rest_framework import serializers
 
 from apps.accounts.models import User
 from apps.companies.models import Company
-from apps.posts.models import Post
+from apps.posts.models import Post, PostLike
 from apps.posts.permissions import can_delete_post, can_edit_post
 
 TITLE_MAX = 150
@@ -96,6 +96,7 @@ class PostDetailSerializer(serializers.ModelSerializer):
     company = PostCompanySerializer(allow_null=True)
     can_edit = serializers.SerializerMethodField()
     can_delete = serializers.SerializerMethodField()
+    is_liked = serializers.SerializerMethodField()
 
     class Meta:
         model = Post
@@ -111,6 +112,7 @@ class PostDetailSerializer(serializers.ModelSerializer):
             "is_ai_drafted",
             "is_hidden",
             "like_count",
+            "is_liked",
             "view_count",
             "can_edit",
             "can_delete",
@@ -128,6 +130,18 @@ class PostDetailSerializer(serializers.ModelSerializer):
     def get_can_delete(self, post):
         """요청한 사람이 지울 수 있는지 (작성자 · 그 반 반장 · 루트)."""
         return can_delete_post(self.context["user"], post)
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_is_liked(self, post):
+        """요청한 사람이 좋아요를 눌렀는지."""
+        return PostLike.objects.filter(post=post, user=self.context["user"]).exists()
+
+
+class PostLikeResponseSerializer(serializers.Serializer):
+    """좋아요 누르기 · 취소 응답."""
+
+    liked = serializers.BooleanField()
+    like_count = serializers.IntegerField()
 
 
 class PostWriteSerializer(serializers.Serializer):

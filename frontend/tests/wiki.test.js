@@ -7,6 +7,7 @@ import {
   headingError,
   initialOf,
   isDraftDirty,
+  isOtherDocument,
   keepMineOver,
   myWikiLocation,
   replaceSection,
@@ -197,5 +198,13 @@ describe('섹션 편집', () => {
 
     const childSaved = replaceSection(sections, { id: 5, heading: '코딩 테스트', version: 2 })
     expect(childSaved[1].children).toEqual([{ id: 5, heading: '코딩 테스트', version: 2 }])
+  })
+})
+
+describe('isOtherDocument', () => {
+  it('문서 id가 바뀔 때만 다른 문서다', () => {
+    expect(isOtherDocument({ params: { id: '2' } }, { params: { id: '1' } })).toBe(true)
+    expect(isOtherDocument({ params: { id: '1' } }, { params: { id: '1' } })).toBe(false)
+    expect(isOtherDocument({ params: { id: 1 } }, { params: { id: '1' } })).toBe(false)
   })
 })
