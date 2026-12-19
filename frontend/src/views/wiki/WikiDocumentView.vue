@@ -289,7 +289,7 @@ onBeforeUnmount(() => {
 <template>
   <div v-if="error" class="message" role="alert">
     <p>{{ error.message }}</p>
-    <Button label="다시 시도" @click="load(id.value)" />
+    <Button label="다시 시도" @click="load(id)" />
   </div>
 
   <p v-else-if="!wiki" class="message" role="status">
