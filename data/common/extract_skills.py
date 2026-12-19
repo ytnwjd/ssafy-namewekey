@@ -106,6 +106,9 @@ def extract_skills(text: str) -> list[str]:
     if not text.strip():
         return []
 
+    # Unicode 표현을 NFC로 통일한다.
+    text = unicodedata.normalize("NFC", text)
+
     first_matches = {}
 
     for slug, pattern in _load_patterns():
