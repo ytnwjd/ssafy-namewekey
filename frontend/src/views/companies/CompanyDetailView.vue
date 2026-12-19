@@ -1,6 +1,6 @@
 <!-- 기업 분석 문서. 기업 헤더 아래에 기업 위키(목차 · 섹션 · 편집 · 편집 이력)를 그대로 보여 준다. -->
 <script setup>
-import { ArrowLeft } from '@lucide/vue'
+import { ArrowLeft, Sparkles } from '@lucide/vue'
 import Button from 'primevue/button'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
@@ -82,6 +82,22 @@ onBeforeUnmount(() => controller?.abort())
     <WikiDocumentView v-else :key="company.wikiDocumentId" :document-id="company.wikiDocumentId">
       <template #header="{ wiki }">
         <CompanyHeader :company="company" :last-edit="wiki.lastEdit" :view-count="wiki.viewCount" />
+        <section class="cover-letter" aria-labelledby="cover-letter-title">
+          <div>
+            <h2 id="cover-letter-title" class="cover-letter-title">AI로 자소서 쓰기</h2>
+            <p class="cover-letter-text">
+              이 기업 위키와 내 위키를 바탕으로 자소서 문항별 초안을 써 줘요.
+            </p>
+          </div>
+          <Button
+            as="router-link"
+            :to="{ name: 'company-cover-letter', params: { id: company.id } }"
+            size="small"
+          >
+            <Sparkles :size="14" aria-hidden="true" />
+            자소서 쓰기
+          </Button>
+        </section>
       </template>
     </WikiDocumentView>
   </div>
@@ -106,6 +122,34 @@ onBeforeUnmount(() => controller?.abort())
 
 .back:hover {
   color: var(--color-primary-strong);
+}
+
+.cover-letter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 24px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-green);
+}
+
+.cover-letter-title {
+  margin: 0;
+  font-size: 15px;
+}
+
+.cover-letter-text {
+  margin: 4px 0 0;
+  color: var(--color-text-sub);
+  font-size: 13px;
+}
+
+.cover-letter :deep(.p-button) {
+  gap: 6px;
+  text-decoration: none;
 }
 
 .message {
