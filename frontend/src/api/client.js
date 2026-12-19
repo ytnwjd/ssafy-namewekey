@@ -47,7 +47,9 @@ function isPlain(value) {
   return prototype === Object.prototype || prototype === null
 }
 
-const toCamel = (value) => (isPlain(value) ? humps.camelizeKeys(value, convertSnakeKey) : value)
+/** 서버 응답(snake_case)을 화면 모양(camelCase)으로. WebSocket 메시지에도 쓴다. */
+export const toCamel = (value) =>
+  isPlain(value) ? humps.camelizeKeys(value, convertSnakeKey) : value
 
 // FormData · Blob · 문자열은 건드리지 않는다.
 const toSnake = (value) => (isPlain(value) ? humps.decamelizeKeys(value, convertCamelKey) : value)
@@ -146,6 +148,13 @@ async function requestNewToken() {
   return token
 }
 
+/** 토큰 쿠키를 바꾸는 요청을 한 번에 하나만 보낸다. 다른 탭의 요청도 기다린다. */
+export async function withTokenLock(request) {
+  const locks = globalThis.navigator?.locks
+
+  return locks ? locks.request(REFRESH_LOCK, request) : request()
+}
+
 let refreshing = null
 
 /**
@@ -154,10 +163,7 @@ let refreshing = null
  */
 export function refreshAccessToken() {
   if (!refreshing) {
-    const locks = globalThis.navigator?.locks
-    const request = locks ? locks.request(REFRESH_LOCK, requestNewToken) : requestNewToken()
-
-    refreshing = request.finally(() => {
+    refreshing = withTokenLock(requestNewToken).finally(() => {
       refreshing = null
     })
   }

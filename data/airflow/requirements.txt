@@ -20,6 +20,7 @@ elasticsearch==8.17.1
 requests==2.32.3
 PyYAML==6.0.2
 python-dotenv==1.0.1
+regex==2024.11.6
 
 # 일별 리포트 PDF (report/daily_report.py, 8회차)
 # constraints에 없는 패키지라 버전을 직접 고정한다.

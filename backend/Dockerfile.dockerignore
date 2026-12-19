@@ -1,0 +1,33 @@
+# 백엔드 소스와 스킬 사전 · 기업 시드만 루트 컨텍스트에서 허용한다.
+**
+!backend/apps/
+!backend/config/
+!backend/manage.py
+!backend/requirements.txt
+!backend/pyproject.toml
+!backend/conftest.py
+!data/common/skill_dictionary.py
+!data/config/skills.yaml
+!data/config/companies.yaml
+!data/config/company_wiki.yaml
+
+# 허용된 소스 디렉터리 안의 로컬 환경, 비밀값, 캐시, 산출물도 제외한다.
+**/.git
+**/.env*
+**/.aws
+**/.ssh
+**/*credentials*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/.venv
+**/venv
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.ruff_cache
+**/.coverage*
+**/htmlcov
+**/test-results
+**/node_modules

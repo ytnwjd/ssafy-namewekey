@@ -1,0 +1,170 @@
+"""개발 · 운영 공통 설정."""
+
+from datetime import timedelta
+from pathlib import Path
+
+import environ
+
+BASE_DIR = Path(__file__).resolve().parent.parent.parent
+
+env = environ.Env()
+# OS 환경 변수가 이미 있으면 .env 값으로 덮어쓰지 않는다
+environ.Env.read_env(BASE_DIR / ".env")
+
+INSTALLED_APPS = [
+    "daphne",  # runserver를 ASGI로 바꾸므로 staticfiles보다 앞에 둔다
+    "django.contrib.admin",
+    "django.contrib.auth",
+    "django.contrib.contenttypes",
+    "django.contrib.sessions",
+    "django.contrib.messages",
+    "django.contrib.staticfiles",
+    "channels",
+    "rest_framework",
+    "rest_framework_simplejwt.token_blacklist",
+    "drf_spectacular",
+    "apps.common",
+    "apps.accounts",
+    "apps.wiki",
+    "apps.chat",
+    "apps.posts",
+    "apps.search",
+    "apps.feedback",
+    "apps.adminpanel",
+    "apps.profiles",
+    "apps.jobs",
+    "apps.cover_letters",
+    "apps.trends",
+    "apps.companies",
+    "apps.notifications",
+    "apps.main",
+]
+
+MIDDLEWARE = [
+    "django.middleware.security.SecurityMiddleware",
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
+]
+
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.request",
+                "django.contrib.auth.context_processors.auth",
+                "django.contrib.messages.context_processors.messages",
+            ],
+        },
+    },
+]
+
+ROOT_URLCONF = "config.urls"
+WSGI_APPLICATION = "config.wsgi.application"
+ASGI_APPLICATION = "config.asgi.application"
+
+# 서비스 DB. 뉴스 DB(data/postgres)와 따로 두고 스키마는 Django 마이그레이션이 관리한다
+DATABASES = {
+    "default": {
+        "ENGINE": "django.db.backends.postgresql",
+        "HOST": env("POSTGRES_HOST", default="localhost"),
+        "PORT": env("POSTGRES_PORT", default="5432"),
+        "NAME": env("POSTGRES_DB", default="wekey"),
+        "USER": env("POSTGRES_USER", default="wekey"),
+        "PASSWORD": env("POSTGRES_PASSWORD", default=""),
+    }
+}
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+REDIS_URL = env("REDIS_URL", default="redis://localhost:6379/0")
+
+CHANNEL_LAYERS = {
+    "default": {
+        "BACKEND": "channels_redis.core.RedisChannelLayer",
+        "CONFIG": {"hosts": [REDIS_URL]},
+    }
+}
+
+AUTH_USER_MODEL = "accounts.User"
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": f"django.contrib.auth.password_validation.{name}"}
+    for name in (
+        "UserAttributeSimilarityValidator",
+        "MinimumLengthValidator",
+        "CommonPasswordValidator",
+        "NumericPasswordValidator",
+    )
+] + [{"NAME": "apps.accounts.validators.LetterAndNumberValidator"}]
+
+# 저장은 UTC, API 응답은 +09:00
+LANGUAGE_CODE = "ko-kr"
+TIME_ZONE = "Asia/Seoul"
+USE_I18N = True
+USE_TZ = True
+
+STATIC_URL = "/static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
+MEDIA_URL = "/media/"
+MEDIA_ROOT = BASE_DIR / "media"
+
+REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "rest_framework_simplejwt.authentication.JWTAuthentication",
+    ],
+    "DEFAULT_PERMISSION_CLASSES": ["apps.common.permissions.IsApproved"],
+    "DEFAULT_RENDERER_CLASSES": ["apps.common.renderers.EnvelopeJSONRenderer"],
+    "DEFAULT_PAGINATION_CLASS": "apps.common.pagination.PageNumberPagination",
+    "EXCEPTION_HANDLER": "apps.common.exceptions.api_exception_handler",
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    "TEST_REQUEST_DEFAULT_FORMAT": "json",
+    # ScopedRateThrottle을 쓰는 view만 적용된다
+    "DEFAULT_THROTTLE_RATES": {"feedback": "10/hour"},
+}
+
+SIMPLE_JWT = {
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=30),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
+    "ROTATE_REFRESH_TOKENS": True,
+    "BLACKLIST_AFTER_ROTATION": True,
+    "UPDATE_LAST_LOGIN": True,
+}
+
+# 개발은 http라 끈다. 운영에서 켠다
+REFRESH_COOKIE_SECURE = False
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "남의 WeKey API",
+    "VERSION": "1.0.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+    "SCHEMA_PATH_PREFIX": r"/api/v1",  # 다음 경로(auth, wiki 등)를 태그로 쓴다
+    # 필드 이름이 같은 선택지(status 등)는 모델별 이름을 붙인다
+    "ENUM_NAME_OVERRIDES": {
+        "UserStatusEnum": [("pending", "승인 대기"), ("approved", "승인"), ("rejected", "거절")],
+        "FeedbackStatusEnum": [("new", "새로 옴"), ("checked", "확인함"), ("done", "반영함")],
+        # 반장 지정 요청은 root를 빼서 사용자 role과 따로 이름을 정한다
+        "UserRoleEnum": [("member", "일반"), ("leader", "반장"), ("root", "루트 관리자")],
+        "ClassMemberRoleEnum": [("leader", "반장"), ("member", "일반")],
+        # 스킬 category와 겹치지 않게 미리 이름을 정한다
+        "FeedbackCategoryEnum": [("bug", "버그"), ("inconvenience", "불편"), ("idea", "제안")],
+        # 위키 섹션 편집 권한: 조회는 세 가지, 개인 위키 주인이 바꿀 때는 두 가지
+        "WikiEditScopeEnum": "apps.wiki.models.WikiSection.EditScope",
+        "WikiEditScopeChangeEnum": [("owner", "주인만"), ("class", "같은 반 누구나")],
+        "PostStatusEnum": [("draft", "임시 저장"), ("published", "게시")],
+        "PostCategoryEnum": [
+            ("coding_test", "코테"),
+            ("interview", "면접"),
+            ("cover_letter", "자소서"),
+            ("tech", "기술"),
+            ("etc", "기타"),
+        ],
+    },
+    "POSTPROCESSING_HOOKS": [
+        "drf_spectacular.hooks.postprocess_schema_enums",
+        "apps.common.schema.wrap_responses",
+    ],
+}

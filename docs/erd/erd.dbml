@@ -42,6 +42,10 @@ Project wekey {
   - FK 삭제: 하위 데이터 cascade / 탈퇴 후 남기는 공용 기록 set null / 기준 데이터 restrict(기본)
   - 삭제 표시가 필요한 것만 deleted_at (위키 문서, 자료 글, 채팅 메시지), 관리자 숨김은 is_hidden
 
+  ## DB 범위 (11/30 결정)
+  - 이 ERD는 서비스 DB. 기존 뉴스 DB(data/postgres)와 따로 만들고 스키마는 Django 마이그레이션이 관리
+  - 뉴스 파이프라인 · 8회차 배치는 이전할 때까지 기존 뉴스 DB(SERIAL id, collected_at)를 그대로 씀
+
   ## 반(class) 범위
   - 반마다 나뉘는 데이터에 class_id 직접 둠 (위키 문서, 채팅방, 자료 글, 신고, 공지)
   - 기업 위키 문서는 모든 반 공용이라 class_id null
@@ -75,10 +79,10 @@ TableGroup accounts [color: #5A6540] {
 
 Table class [headercolor: #5A6540] {
   id bigint [pk, increment]
-  name varchar(50) [not null, unique, note: '화면에 보이는 반 이름. 예: 14기 서울 1반']
-  cohort smallint [not null, note: '기수. 예: 14']
-  region varchar(20) [not null, note: '캠퍼스. 예: 서울']
-  class_number smallint [not null, note: '반 번호. 예: 1']
+  name varchar(50) [not null, unique, note: '화면에 보이는 반 이름. 예: 16기 대전 5반']
+  cohort smallint [not null, note: '기수. 예: 16']
+  region varchar(20) [not null, note: '캠퍼스. 예: 대전']
+  class_number smallint [not null, note: '반 번호. 예: 5']
   is_active boolean [not null, default: true, note: 'false면 가입 화면의 반 선택에서 숨김 (지난 기수)']
   created_at timestamptz [not null]
   updated_at timestamptz [not null]
@@ -89,6 +93,7 @@ Table class [headercolor: #5A6540] {
 
   Note: '''
   반. 반마다 나뉘는 데이터(위키 문서, 채팅방, 자료 글, 신고, 공지)가 class_id로 가리킴.
+  초기 시드는 16기 대전 5반 하나 (cohort 16, region 대전, class_number 5, 11/30 결정).
   루트 관리자가 반 관리 화면에서 만듦. 반장은 user.role로 표시하므로 여기에 두지 않음.
   Django: 테이블 이름은 class지만 class는 파이썬 예약어라 모델은 Classroom,
   FK 필드는 classroom = ForeignKey(Classroom, db_column='class_id')로 컬럼 이름을 맞춤.
@@ -213,7 +218,8 @@ Table company [headercolor: #F8910C] {
   기업. 뉴스 · 기업 위키 · 채용 공고가 모두 이 테이블을 가리킴.
   인덱스: aliases에 GIN 인덱스 ix_company_aliases (별칭으로 기업 찾기). DBML 인덱스 타입이 GIN을 지원하지 않아 마이그레이션에서 만듦.
   기존 뉴스 DB의 company(id, name unique, aliases)를 확장한 것이라 테이블 이름 · 컬럼 이름을 그대로 유지.
-  (기존 id는 SERIAL(integer) → 서비스 DB에서 bigint로 만들고 뉴스 파이프라인 쪽 FK 타입도 맞춤)
+  서비스 DB는 기존 뉴스 DB와 따로 만들고 Django가 스키마를 관리 (11/30 결정). 뉴스 파이프라인은 나중에 이전하고,
+  그때 기존 SERIAL(integer) id를 bigint로 바꾸고 뉴스 쪽 FK 타입 · 계약 문서 · 코드도 맞춤.
   승인된 사용자 누구나 추가 · 바로 공개. 관리자는 숨기기(is_hidden) · 합치기.
   합치기 = 남길 기업으로 FK를 모두 옮기고, 지울 기업의 이름 · 별칭을 남길 기업 aliases에 더한 뒤 지울 기업 행 삭제.
   사람인 공고의 기업이 여기 없으면 공고에 company_name_raw만 저장했다가, 기업이 추가되면 다음 배치 때 연결.
@@ -315,6 +321,7 @@ Table user_interest_company [headercolor: #7A9A3A] {
 // 4. wiki · 문서(개인 · 기업 공용), 섹션, 편집 이력, 금칙어
 // - 문서 doc_type (personal / company), 기업 위키는 class_id null
 // - 섹션 edit_scope (owner / class / all)
+// - 기본 섹션은 template_key로 구분, 하위 섹션은 parent_id (한 단계까지)
 // - 편집 이력은 섹션 전체를 매번 저장
 // - view_count 컬럼, deleted_at, is_hidden
 // =============================================
@@ -349,29 +356,37 @@ Table wiki_document [headercolor: #2E86AB] {
   위키 문서. 개인 위키와 기업 위키를 한 테이블에 두고 doc_type으로 구분 (11/26 결정).
   개인 위키는 가입 승인 때 자동 생성, 기업 위키는 기업을 처음 열거나 추가할 때 생성.
   저장 · 숨김 · 삭제 시 ES wiki 인덱스에 비동기 반영.
+  CHECK: doc_type in (personal, company) (ck_wiki_document_doc_type).
   '''
 }
 
 Table wiki_section [headercolor: #2E86AB] {
   id bigint [pk, increment]
   document_id bigint [not null, note: '아래 Ref에서 cascade']
-  heading varchar(100) [not null, note: '섹션 제목. 예: 소개, 보유 기술, 면접 후기']
+  parent_id bigint [null, note: '상위 섹션. 취준 현황 아래에 주인이 하위 섹션(코테 준비 · 면접 준비 등)을 자유롭게 추가. 한 단계까지만 (상위 섹션의 parent_id는 null), 서버에서 검사. 최상위 섹션은 null. 아래 Ref에서 cascade']
+  template_key varchar(30) [not null, default: '', note: '기본 섹션 종류: profile(프로필) / job_status(취준 현황) / quotes(어록) / tmi(TMI). 사용자가 추가한 섹션은 빈 문자열. 제목을 바꿔도 그대로라 AI 자소서가 섹션을 구분할 때 씀. 기업 위키 key는 기업 위키 분석 문서를 만들 때 정함']
+  heading varchar(100) [not null, note: '섹션 제목. 예: 프로필, 취준 현황, 코테 준비']
   body text [not null, default: '', note: '마크다운 본문']
-  sort_order smallint [not null, default: 0, note: '문서 안 표시 순서']
+  sort_order smallint [not null, default: 0, note: '같은 상위 섹션 안 표시 순서']
   edit_scope varchar(20) [not null, note: 'owner(주인만) / class(같은 반 누구나) / all(승인된 사용자 누구나). 개인 위키 기본 class (취준 현황처럼 본인만 쓰는 섹션은 owner, 주인이 섹션마다 바꿀 수 있음), 기업 위키는 all. 서버에서 검사']
   version integer [not null, default: 1, note: '저장할 때마다 +1. 동시에 고치면 늦게 저장한 쪽에 충돌 안내 (화면이 가진 version과 다르면 거절)']
+  is_hidden boolean [not null, default: false, note: '관리자가 신고 처리로 숨김. 본문 대신 "숨긴 섹션" 표시. 숨기면 ES 문서에서 이 섹션을 뺌']
   last_edited_by_id bigint [null, note: '마지막으로 고친 사람. 아래 Ref에서 set null']
   created_at timestamptz [not null]
   updated_at timestamptz [not null]
 
   indexes {
     (document_id, sort_order) [name: 'ix_wiki_section_document_order']
+    (document_id, template_key) [unique, name: 'uq_wiki_section_document_template', note: 'template_key가 빈 문자열이 아닐 때만 (부분 unique)']
   }
 
   Note: '''
   위키 섹션. 편집 단위이자 권한 단위.
-  개인 위키를 만들 때 기본 섹션(소개 · 보유 기술 등)을 몇 개 넣어 줌 (템플릿 테이블 없음).
+  개인 위키를 만들 때 기본 섹션 4개를 넣어 줌 (템플릿 테이블 없음, 12/3 결정): 프로필(class) · 취준 현황(owner) · 어록(class) · TMI(class).
+  기본 섹션은 지울 수 없고 제목 · 권한만 바꿈. 하위 섹션은 상위 섹션의 edit_scope로 시작.
+  보유 기술 · 한 줄 소개는 섹션이 아니라 프로필 헤더에서 프로필 값으로 보여 줌.
   저장 전에 금칙어 필터를 통과해야 함.
+  CHECK: edit_scope in (owner, class, all) (ck_wiki_section_edit_scope).
   '''
 }
 
@@ -390,7 +405,7 @@ Table wiki_revision [headercolor: #2E86AB] {
 
   indexes {
     (section_id, version) [unique, name: 'uq_wiki_revision_section_version']
-    (document_id, created_at) [name: 'ix_wiki_revision_document_created', note: '문서 편집 이력 목록']
+    (document_id, created_at) [name: 'ix_wiki_revision_doc_created', note: '문서 편집 이력 목록. Django 인덱스 이름 30자 제한 때문에 document를 doc으로 줄임']
   }
 
   Note: '''
@@ -427,19 +442,21 @@ Table banned_word [headercolor: #2E86AB] {
 // - 핫한 채팅방: hot_until timestamptz (Flink가 갱신)
 // - 참여자 unique(room_id, user_id), last_read_message_id
 // - 메시지 index(room_id, created_at), 보낸 사람 set null, deleted_at
+// - Kafka chat.events 발행은 chat_outbox (Transactional Outbox, 12/4 결정)
 // =============================================
 
 TableGroup chat [color: #8E44AD] {
   chat_room
   chat_room_member
   chat_message
+  chat_outbox
 }
 
 Table chat_room [headercolor: #8E44AD] {
   id bigint [pk, increment]
   class_id bigint [not null, ref: > class.id, note: '채팅방은 반별 (기업방 · 주제방 포함). 삭제 규칙 restrict']
-  room_type varchar(20) [not null, note: 'all(반 전체방) / company(기업방) / topic(주제방)']
-  name varchar(50) [not null, note: '예: 14기 서울 1반 전체, 카카오, 코테 스터디']
+  room_type varchar(20) [not null, note: 'all(반 전체방) / company(기업방) / topic(주제방). Kafka chat.events의 room_type도 같은 값 (12/4 all로 통일)']
+  name varchar(50) [not null, note: '예: 16기 대전 5반 전체, 카카오, 코테 스터디']
   description varchar(200) [not null, default: '']
   company_id bigint [null, ref: > company.id, note: '기업방일 때만. 반마다 기업방 1개. 삭제 규칙 restrict']
   is_default boolean [not null, default: false, note: 'true면 가입 승인 때 자동 참여 (반 전체방)']
@@ -484,6 +501,7 @@ Table chat_message [headercolor: #8E44AD] {
   sender_id bigint [null, note: '보낸 사람. 탈퇴하면 null → "탈퇴한 사용자". system 메시지도 null. 아래 Ref에서 set null']
   message_type varchar(20) [not null, default: 'text', note: 'text(일반) / system(입장 안내 등 서버가 만든 메시지)']
   content text [not null, note: '본문. 저장 전에 금칙어 필터 통과']
+  is_hidden boolean [not null, default: false, note: '관리자가 신고 처리로 숨김. 본문 대신 "숨긴 메시지" 표시']
   deleted_at timestamptz [null, note: '보낸 사람이 지우면 시각만 기록하고 화면에 "삭제된 메시지"로 표시']
   created_at timestamptz [not null]
 
@@ -492,7 +510,10 @@ Table chat_message [headercolor: #8E44AD] {
   }
 
   Note: '''
-  채팅 메시지. WebSocket(Channels)으로 받고 PostgreSQL에 저장한 뒤 Kafka chat.message에 방 id · 시각만 발행 (본문은 보내지 않음).
+  채팅 메시지. WebSocket(Channels)으로 받아 저장하고, 같은 트랜잭션에서 chat_outbox에 Kafka 이벤트를 넣음 (12/4 결정).
+  이벤트: 토픽 chat.events, event_type chat.message.created, key room_id.
+  payload: message_id · room_id · class_id(방의 class_id) · sender_id · room_type(방의 값 그대로) · room_name.
+  본문 · 이름 등 개인정보는 보내지 않음. system 메시지(sender 없음)는 발행하지 않음.
   고치기 기능이 없어서 updated_at 없음.
   채팅 검색(선택 기능): content에 pg_trgm GIN 인덱스 ix_chat_message_content_trgm을 마이그레이션에서 만들고,
   참여 중인 방 안에서만 부분 일치로 찾음 (ES에 넣지 않음, 11/26 결정).
@@ -500,6 +521,35 @@ Table chat_message [headercolor: #8E44AD] {
 }
 
 
+
+Table chat_outbox [headercolor: #8E44AD] {
+  id bigint [pk, increment]
+  event_id uuid [not null, unique, note: 'Envelope의 event_id. 다시 보낼 때도 같은 값']
+  topic varchar(100) [not null, note: '예: chat.events']
+  event_type varchar(100) [not null, note: '예: chat.message.created']
+  message_key varchar(128) [not null, note: 'Kafka record key. chat.events는 room_id']
+  envelope jsonb [not null, note: '보낼 Envelope 전체 (event_id · event_type · schema_version · source · occurred_at · produced_at · payload). 다시 보낼 때도 그대로']
+  status varchar(20) [not null, default: 'pending', note: 'pending(보낼 것) / sent(Kafka ACK 받음) / failed(최대 재시도 10회 넘김)']
+  attempt_count smallint [not null, default: 0, note: '보낸 횟수. 10회 넘으면 failed']
+  next_attempt_at timestamptz [not null, note: '다음에 보낼 수 있는 시각. 실패하면 Full Jitter로 미룸 (최대 300초)']
+  locked_until timestamptz [null, note: '발행기가 잡아 둔 시각 (lease 60초). 안 잡혀 있으면 null']
+  lock_token uuid [null, note: '잡은 발행기 표시. 자기가 잡은 행만 sent로 바꿈. 안 잡혀 있으면 null']
+  last_error varchar(500) [not null, default: '', note: '마지막 실패 이유 (정제한 글자, 개인정보 없음)']
+  sent_at timestamptz [null, note: 'ACK 받은 시각. 아직이면 null. 보낸 뒤 7일 지나면 지움']
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+
+  indexes {
+    (status, next_attempt_at) [name: 'ix_chat_outbox_status_next', note: '발행기 조회: pending이면서 시각이 된 것 100개, FOR UPDATE SKIP LOCKED']
+    (sent_at) [name: 'ix_chat_outbox_sent', note: '보낸 지 7일 지난 행 정리']
+  }
+
+  Note: '''
+  채팅 이벤트 발행 대기열 (Transactional Outbox, Kafka 메시지 설계 4절).
+  chat_message 저장과 같은 트랜잭션에서 넣고, 발행기가 1초마다 꺼내 Kafka에 보낸 뒤 ACK를 받으면 sent.
+  Envelope 안에 필요한 값을 다 담으므로 chat_message와 FK로 잇지 않음 (메시지가 지워져도 보낸 기록은 남김).
+  '''
+}
 
 
 // =============================================
@@ -701,10 +751,11 @@ Table job_match_score [headercolor: #C0392B] {
 
 
 // =============================================
-// 8. news · 수집처, 기사, 기사-기업, 수집 기록  (기존 6회차 테이블에 공통 규칙 적용)
+// 8. news · 수집처, 기사, 기사-기업, 수집 기록, 관련 뉴스 추천  (기존 6회차 테이블에 공통 규칙 적용)
 // - bigint PK · url_hash unique · created_at / updated_at · 상태값 varchar + note
 // - 기사-기업은 통합 company를 가리킴 (restrict)
 // - 임베딩 "vector(1536)"
+// - 관련 뉴스 추천(9회차)은 (기준 기사, 평가 시각)마다 실행 기록 한 행, 같은 키는 통째로 교체
 // =============================================
 
 TableGroup news [color: #16A085] {
@@ -712,6 +763,8 @@ TableGroup news [color: #16A085] {
   news_article
   article_company
   collect_log
+  related_news_run
+  related_news
 }
 
 Table news_source [headercolor: #16A085] {
@@ -800,6 +853,61 @@ Table collect_log [headercolor: #16A085] {
   '''
 }
 
+Table related_news_run [headercolor: #16A085] {
+  id bigint [pk, increment]
+  base_article_id bigint [not null, note: '기준 기사. FK 없음: 없는 기사 ID(input_error)도 기록해야 해서']
+  evaluated_at timestamptz [not null, note: '평가 시각 (실행 인자 --as-of, UTC). 이 시각 이후 발행 · 수집된 기사는 후보에서 뺌']
+  status varchar(20) [not null, note: 'ok / empty / input_error. empty = 계산했지만 유효 후보 0건, input_error = 기준 기사 · 임베딩 없음']
+  candidate_count integer [not null, default: 0, note: '조회한 후보 수 (의미 후보 + 최근 후보를 기사 ID로 합친 뒤)']
+  result_count integer [not null, default: 0, note: '저장한 결과 수. 상위 N개보다 적으면 있는 만큼']
+  excluded_counts jsonb [not null, default: '{}', note: '제외 사유별 건수. 예: {"same_title": 1, "low_similarity": 1}']
+  error_message text [not null, default: '', note: 'input_error 이유. 예: article_not_found. 없으면 빈 문자열']
+  computed_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (base_article_id, evaluated_at) [unique, name: 'uq_related_news_run_base_evaluated', note: '재실행 때 지우고 다시 넣는 키. 서비스 조회(기준 기사의 최근 평가 시각)도 이 순서']
+  }
+
+  Note: '''
+  관련 뉴스 추천 실행 기록 (9회차). 기준 기사 한 건을 한 평가 시각에 계산할 때마다 한 행, 결과가 0건이어도 남김.
+  "계산했는데 0건(empty)"과 "계산 안 함(행 없음)"을 구분하려고 결과 테이블과 나눔.
+  재실행: 한 트랜잭션에서 같은 키의 행을 지우고(결과도 cascade로 지워짐) 실행 기록 → 결과 순서로 다시 넣음. 실패하면 롤백되어 이전 결과 유지.
+  Airflow가 매일 02:00 KST에 최근 7일 수집 기사를 기준으로 다시 계산. 담당 임승화 (점수 함수 · 스키마 유수정).
+  지금 뉴스 DB(migrations/004_related_news.sql)에는 id 없이 (base_article_id, evaluated_at)를 PK로 둠. 서비스 DB로 옮길 때 이 ERD대로 바꿈.
+  '''
+}
+
+Table related_news [headercolor: #16A085] {
+  id bigint [pk, increment]
+  run_id bigint [not null, note: '어느 실행의 결과인지. 삭제 규칙 cascade (실행 기록을 지우면 결과도 지워짐)']
+  base_article_id bigint [not null, note: '기준 기사 (run의 값과 같음). 기사를 지울 때 결과도 지우려고 둠. 삭제 규칙 cascade']
+  rank smallint [not null, note: '1부터. 종합 점수 → 의미 유사도 → 최신 발행 → 기사 ID 순서']
+  related_article_id bigint [not null, note: '추천 기사. 기준 기사와 달라야 함. 삭제 규칙 cascade']
+  score "numeric(5,4)" [not null, note: '종합 점수 0~1 = 항목별 점수 × 가중치 합']
+  score_semantic "numeric(5,4)" [not null, note: '의미 유사도 (1 - 임베딩 코사인 거리). 가중치 0.35']
+  score_company "numeric(5,4)" [not null, note: '기업 집합 Jaccard (article_company). 가중치 0.15']
+  score_skill "numeric(5,4)" [not null, note: '스킬 집합 Jaccard (skills.yaml 별칭). 가중치 0.15']
+  score_keyword "numeric(5,4)" [not null, note: 'keywords Jaccard (소문자). 가중치 0.10']
+  score_title "numeric(5,4)" [not null, note: '정규화한 제목 글자 2-gram Jaccard. 가중치 0.05']
+  score_category "numeric(5,4)" [not null, note: '같은 category면 1, 기타끼리는 0. 가중치 0.05']
+  score_recency "numeric(5,4)" [not null, note: 'exp(-후보 나이(일) / 14). 가중치 0.10']
+  score_time_gap "numeric(5,4)" [not null, note: 'exp(-|두 기사 발행 시각 차이(일)| / 7). 가중치 0.05']
+  computed_at timestamptz [not null, note: '실행 기록과 같은 값']
+
+  indexes {
+    (run_id, rank) [unique, name: 'uq_related_news_run_rank']
+    (run_id, related_article_id) [unique, name: 'uq_related_news_related', note: '같은 실행에서 같은 기사를 두 번 추천하지 않음']
+  }
+
+  Note: '''
+  관련 뉴스 추천 결과 (9회차). 기준 기사마다 상위 N개 (기본 5).
+  CHECK: rank >= 1, score · 항목 점수 8개 0~1, base_article_id <> related_article_id.
+  서비스 조회: related_news_run에서 기준 기사의 status ok · empty 중 가장 최근 evaluated_at을 고르고, 그 run_id의 결과를 rank 순서로.
+  지금 뉴스 DB에는 run_id 대신 (base_article_id, evaluated_at)로 실행 기록을 가리키고 (base_article_id, evaluated_at, rank)가 PK.
+  쓰는 곳: 기업 위키 상세 뉴스의 관련 기사, 메인 관심 기업 뉴스.
+  '''
+}
+
 
 
 // =============================================
@@ -824,7 +932,7 @@ Table cover_letter_draft [headercolor: #34495E] {
   company_id bigint [not null, ref: > company.id, note: '어느 기업 자소서인지. 삭제 규칙 restrict']
   job_posting_id bigint [null, note: '지원 공고 (선택). 공고 없이 쓰면 null. 아래 Ref에서 set null']
   title varchar(100) [not null, note: '예: A사 백엔드 개발자 (신입). 저장할 때 기본값은 기업 + 공고 제목']
-  materials jsonb [not null, default: '{}', note: '고른 재료. 예: {"career_item_ids": [3, 5], "skill_slugs": ["django"], "company_wiki": true, "news_article_ids": [120], "posting_skills": true}. 초안을 다시 열면 그대로 채움']
+  materials jsonb [not null, default: '{}', note: '고른 재료. 예: {"career_item_ids": [3, 5], "skill_slugs": ["django"], "wiki_section_ids": [12, 13], "company_wiki": true, "news_article_ids": [120], "posting_skills": true}. 초안을 다시 열면 그대로 채움. 위키 섹션은 본인 개인 위키만, 숨긴 섹션 제외, 상위 섹션을 고르면 하위 섹션도 함께. 어록 · TMI처럼 반 친구가 쓰는 섹션은 기본 선택 해제']
   created_at timestamptz [not null]
   updated_at timestamptz [not null, note: '문항 · 답변을 고친 시각도 반영 (내 자소서 목록 최근 수정순)']
 
@@ -1261,6 +1369,7 @@ Ref: user_interest_company.user_id > app_user.id [delete: cascade]
 // wiki
 Ref: wiki_document.owner_id > app_user.id [delete: cascade]
 Ref: wiki_section.document_id > wiki_document.id [delete: cascade]
+Ref: wiki_section.parent_id > wiki_section.id [delete: cascade]
 Ref: wiki_section.last_edited_by_id > app_user.id [delete: set null]
 Ref: wiki_revision.section_id > wiki_section.id [delete: cascade]
 Ref: wiki_revision.document_id > wiki_document.id [delete: cascade]
@@ -1292,6 +1401,9 @@ Ref: job_match_score.job_posting_id > job_posting.id [delete: cascade]
 
 // news
 Ref: article_company.article_id > news_article.id [delete: cascade]
+Ref: related_news.base_article_id > news_article.id [delete: cascade]
+Ref: related_news.related_article_id > news_article.id [delete: cascade]
+Ref: related_news.run_id > related_news_run.id [delete: cascade]
 
 // ai
 Ref: cover_letter_draft.user_id > app_user.id [delete: cascade]
