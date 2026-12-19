@@ -98,7 +98,8 @@ if not __debug__:
     raise RuntimeError('Python assertions are disabled')
 assert loader == root / 'data/common/skill_dictionary.py', loader
 assert path == root / 'data/config/skills.yaml' and path.is_file(), path
-assert {p for p in (root / 'data').rglob('*') if p.is_file()} == {loader, path}
+seeds = {root / 'data/config' / name for name in ('companies.yaml', 'company_wiki.yaml')}
+assert {p for p in (root / 'data').rglob('*') if p.is_file()} == {loader, path, *seeds}
 excluded = {'.git', '.aws', '.ssh', 'node_modules', '.venv', 'venv',
             '__pycache__', '.pytest_cache', '.ruff_cache', 'htmlcov', 'test-results'}
 for file in root.rglob('*'):
