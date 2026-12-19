@@ -21,6 +21,7 @@ import {
 import BaseCard from '@/components/common/BaseCard.vue'
 import MySkillsEditor from '@/components/mypage/MySkillsEditor.vue'
 import { useAuthStore } from '@/stores/auth'
+import MyInterestCompanies from '@/components/mypage/MyInterestCompanies.vue'
 import {
   MAX_HEADLINE,
   PROFILE_IMAGE_ACCEPT,
@@ -365,6 +366,10 @@ onBeforeUnmount(() => controller?.abort())
 
       <BaseCard as="section" title="보유 기술" title-tag="h2">
         <MySkillsEditor :skills="profile.skills" :wiki-to="myWiki" @updated="applySkills" />
+      </BaseCard>
+
+      <BaseCard as="section" title="관심 기업" title-tag="h2">
+        <MyInterestCompanies :companies="profile.interestCompanies" />
       </BaseCard>
     </form>
   </section>

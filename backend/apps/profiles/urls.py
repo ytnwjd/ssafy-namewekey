@@ -4,6 +4,7 @@ from django.urls import path
 
 from apps.profiles.views import (
     JobRoleListView,
+    MyInterestCompaniesView,
     MyProfileImageView,
     MyProfileView,
     MySkillDetailView,
@@ -18,6 +19,11 @@ urlpatterns = [
     path("users/me/profile/", MyProfileView.as_view(), name="my-profile"),
     path("users/me/skills/", MySkillListView.as_view(), name="my-skill-list"),
     path("users/me/skills/<str:slug>/", MySkillDetailView.as_view(), name="my-skill-detail"),
+    path(
+        "users/me/interest-companies/",
+        MyInterestCompaniesView.as_view(),
+        name="my-interest-companies",
+    ),
     path("users/me/profile-image/", MyProfileImageView.as_view(), name="my-profile-image"),
     path("profile-images/<str:name>", ProfileImageView.as_view(), name="profile-image"),
 ]

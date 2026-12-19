@@ -23,6 +23,11 @@ export function updateMyProfile(changes) {
   return client.patch('/users/me/profile/', changes)
 }
 
+/** 관심 기업 저장. 보낸 기업 id 목록으로 전체를 바꾸고 바뀐 기본 정보 전체가 온다. */
+export function saveMyInterestCompanies(companyIds) {
+  return client.put('/users/me/interest-companies/', { companyIds })
+}
+
 /** 프로필 사진 변경. 서버가 256px 정사각 WebP로 바꿔 저장하고 바뀐 기본 정보 전체를 돌려준다. */
 export function uploadProfileImage(file) {
   const formData = new FormData()
