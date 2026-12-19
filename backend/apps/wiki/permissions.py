@@ -2,7 +2,7 @@
 
 조회
 - 개인 위키: 같은 반 사용자와 루트
-- 기업 위키: 승인된 사용자 누구나
+- 기업 위키: 승인된 사용자 누구나 (숨긴 기업의 위키는 루트만)
 - 숨긴 문서: 문서 주인과 루트만
 - 반이 없는 사용자는 개인 위키를 볼 수 없다 (반 없는 문서끼리 같은 반으로 보지 않게)
 - 볼 수 없으면 404 (다른 반 문서가 있다는 것도 알리지 않는다)
@@ -15,13 +15,19 @@
 
 편집 권한 변경: 개인 위키 주인만, owner · class 중에서 (다른 반은 볼 수 없으니 all은 쓰지 않는다)
 
-하위 섹션 추가 · 삭제 · 순서 변경: 개인 위키 주인만 (기업 위키 섹션 관리는 기업 위키 작업 때 정한다)
+하위 섹션 추가
+- 개인 위키: 주인만, 취준 현황 아래에
+- 기업 위키: 승인된 사용자 누구나, 기본 섹션 아래에
+하위 섹션 삭제 · 순서 변경: 개인 위키는 주인, 기업 위키는 루트 (남이 쓴 섹션을 지우지 못하게)
 
 버전 숨김: 개인 위키는 주인, 기업 위키는 루트
 """
 
 from apps.common.permissions import is_root
 from apps.wiki.models import WikiDocument, WikiSection
+
+# 개인 위키에서 하위 섹션을 둘 수 있는 상위 섹션
+SUBSECTION_PARENT_KEYS = (WikiSection.TemplateKey.JOB_STATUS,)
 
 
 def can_view_document(user, document):
@@ -34,7 +40,7 @@ def can_view_document(user, document):
         return False
 
     if document.doc_type == WikiDocument.DocType.COMPANY:
-        return True
+        return is_root(user) or not document.company.is_hidden
 
     if is_root(user):
         return True
@@ -70,8 +76,19 @@ def can_change_edit_scope(user, document):
     return is_personal_owner(user, document)
 
 
+def can_add_subsection(user, document, parent):
+    """이 상위 섹션 아래에 하위 섹션을 추가할 수 있는지. 숨긴 섹션 아래에는 안 된다."""
+    if parent.parent_id is not None or parent.is_hidden:
+        return False
+    if document.doc_type == WikiDocument.DocType.COMPANY:
+        return True
+    return is_personal_owner(user, document) and parent.template_key in SUBSECTION_PARENT_KEYS
+
+
 def can_manage_sections(user, document):
-    """하위 섹션을 추가 · 삭제 · 순서 변경할 수 있는지. 개인 위키 주인만."""
+    """하위 섹션을 삭제 · 순서 변경할 수 있는지. 개인 위키는 주인, 기업 위키는 루트."""
+    if document.doc_type == WikiDocument.DocType.COMPANY:
+        return is_root(user)
     return is_personal_owner(user, document)
 
 

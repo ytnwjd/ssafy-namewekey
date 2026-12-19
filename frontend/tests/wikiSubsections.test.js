@@ -15,33 +15,33 @@ const jobStatus = (children = [], extra = {}) => ({
   id: 2,
   templateKey: 'job_status',
   isHidden: false,
+  canAddChild: true,
   children,
   ...extra,
 })
 
 describe('하위 섹션 추가 가능 여부', () => {
-  it('주인은 취준 현황 아래에 추가할 수 있다', () => {
-    expect(canAddSubsection(jobStatus(), true)).toBe(true)
+  it('서버가 추가할 수 있다고 한 섹션 아래에 추가할 수 있다', () => {
+    expect(canAddSubsection(jobStatus())).toBe(true)
+    // 기업 위키는 누구나, 기본 섹션 어디에나
+    expect(canAddSubsection(jobStatus([], { templateKey: 'talent' }))).toBe(true)
   })
 
-  it('주인이 아니면 못 한다', () => {
-    expect(canAddSubsection(jobStatus(), false)).toBe(false)
-  })
-
-  it('취준 현황이 아닌 섹션 · 숨긴 섹션은 못 한다', () => {
-    expect(canAddSubsection(jobStatus([], { templateKey: 'tmi' }), true)).toBe(false)
-    expect(canAddSubsection(jobStatus([], { isHidden: true }), true)).toBe(false)
+  it('서버가 막은 섹션 · 숨긴 섹션은 못 한다', () => {
+    expect(canAddSubsection(jobStatus([], { canAddChild: false }))).toBe(false)
+    expect(canAddSubsection(jobStatus([], { canAddChild: undefined }))).toBe(false)
+    expect(canAddSubsection(jobStatus([], { isHidden: true }))).toBe(false)
   })
 
   it('최대 개수에 닿으면 못 한다', () => {
     const full = Array.from({ length: SUBSECTION_LIMIT }, (_, id) => ({ id }))
 
-    expect(canAddSubsection(jobStatus(full), true)).toBe(false)
+    expect(canAddSubsection(jobStatus(full))).toBe(false)
   })
 })
 
 describe('하위 섹션 관리 가능 여부', () => {
-  it('주인이 추가한 숨기지 않은 섹션만', () => {
+  it('관리 권한(개인 위키 주인 · 기업 위키 루트)이 있고, 추가한 숨기지 않은 섹션만', () => {
     expect(canManageSubsection({ templateKey: '', isHidden: false }, true)).toBe(true)
     expect(canManageSubsection({ templateKey: '', isHidden: false }, false)).toBe(false)
     expect(canManageSubsection({ templateKey: 'job_status', isHidden: false }, true)).toBe(false)

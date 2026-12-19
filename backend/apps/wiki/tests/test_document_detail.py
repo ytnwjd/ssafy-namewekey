@@ -115,6 +115,7 @@ def test_personal_wiki_response(owner, document):
         "is_hidden",
         "can_edit",
         "updated_at",
+        "can_add_child",
         "children",
     }
     assert (first["heading"], first["body"], first["version"], first["children"]) == (
@@ -325,3 +326,21 @@ def test_view_count_does_not_go_up_on_404(other_classroom, document):
     client_for(make_user("남", other_classroom)).get(url(document.pk))
     document.refresh_from_db()
     assert document.view_count == 0
+
+
+def test_personal_wiki_subsection_flags(classroom, owner, document):
+    classmate = make_user("친구", classroom)
+
+    owner_data = client_for(owner).get(url(document.pk)).json()["data"]
+    classmate_data = client_for(classmate).get(url(document.pk)).json()["data"]
+
+    # 주인만, 취준 현황 아래에만 하위 섹션을 추가한다
+    assert {s["template_key"]: s["can_add_child"] for s in owner_data["sections"]} == {
+        "profile": False,
+        "job_status": True,
+        "quotes": False,
+        "tmi": False,
+    }
+    assert owner_data["can_manage_sections"] is True
+    assert not any(s["can_add_child"] for s in classmate_data["sections"])
+    assert classmate_data["can_manage_sections"] is False

@@ -30,6 +30,7 @@ from apps.wiki.serializers import (
     WikiSectionUpdateSerializer,
 )
 from apps.wiki.services import (
+    COMPANY_CREATED_SUMMARY,
     add_subsection,
     delete_subsection,
     hide_revision,
@@ -150,8 +151,10 @@ class WikiDocumentDetailView(APIView):
             else:
                 children.setdefault(section.parent_id, []).append(section)
 
+        # 시드 기업 위키를 처음 열 때 만든 첫 버전(편집자 없음)은 사람이 고친 게 아니라 빼고 본다
         last_edit = (
             WikiRevision.objects.filter(document=document)
+            .exclude(editor__isnull=True, version=1, summary=COMPANY_CREATED_SUMMARY)
             .select_related("editor")
             .order_by("-created_at", "-id")
             .first()
@@ -173,7 +176,7 @@ class WikiSectionListView(APIView):
 
     @extend_schema(request=WikiSectionCreateSerializer, responses={201: WikiChildSectionSerializer})
     def post(self, request, pk):
-        """취준 현황 아래에 하위 섹션을 추가한다. 개인 위키 주인만."""
+        """하위 섹션 추가. 개인 위키는 주인이 취준 현황 아래에, 기업 위키는 누구나."""
         document = get_visible_document(request.user, pk)
 
         serializer = WikiSectionCreateSerializer(data=request.data)
@@ -224,7 +227,7 @@ class WikiSectionDetailView(APIView):
 
     @extend_schema(responses={200: None})
     def delete(self, request, pk, section_id):
-        """사용자가 추가한 섹션을 편집 이력과 함께 지운다. 개인 위키 주인만."""
+        """사용자가 추가한 섹션을 편집 이력과 함께 지운다. 개인 위키는 주인, 기업 위키는 루트."""
         document = get_visible_document(request.user, pk)
         if section_id > MAX_BIGINT:
             raise NotFound()
