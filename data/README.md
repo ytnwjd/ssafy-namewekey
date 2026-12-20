@@ -879,3 +879,15 @@ Spark는 기술별 `aliases` 패턴을 독립적으로 평가하고 기술마다
 
 - 키워드는 날마다 상위 10개만 저장하므로, 순위 밖 건수를 몰라 기간 비교에서는 순위 진입 · 이탈만 보여 준다.
 - 실제 뉴스 DB와 GMS를 함께 쓰는 Airflow 실행(DAG가 만든 PDF에 해설이 들어가는지)은 아직 확인하지 않았다.
+
+## 합성 채용 공고 Raw 파이프라인
+
+CSV 원본 보존 수집, 배치 무결성 검증, 격리 HDFS 적재 및
+공통 날짜·경력·본문 구역·스킬 모듈을 추가했다.
+
+- [Raw 입력·배치·업로드 계약](docs/jobs-raw-contract.md)
+- [검증 결과와 미완료 범위](docs/jobs-raw-verification.md)
+
+기존 Work24·Fixture용 jobs_daily.py 및 jobs_pipeline_daily와는
+입력 구조가 다르며 아직 연결하지 않았다.
+Spark 정제·Parquet·Airflow·서비스 반영까지 완료한 상태는 아니다.
