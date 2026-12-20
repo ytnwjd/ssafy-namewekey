@@ -1,7 +1,8 @@
 # 운영 배포
 
 웹 스택(postgres · redis · backend · web)을 운영 서버 한 대에 Docker Compose로 띄운다.
-데이터 파이프라인(`data/`)은 이 문서 범위 밖이다.
+기업 뉴스 수집은 `news` 프로필로 같이 띄울 수 있다 ([기업 뉴스 수집](#기업-뉴스-수집-news-프로필)).
+나머지 데이터 파이프라인(Kafka · Flink · Airflow, `data/`)은 이 문서 범위 밖이다.
 
 ```
 브라우저 ──https── Cloudflare (Proxied) ──https── 서버 nginx(web) ── backend(daphne) ── postgres · redis
@@ -183,6 +184,37 @@ cd ~/wekey && bash scripts/deploy.sh
 - [ ] `/media/...` 직접 접근 404
 - [ ] `/django-admin`, `/api/docs/` 는 관리자만
 - [ ] 브라우저 콘솔 에러 없음
+- [ ] (news 프로필을 켰으면) 기업 상세 '최근 뉴스'에 기사가 보임
+
+## 기업 뉴스 수집 (news 프로필)
+
+`.env`에 `COMPOSE_PROFILES=news`를 넣으면 배포 때 아래 세 서비스가 같이 뜬다. 빼면 뜨지 않는다.
+
+| 서비스 | 하는 일 |
+| --- | --- |
+| `news-db` | 뉴스 DB. 서비스 DB와 따로 있고, 처음 뜰 때 `data/postgres/init.sql`로 테이블을 만든다 (볼륨 `newsdata`) |
+| `news-collector` | `data/main.py`. 네이버 API · RSS를 모아 뉴스 DB에 저장한다. `NEWS_COLLECT_INTERVAL_SECONDS`(기본 600초)마다 반복 |
+| `news-sync` | backend 이미지로 `sync_company_news`를 돌려 최근 30일 기사를 서비스 DB(`company_news`)로 복사한다. `NEWS_SYNC_INTERVAL_SECONDS`(기본 600초)마다 반복, 실패해도 다음 주기에 다시 한다 |
+
+처음 켤 때 서버 `.env`에 넣을 값 (`.env.example` 참고):
+
+```bash
+COMPOSE_PROFILES=news
+NEWS_POSTGRES_PASSWORD=<서비스 DB와 다른 무작위 값>
+NAVER_CLIENT_ID=<네이버 검색 API>      # 비우면 RSS만 모은다
+NAVER_CLIENT_SECRET=<네이버 검색 API>
+```
+
+그다음 평소처럼 `bash scripts/deploy.sh`. 확인:
+
+```bash
+docker compose logs --tail=20 news-collector   # 수집원마다 fetched · inserted 요약
+docker compose logs --tail=5 news-sync          # "최근 30일 기사 N건 → 기업 뉴스 N건"
+```
+
+- 뉴스 DB는 배포 전 백업 대상이 아니다. 지워져도 다음 수집부터 다시 쌓인다.
+- 기업 매칭은 `data/config/companies.yaml` 기준이다. 사용자가 추가한 기업은 아직 뉴스가 잡히지 않는다.
+- 이 경로는 Flink를 거치지 않아 기사 분류(`category`)가 모두 '기타'로 들어간다.
 
 ## 자주 쓰는 명령
 
