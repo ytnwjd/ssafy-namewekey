@@ -11,6 +11,7 @@ import {
   hasChosenMyMaterials,
   hasMyMaterials,
   jobErrors,
+  latestRequest,
   MAX_CHAR_LIMIT,
   MIN_CHAR_LIMIT,
   newQuestion,
@@ -273,5 +274,84 @@ describe('jobErrors', () => {
       title: '지원 직무는 50자까지 넣을 수 있어요.',
       description: '직무 설명은 2000자까지 넣을 수 있어요.',
     })
+  })
+})
+
+describe('latestRequest', () => {
+  it('starts a request that stays current until it is replaced', () => {
+    const generation = latestRequest()
+    const signal = generation.start()
+
+    expect(generation.isCurrent(signal)).toBe(true)
+    expect(signal.aborted).toBe(false)
+  })
+
+  it('aborts the old request when a new one starts', () => {
+    const generation = latestRequest()
+    const first = generation.start()
+    const second = generation.start()
+
+    expect(first.aborted).toBe(true)
+    expect(generation.isCurrent(first)).toBe(false)
+    expect(generation.isCurrent(second)).toBe(true)
+  })
+
+  it('ignores a late answer after moving to another company', async () => {
+    // 회사 A에서 생성을 누르고, 응답 전에 회사 B로 옮긴 상황
+    const generation = latestRequest()
+    const screen = { draft: null, used: 0, isGenerating: true }
+    let answer
+    const pending = new Promise((resolve) => {
+      answer = resolve
+    })
+
+    const signal = generation.start()
+    const run = (async () => {
+      try {
+        const created = await pending
+        if (!generation.isCurrent(signal)) {
+          return
+        }
+        screen.draft = created
+        screen.used += 1
+      } finally {
+        if (generation.isCurrent(signal)) {
+          screen.isGenerating = false
+        }
+      }
+    })()
+
+    generation.cancel()
+    screen.isGenerating = false
+    answer({ id: 1, company: { id: 'A' } })
+    await run
+
+    expect(signal.aborted).toBe(true)
+    expect(screen).toEqual({ draft: null, used: 0, isGenerating: false })
+  })
+
+  it('does not let a late failure from the old company touch the new screen', async () => {
+    const generation = latestRequest()
+    const signal = generation.start()
+    generation.cancel()
+    const next = generation.start()
+
+    let message = ''
+    try {
+      await Promise.reject(new Error('한도'))
+    } catch {
+      if (generation.isCurrent(signal)) {
+        message = '한도'
+      }
+    }
+
+    expect(message).toBe('')
+    expect(generation.isCurrent(next)).toBe(true)
+  })
+
+  it('cancel without a request is harmless', () => {
+    const generation = latestRequest()
+
+    expect(() => generation.cancel()).not.toThrow()
   })
 })

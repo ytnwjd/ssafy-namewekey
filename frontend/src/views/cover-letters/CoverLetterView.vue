@@ -24,6 +24,7 @@ import {
   generateFailureMessage,
   hasChosenMyMaterials,
   hasMyMaterials,
+  latestRequest,
   MAX_CHAR_LIMIT,
   MAX_JOB_DESCRIPTION_CHARS,
   MAX_JOB_TITLE_CHARS,
@@ -57,6 +58,8 @@ let isJobTitleEdited = false
 
 const isGenerating = ref(false)
 const generateError = ref('')
+// 생성 요청. 다른 기업으로 옮기면 취소해서 이전 기업의 결과가 새 화면에 섞이지 않게 한다
+const generation = latestRequest()
 const draft = ref(null)
 // 복사한 답변 표시. 예: "12-full", "12-body"
 const copiedKey = ref(null)
@@ -122,6 +125,8 @@ async function load(id) {
 watch(
   companyId,
   (id) => {
+    generation.cancel()
+    isGenerating.value = false
     materials.value = null
     draft.value = null
     generateError.value = ''
@@ -133,7 +138,10 @@ watch(
   { immediate: true },
 )
 
-onBeforeUnmount(() => controller?.abort())
+onBeforeUnmount(() => {
+  controller?.abort()
+  generation.cancel()
+})
 
 watch(jobPostingId, () => {
   if (materials.value && !isJobTitleEdited) {
@@ -171,13 +179,23 @@ async function generate() {
     return
   }
 
+  const signal = generation.start()
   isGenerating.value = true
   generateError.value = ''
 
   try {
-    draft.value = await generateCoverLetter(payload)
+    const created = await generateCoverLetter(payload, { signal })
+    if (!generation.isCurrent(signal)) {
+      return
+    }
+
+    draft.value = created
     materials.value.usage.used += 1
   } catch (failure) {
+    if (!generation.isCurrent(signal)) {
+      return
+    }
+
     generateError.value = generateFailureMessage(failure)
 
     // 한도에 닿았으면 남은 횟수를 0으로 맞춘다
@@ -185,7 +203,9 @@ async function generate() {
       materials.value.usage.used = materials.value.usage.limit
     }
   } finally {
-    isGenerating.value = false
+    if (generation.isCurrent(signal)) {
+      isGenerating.value = false
+    }
   }
 }
 
