@@ -18,6 +18,11 @@ elasticsearch==8.17.1
 
 # 수집 DAG 공통
 requests==2.32.3
+
+# 기업 뉴스 수집 DAG: Kafka news.raw 발행 · RSS 수집
+confluent-kafka==2.8.0
+# constraints에 없는 패키지라 버전을 직접 고정한다.
+feedparser==6.0.11
 PyYAML==6.0.2
 python-dotenv==1.0.1
 regex==2024.11.6

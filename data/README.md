@@ -23,6 +23,7 @@
 | `rss_yna_industry` | 연합뉴스 산업 RSS | 최신 기사 120건 중 관심 기업이 언급된 기사 |
 
 - 기본 수집 주기: `COLLECT_INTERVAL_SECONDS` (기본 600초). `python main.py --interval N`으로 덮어쓸 수 있다.
+- Airflow로 돌릴 때는 `news_collect` DAG가 10분마다 수집해 HDFS `/raw/news`에 원본을 남기고 Kafka `news.raw`로 보낸다 ([기업 뉴스 수집 DAG](#기업-뉴스-수집-dag-airflow--hdfs--kafka)).
 - 여러 기업 검색에 같은 기사가 걸리면 URL 기준으로 1건으로 합치고, 매칭 기업은 모두 연결한다.
 
 ### RSS 수집원
@@ -61,6 +62,7 @@ data/
 ├── airflow/                     # 8회차
 │   ├── Dockerfile               # Airflow 2.10.5 + Java 17 + JDBC + fonts-nanum
 │   ├── requirements.txt
+│   ├── dags/news_collect_dag.py # 기업 뉴스 수집 → HDFS /raw/news · Kafka news.raw (10분마다)
 │   └── dags/news_stat_daily.py  # check_input → aggregate_and_save → report
 ├── spark/jobs/                  # 8회차
 │   ├── news_daily.py            # JDBC로 하루치 읽기 → 집계 → news_stat_daily 교체
@@ -654,6 +656,47 @@ Flink 최초 Job 제출은 전용 checkpoint volume의 소유권 문제로 실�
 | F705 통합 검증·유사 기사 | 충족: 격리 Kafka/Flink/PostgreSQL, checkpoint 준비, 정상·no-GMS 전환, backfill, 동일 모델 cosine top-5를 확인했다. |
 
 최종 상태: no-GMS override 없이 Compose를 적용했고 Job `88b88fcae0d310c7bcefddcdbb74002f`는 `RUNNING`, 완료 checkpoint 1개 이상이다. 검증용 서비스는 그대로 두었다.
+
+## 기업 뉴스 수집 DAG (Airflow → HDFS · Kafka)
+
+`news_collect` DAG가 주기적으로 기사를 한 번 수집해, 같은 메시지를 두 곳에 쓴다. DB 저장은 Kafka를 읽는 Flink Job이 맡는다.
+
+```txt
+Airflow news_collect (10분마다)
+  └─ producer.news_batch.run_news_batch()
+       ├─ Kafka 연결 · news.raw 토픽 확인   (없으면 수집 전에 실패)
+       ├─ collector.collect()               수집원마다 한 번 (네이버 뉴스 · RSS)
+       ├─ HDFS /raw/news/dt=YYYY-MM-DD/news_HHMMSS.jsonl   원본 (한 줄에 news.raw 메시지 하나)
+       └─ Kafka news.raw                     → Flink Job → PostgreSQL
+```
+
+| 항목 | 위치 · 값 |
+| --- | --- |
+| DAG | `airflow/dags/news_collect_dag.py` (`news_collect`, 태스크 `collect_news`) |
+| 실제 처리 | `producer/news_batch.py` (`python -m producer.news_batch`로 단독 실행 가능) |
+| 주기 | `NEWS_COLLECT_SCHEDULE` (기본 `*/10 * * * *`, `none`이면 수동 실행만) |
+| HDFS 경로 | `RAW_NEWS_ROOT` (기본 `/raw/news`) 아래 날짜 폴더, 파일 이름은 실행 구간 끝 시각 (한국 시간) |
+| Kafka | `NEWS_BATCH_KAFKA_BOOTSTRAP` (기본 `kafka:29092`), 토픽 `KAFKA_TOPIC_NEWS` (기본 `news.raw`) |
+| 네이버 키 | `.env`의 `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET` (없으면 RSS만 수집) |
+
+- 수집원 일부만 실패하면 나머지는 저장 · 전송하고, 결과(XCom)에 수집원별 건수와 오류를 남긴다.
+- 모든 수집원 실패, HDFS 저장 실패, Kafka 연결 · 전송 실패는 태스크 실패로 끝나고 2분 뒤 최대 2번 재시도한다. 재시도는 같은 HDFS 파일을 덮어쓴다.
+- 운영 서버의 `news-collector`(루트 compose `news` 프로필, DB 직접 저장)와 같은 네이버 키로 함께 켜면 네이버 호출량이 두 배가 된다.
+
+**실행 순서.** 위 [실행 순서](#실행-순서)의 1~4단계(.env · 네트워크 · Airflow 시작)에 더해 HDFS와 Kafka를 띄운다.
+
+```bash
+docker compose -f docker-compose-hdfs.yml up -d
+docker compose -f docker-compose-kafka.yml up -d kafka
+docker compose -f docker-compose-kafka.yml run --rm kafka-init    # news.raw · news.dlq 토픽 생성
+docker compose -f docker-compose-batch.yml up -d --build          # Airflow 이미지에 confluent-kafka · feedparser 추가됨
+
+B="docker compose -f docker-compose-batch.yml exec airflow-scheduler"
+$B airflow dags unpause news_collect                 # 10분마다 실행
+$B airflow dags trigger news_collect                 # 바로 한 번
+$B airflow dags list-runs -d news_collect            # state가 success인지 확인
+docker compose -f docker-compose-hdfs.yml exec namenode hdfs dfs -ls -R /raw/news
+```
 
 ## 8회차 일별 뉴스 배치 (Airflow + Spark)
 
