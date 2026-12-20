@@ -2,10 +2,14 @@ import { describe, expect, it } from 'vitest'
 
 import {
   buildPayload,
+  buildSavePayload,
   charCountText,
   defaultJobTitle,
   defaultSelection,
+  editedCharCount,
+  editsFromDraft,
   evidenceText,
+  formFromDraft,
   fullAnswerText,
   generateFailureMessage,
   hasChosenMyMaterials,
@@ -18,6 +22,7 @@ import {
   parseCharLimit,
   questionErrors,
   remainingCount,
+  saveError,
   sectionRows,
 } from '@/utils/coverLetters'
 
@@ -274,6 +279,118 @@ describe('jobErrors', () => {
       title: '지원 직무는 50자까지 넣을 수 있어요.',
       description: '직무 설명은 2000자까지 넣을 수 있어요.',
     })
+  })
+})
+
+const savedDraft = {
+  id: 7,
+  title: '네이버 자소서',
+  jobPosting: { id: 99, title: '지워진 공고', deadlineAt: null },
+  materials: {
+    wikiSectionIds: [1, 3, 404],
+    skillSlugs: ['django', 'rust'],
+    companyWikiSectionIds: [10],
+    postingSkills: false,
+    jobTitle: '백엔드 개발',
+    jobDescription: 'API 개발',
+  },
+  questions: [
+    { id: 1, question: '지원 동기', charLimit: 500, title: '소제목', answer: '답변입니다.' },
+    { id: 2, question: '협업 경험', charLimit: null, title: '', answer: '둘째 답변' },
+  ],
+}
+
+describe('formFromDraft', () => {
+  const withoutPostings = { ...materials, jobPostings: [] }
+
+  it('저장한 문항 · 직무 · 재료로 채우고 지금 고를 수 없는 것은 뺀다', () => {
+    const form = formFromDraft(savedDraft, withoutPostings)
+
+    expect(form.questions).toEqual([
+      { question: '지원 동기', charLimit: '500' },
+      { question: '협업 경험', charLimit: '' },
+    ])
+    expect(form.job).toEqual({ title: '백엔드 개발', description: 'API 개발' })
+    expect(form.jobPostingId).toBeNull()
+    expect(form.selection.wikiSectionIds).toEqual([1, 3])
+    expect(form.selection.skillSlugs).toEqual(['django'])
+    expect(form.selection.postingSkills).toBe(false)
+  })
+
+  it('지금도 스크랩한 공고면 공고를 고른다', () => {
+    const withPosting = { ...materials, jobPostings: [{ id: 99, title: '공고', skills: [] }] }
+
+    expect(formFromDraft(savedDraft, withPosting).jobPostingId).toBe(99)
+  })
+
+  it('예전 초안에 재료 값이 없어도 빈 값으로 채운다', () => {
+    const form = formFromDraft({ ...savedDraft, materials: {}, jobPosting: null }, withoutPostings)
+
+    expect(form.job).toEqual({ title: '', description: '' })
+    expect(form.selection.wikiSectionIds).toEqual([])
+    expect(form.selection.postingSkills).toBe(true)
+  })
+})
+
+describe('buildSavePayload', () => {
+  it('바뀐 것이 없으면 null', () => {
+    expect(buildSavePayload(savedDraft, editsFromDraft(savedDraft))).toBeNull()
+  })
+
+  it('바뀐 제목과 문항 필드만 담는다', () => {
+    const edits = editsFromDraft(savedDraft)
+    edits.title = ' 최종본 '
+    edits.questions[1].answer = '고친 답변입니다.  '
+    edits.questions[2].title = '새 소제목'
+
+    expect(buildSavePayload(savedDraft, edits)).toEqual({
+      title: '최종본',
+      questions: [
+        { id: 1, answer: '고친 답변입니다.' },
+        { id: 2, title: '새 소제목' },
+      ],
+    })
+  })
+
+  it('저장된 답변 끝에 공백이 있어도 그대로면 바뀐 것으로 보지 않는다', () => {
+    const spaced = {
+      ...savedDraft,
+      questions: [{ ...savedDraft.questions[0], answer: '답변입니다. ' }],
+    }
+
+    expect(buildSavePayload(spaced, editsFromDraft(spaced))).toBeNull()
+  })
+
+  it('앞뒤 공백만 바뀌면 바뀐 것으로 보지 않는다', () => {
+    const edits = editsFromDraft(savedDraft)
+    edits.questions[1].answer = '  답변입니다.\n'
+
+    expect(buildSavePayload(savedDraft, edits)).toBeNull()
+  })
+})
+
+describe('saveError', () => {
+  it('제목이 비었거나 길이를 넘으면 알려 준다', () => {
+    const edits = editsFromDraft(savedDraft)
+    expect(saveError(edits)).toBe('')
+
+    edits.title = '  '
+    expect(saveError(edits)).toContain('제목')
+
+    edits.title = '제목'
+    edits.questions[1].title = '가'.repeat(31)
+    expect(saveError(edits)).toContain('소제목')
+
+    edits.questions[1].title = ''
+    edits.questions[1].answer = '가'.repeat(5001)
+    expect(saveError(edits)).toContain('답변')
+  })
+})
+
+describe('editedCharCount', () => {
+  it('소제목 줄까지 합쳐 센다', () => {
+    expect(editedCharCount({ title: ' 소제목 ', answer: '답변 ' })).toBe('[소제목]\n답변'.length)
+    expect(editedCharCount({ title: '', answer: '답변' })).toBe(2)
   })
 })
 
