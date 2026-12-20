@@ -38,6 +38,7 @@ INSTALLED_APPS = [
     "apps.companies",
     "apps.notifications",
     "apps.main",
+    "apps.llm",
 ]
 
 MIDDLEWARE = [
@@ -82,6 +83,14 @@ DATABASES = {
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 REDIS_URL = env("REDIS_URL", default="redis://localhost:6379/0")
+
+# LLM (SSAFY GMS, OpenAI 호환). 키가 없으면 AI 기능은 502 LLM_UNAVAILABLE
+GMS_API_KEY = env("GMS_API_KEY", default="")
+# 빈 값으로 남겨 둔 .env 줄도 기본값을 쓰게 or로 받는다
+GMS_BASE_URL = env("GMS_BASE_URL", default="") or "https://gms.ssafy.io/gmsapi/api.openai.com/v1"
+GMS_CHAT_MODEL = env("GMS_CHAT_MODEL", default="") or "gpt-6-luna"
+# nginx가 API 응답을 60초까지 기다리므로 그보다 짧게
+GMS_TIMEOUT = int(env("GMS_TIMEOUT", default="") or 50)
 
 CHANNEL_LAYERS = {
     "default": {
