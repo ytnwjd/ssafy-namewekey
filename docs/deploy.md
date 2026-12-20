@@ -193,8 +193,8 @@ cd ~/wekey && bash scripts/deploy.sh
 | 서비스 | 하는 일 |
 | --- | --- |
 | `news-db` | 뉴스 DB. 서비스 DB와 따로 있고, 처음 뜰 때 `data/postgres/init.sql`로 테이블을 만든다 (볼륨 `newsdata`) |
-| `news-collector` | `data/main.py`. 네이버 API · RSS를 모아 뉴스 DB에 저장한다. `NEWS_COLLECT_INTERVAL_SECONDS`(기본 600초)마다 반복 |
-| `news-sync` | backend 이미지로 `sync_company_news`를 돌려 최근 30일 기사를 서비스 DB(`company_news`)로 복사한다. `NEWS_SYNC_INTERVAL_SECONDS`(기본 600초)마다 반복, 실패해도 다음 주기에 다시 한다 |
+| `news-collector` | `data/main.py`. 뉴스 DB `company` 테이블의 기업마다 네이버 API를 검색하고 RSS도 모아 뉴스 DB에 저장한다. `NEWS_COLLECT_INTERVAL_SECONDS`(기본 600초)마다 반복 |
+| `news-sync` | backend 이미지로 `sync_company_news`를 돌린다. 숨기지 않은 서비스 기업을 뉴스 DB `company`에 넣고(사용자가 추가한 기업 포함), 최근 30일 기사를 서비스 DB(`company_news`)로 복사한다. `NEWS_SYNC_INTERVAL_SECONDS`(기본 600초)마다 반복, 실패해도 다음 주기에 다시 한다 |
 
 처음 켤 때 서버 `.env`에 넣을 값 (`.env.example` 참고):
 
@@ -213,7 +213,7 @@ docker compose logs --tail=5 news-sync          # "최근 30일 기사 N건 → 
 ```
 
 - 뉴스 DB는 배포 전 백업 대상이 아니다. 지워져도 다음 수집부터 다시 쌓인다.
-- 기업 매칭은 `data/config/companies.yaml` 기준이다. 사용자가 추가한 기업은 아직 뉴스가 잡히지 않는다.
+- 사용자가 기업을 추가하면 다음 `news-sync` 때 뉴스 DB에 들어가고, 그다음 수집부터 기사가 잡힌다 (최대 20분쯤). 기업이 늘면 네이버 API 호출도 늘어난다 (기업 수 × 하루 144회).
 - 이 경로는 Flink를 거치지 않아 기사 분류(`category`)가 모두 '기타'로 들어간다.
 
 ## 자주 쓰는 명령
