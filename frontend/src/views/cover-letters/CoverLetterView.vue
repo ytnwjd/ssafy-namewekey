@@ -44,6 +44,7 @@ import {
   generateFailureMessage,
   hasChosenMyMaterials,
   hasMyMaterials,
+  latestRequest,
   MAX_ANSWER_CHARS,
   MAX_CHAR_LIMIT,
   MAX_DRAFT_TITLE_CHARS,
@@ -82,6 +83,8 @@ let isJobTitleEdited = false
 
 const isGenerating = ref(false)
 const generateError = ref('')
+// 생성 요청. 다른 기업으로 옮기면 취소해서 이전 기업의 결과가 새 화면에 섞이지 않게 한다
+const generation = latestRequest()
 // 지금 보고 있는 초안과, 고치는 중인 값 { title, questions: { [id]: { title, answer } } }
 const draft = ref(null)
 const edits = ref(null)
@@ -231,6 +234,8 @@ async function refreshDrafts() {
 watch(
   companyId,
   (id) => {
+    generation.cancel()
+    isGenerating.value = false
     materials.value = null
     draft.value = null
     edits.value = null
@@ -251,6 +256,10 @@ watch(draftIdInRoute, (id) => {
     return
   }
 
+  // 생성 중에 다른 초안을 고르면 그 생성 결과가 고른 초안을 덮지 않게 끊는다
+  generation.cancel()
+  isGenerating.value = false
+
   if (id) {
     openDraft(id)
   } else {
@@ -268,7 +277,10 @@ function confirmLeave() {
 onBeforeRouteLeave(confirmLeave)
 onBeforeRouteUpdate((to, from) => (to.query.draft === from.query.draft ? true : confirmLeave()))
 
-onBeforeUnmount(() => controller?.abort())
+onBeforeUnmount(() => {
+  controller?.abort()
+  generation.cancel()
+})
 
 watch(jobPostingId, () => {
   if (materials.value && !isJobTitleEdited) {
@@ -306,16 +318,25 @@ async function generate() {
     return
   }
 
+  const signal = generation.start()
   isGenerating.value = true
   generateError.value = ''
 
   try {
-    const data = await generateCoverLetter(payload)
+    const data = await generateCoverLetter(payload, { signal })
+    if (!generation.isCurrent(signal)) {
+      return
+    }
+
     showDraft(data)
     materials.value.usage.used += 1
     router.replace({ query: { draft: data.id } })
     refreshDrafts()
   } catch (failure) {
+    if (!generation.isCurrent(signal)) {
+      return
+    }
+
     generateError.value = generateFailureMessage(failure)
 
     // 한도에 닿았으면 남은 횟수를 0으로 맞춘다
@@ -323,7 +344,9 @@ async function generate() {
       materials.value.usage.used = materials.value.usage.limit
     }
   } finally {
-    isGenerating.value = false
+    if (generation.isCurrent(signal)) {
+      isGenerating.value = false
+    }
   }
 }
 

@@ -280,3 +280,27 @@ export function saveError(edits) {
 export function editedCharCount(edit) {
   return fullAnswerText({ title: edit.title.trim(), answer: edit.answer.trim() }).length
 }
+
+/**
+ * 가장 최근에 시작한 요청 하나만 화면에 반영하게 한다.
+ * start()는 이전 요청을 취소하고 새 signal을 준다. 다른 기업으로 옮기면 cancel()을 부른다.
+ * 응답 · 실패 · finally에서 isCurrent(signal)이 false면 아무것도 바꾸지 않는다.
+ */
+export function latestRequest() {
+  let current = null
+
+  return {
+    start() {
+      current?.abort()
+      current = new AbortController()
+      return current.signal
+    },
+    cancel() {
+      current?.abort()
+      current = null
+    },
+    isCurrent(signal) {
+      return current?.signal === signal && !signal.aborted
+    },
+  }
+}

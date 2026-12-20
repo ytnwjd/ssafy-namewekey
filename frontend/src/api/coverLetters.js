@@ -9,8 +9,8 @@ export function fetchCoverLetterMaterials(companyId, { signal } = {}) {
  * AI 자소서 초안 생성. 수십 초 걸릴 수 있다.
  * 하루 한도를 넘으면 429 COVER_LETTER_LIMIT, AI가 답하지 못하면 502 LLM_UNAVAILABLE
  */
-export function generateCoverLetter(payload) {
-  return client.post('/cover-letters/drafts/', payload)
+export function generateCoverLetter(payload, { signal } = {}) {
+  return client.post('/cover-letters/drafts/', payload, { signal })
 }
 
 /** 내 자소서 초안 목록(최근 수정순)과 기업별 개수. companyId가 없으면 모든 기업. */
