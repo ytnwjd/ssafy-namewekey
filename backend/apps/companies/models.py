@@ -64,6 +64,8 @@ class CompanyNews(models.Model):
     """기업 기사. 뉴스 DB(data/postgres)에서 sync_company_news가 복사해 온다.
 
     같은 기사가 여러 기업에 걸리면 기업마다 한 줄씩 둔다.
+    기사는 원문 주소로 가린다. 뉴스 DB를 다시 만들면 기사 id가 처음부터 다시 매겨져
+    다른 기사가 같은 id를 받을 수 있어서, id는 참고용으로만 둔다.
     """
 
     company = models.ForeignKey(
@@ -82,9 +84,7 @@ class CompanyNews(models.Model):
         db_table = "company_news"
         verbose_name = verbose_name_plural = "기업 뉴스"
         constraints = [
-            models.UniqueConstraint(
-                fields=["company", "source_article_id"], name="uq_company_news_article"
-            )
+            models.UniqueConstraint(fields=["company", "url"], name="uq_company_news_url")
         ]
         indexes = [models.Index(fields=["company", "-published_at"], name="ix_company_news_recent")]
 

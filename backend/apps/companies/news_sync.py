@@ -3,7 +3,8 @@
 - 뉴스 DB의 company와 서비스 DB의 Company는 id가 다르므로 이름 · 별칭으로 짝을 짓는다.
   양쪽 모두 make_name_key(공백 제거 · 소문자)로 비교한다.
 - 한 키가 서비스 기업 둘 이상에 걸리면 어느 기업인지 알 수 없어 그 키는 쓰지 않는다.
-- 같은 기사(뉴스 DB id)는 기업마다 한 줄. 다시 돌리면 제목 · 요약 · 분류 등을 새 값으로 고친다.
+- 같은 기사(원문 주소)는 기업마다 한 줄. 다시 돌리면 제목 · 요약 · 분류 등을 새 값으로 고친다.
+  뉴스 DB 기사 id는 DB를 다시 만들면 처음부터 다시 매겨지므로 기준으로 쓰지 않고, 새 id로 고쳐 둔다.
 """
 
 import html
@@ -124,7 +125,7 @@ def sync_rows(rows, *, dry_run=False):
             continue
 
         # 한 기사가 이름 · 별칭이 다른 뉴스 DB 기업 둘에 걸려 같은 서비스 기업이 될 수 있다
-        news[(company_id, row.article_id)] = CompanyNews(
+        news[(company_id, row.url)] = CompanyNews(
             company_id=company_id,
             source_article_id=row.article_id,
             url=row.url,
@@ -148,9 +149,9 @@ def sync_rows(rows, *, dry_run=False):
                 news.values(),
                 batch_size=500,
                 update_conflicts=True,
-                unique_fields=["company", "source_article_id"],
+                unique_fields=["company", "url"],
                 update_fields=[
-                    "url",
+                    "source_article_id",
                     "title",
                     "summary",
                     "publisher",

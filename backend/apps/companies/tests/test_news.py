@@ -132,6 +132,22 @@ def test_sync_updates_existing_rows_without_duplicates(naver):
     assert (news.title, news.category) == ("고친 제목", "채용")
 
 
+def test_sync_after_news_db_rebuild_keeps_old_article_when_id_is_reused(naver):
+    sync_rows([row(1, "네이버", title="예전 기사")])
+    # 뉴스 DB를 다시 만들어 다른 기사가 1번을 받았다
+    sync_rows([row(1, "네이버", title="새 기사", url="https://news.example.com/new")])
+
+    assert set(CompanyNews.objects.values_list("title", flat=True)) == {"예전 기사", "새 기사"}
+
+
+def test_sync_after_news_db_rebuild_updates_same_article_with_new_id(naver):
+    sync_rows([row(1, "네이버", url="https://news.example.com/same")])
+    # 같은 기사가 다시 수집돼 새 id를 받았다
+    sync_rows([row(7, "네이버", url="https://news.example.com/same")])
+
+    assert list(CompanyNews.objects.values_list("source_article_id", flat=True)) == [7]
+
+
 def test_sync_keeps_one_row_when_two_news_companies_map_to_the_same_company(naver):
     result = sync_rows([row(1, "네이버"), row(1, "NAVER")])
 
