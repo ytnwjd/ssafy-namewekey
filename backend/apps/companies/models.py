@@ -58,3 +58,35 @@ class Company(TimeStampedModel):
             kwargs["update_fields"] = {*update_fields, "name_key"}
 
         super().save(*args, **kwargs)
+
+
+class CompanyNews(models.Model):
+    """기업 기사. 뉴스 DB(data/postgres)에서 sync_company_news가 복사해 온다.
+
+    같은 기사가 여러 기업에 걸리면 기업마다 한 줄씩 둔다.
+    """
+
+    company = models.ForeignKey(
+        Company, verbose_name="기업", on_delete=models.CASCADE, related_name="news"
+    )
+    source_article_id = models.IntegerField("뉴스 DB 기사 id")
+    url = models.TextField("원문 주소")
+    title = models.TextField("제목")
+    summary = models.TextField("요약", default="", blank=True)
+    publisher = models.CharField("언론사", max_length=100, default="", blank=True)
+    category = models.CharField("분류", max_length=30, default="기타")
+    published_at = models.DateTimeField("발행 시각")
+    synced_at = models.DateTimeField("복사한 시각", auto_now=True)
+
+    class Meta:
+        db_table = "company_news"
+        verbose_name = verbose_name_plural = "기업 뉴스"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["company", "source_article_id"], name="uq_company_news_article"
+            )
+        ]
+        indexes = [models.Index(fields=["company", "-published_at"], name="ix_company_news_recent")]
+
+    def __str__(self):
+        return self.title

@@ -82,6 +82,16 @@ DATABASES = {
 }
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
+# 뉴스 DB(data/postgres). sync_company_news가 기사를 서비스 DB(company_news)로 복사할 때만 쓴다.
+# 비워 두면 명령이 바로 멈추고, 서비스는 이미 복사한 기사만 보여 준다
+NEWS_POSTGRES = {
+    "host": env("NEWS_POSTGRES_HOST", default=""),
+    "port": env("NEWS_POSTGRES_PORT", default="5432"),
+    "dbname": env("NEWS_POSTGRES_DB", default=""),
+    "user": env("NEWS_POSTGRES_USER", default=""),
+    "password": env("NEWS_POSTGRES_PASSWORD", default=""),
+}
+
 REDIS_URL = env("REDIS_URL", default="redis://localhost:6379/0")
 
 # LLM (SSAFY GMS, OpenAI 호환). 키가 없으면 AI 기능은 502 LLM_UNAVAILABLE
