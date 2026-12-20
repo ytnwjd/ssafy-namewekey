@@ -5,22 +5,31 @@
 - 초안 생성: POST /cover-letters/drafts/
   지원 직무(직무명 필수, 업무 설명 선택)와 고른 재료로 문항마다 답변을 쓰고
   바로 저장한다. 1인 하루 COVER_LETTER_DAILY_LIMIT번 (실패는 안 셈)
+- 초안 목록: GET /cover-letters/drafts/?company_id= (본인 초안, 최근 수정순 + 기업별 개수)
+- 초안 상세 · 저장 · 삭제: GET · PATCH · DELETE /cover-letters/drafts/{id}/
+  본인 초안만. 남의 초안은 404. 저장은 제목과 문항별 소제목 · 답변만 고친다
 """
 
 from django.db import transaction
+from django.db.models import Count, Prefetch
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
+from rest_framework.exceptions import NotFound
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.common.exceptions import BusinessError
+from apps.common.permissions import MAX_BIGINT
 from apps.cover_letters import materials as m
 from apps.cover_letters import prompts
 from apps.cover_letters.models import CoverLetterDraft, CoverLetterQuestion
 from apps.cover_letters.serializers import (
     DraftCreateSerializer,
+    DraftListParamsSerializer,
     DraftSerializer,
+    DraftSummarySerializer,
+    DraftUpdateSerializer,
     MaterialsParamsSerializer,
 )
 from apps.jobs.models import JobPosting
@@ -115,7 +124,54 @@ def in_page_order(picked, ordered):
 
 
 class DraftListView(APIView):
-    """AI 자소서 초안 생성."""
+    """AI 자소서 초안 목록 · 생성."""
+
+    @extend_schema(
+        parameters=[OpenApiParameter("company_id", int, required=False)],
+        responses={200: OpenApiTypes.OBJECT},
+        summary="내 자소서 초안 목록",
+        operation_id="cover_letters_drafts_list",
+    )
+    def get(self, request):
+        params = DraftListParamsSerializer(data=request.query_params)
+        params.is_valid(raise_exception=True)
+        mine = CoverLetterDraft.objects.filter(user=request.user)
+
+        drafts = (
+            mine.select_related("company", "job_posting")
+            .prefetch_related(
+                Prefetch(
+                    "questions",
+                    queryset=CoverLetterQuestion.objects.only(
+                        "id", "draft_id", "sort_order", "answer"
+                    ),
+                )
+            )
+            .order_by("-updated_at", "-id")
+        )
+        company_id = params.validated_data.get("company_id")
+        if company_id:
+            drafts = drafts.filter(company_id=company_id)
+
+        # 기업 필터 칩: 필터와 상관없이 내 초안 전체 기준
+        counts = (
+            mine.values("company_id", "company__name")
+            .annotate(count=Count("id"))
+            .order_by("company__name", "company_id")
+        )
+        return Response(
+            {
+                "items": DraftSummarySerializer(drafts, many=True).data,
+                "company_counts": [
+                    {
+                        "company_id": row["company_id"],
+                        "name": row["company__name"],
+                        "count": row["count"],
+                    }
+                    for row in counts
+                ],
+            }
+        )
 
     @extend_schema(
         request=DraftCreateSerializer,
@@ -287,6 +343,80 @@ class DraftListView(APIView):
             raise
 
         return Response(DraftSerializer(draft).data, status=201)
+
+
+def my_draft(user, pk, *, lock=False):
+    """본인 초안. 없거나 남의 초안이면 404."""
+    if pk > MAX_BIGINT:
+        raise NotFound()
+    drafts = CoverLetterDraft.objects.select_related("company", "job_posting")
+    if lock:
+        drafts = drafts.select_for_update(of=("self",))
+    draft = drafts.filter(pk=pk, user=user).first()
+    if draft is None:
+        raise NotFound()
+    return draft
+
+
+class DraftDetailView(APIView):
+    """AI 자소서 초안 상세 · 저장 · 삭제. 본인 초안만."""
+
+    @extend_schema(responses={200: DraftSerializer}, summary="자소서 초안 상세")
+    def get(self, request, pk):
+        return Response(DraftSerializer(my_draft(request.user, pk)).data)
+
+    @extend_schema(
+        request=DraftUpdateSerializer,
+        responses={200: DraftSerializer},
+        summary="자소서 초안 저장",
+    )
+    def patch(self, request, pk):
+        """제목과 문항별 소제목 · 답변을 고친다. 바뀐 문항은 is_edited = true."""
+        serializer = DraftUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        with transaction.atomic():
+            draft = my_draft(request.user, pk, lock=True)
+            by_id = {question.id: question for question in draft.questions.all()}
+            changes = data.get("questions", [])
+            unknown = [item["id"] for item in changes if item["id"] not in by_id]
+            if unknown:
+                raise BusinessError(
+                    "VALIDATION_ERROR",
+                    "이 초안에 없는 문항이 있어요. 화면을 새로 고친 뒤 다시 저장해 주세요.",
+                    400,
+                    {"questions": ["이 초안에 없는 문항이 있어요."]},
+                )
+
+            for item in changes:
+                question = by_id[item["id"]]
+                fields = [
+                    field
+                    for field in ("title", "answer")
+                    # 앞뒤 공백만 다른 값은 고친 것으로 보지 않는다
+                    if field in item and item[field] != getattr(question, field).strip()
+                ]
+                if not fields:
+                    continue
+                for field in fields:
+                    setattr(question, field, item[field])
+                question.is_edited = True
+                question.save(update_fields=[*fields, "is_edited", "updated_at"])
+
+            if "title" in data:
+                draft.title = data["title"]
+            # 문항만 고쳐도 목록의 최근 수정순에 반영되게 초안도 저장한다
+            draft.save(update_fields=["title", "updated_at"])
+
+        return Response(DraftSerializer(draft).data)
+
+    @extend_schema(responses={200: None}, summary="자소서 초안 삭제")
+    def delete(self, request, pk):
+        with transaction.atomic():
+            my_draft(request.user, pk, lock=True).delete()
+        # 공통 renderer가 모든 응답에 본문을 붙인다 (204 대신 200 + data null)
+        return Response(None)
 
 
 def raise_unavailable():

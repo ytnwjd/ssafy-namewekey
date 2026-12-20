@@ -13,6 +13,10 @@ MAX_CHAR_LIMIT = 3000
 MAX_MATERIAL_IDS = 100
 MAX_JOB_TITLE_CHARS = 50
 MAX_JOB_DESCRIPTION_CHARS = 2000
+MAX_DRAFT_TITLE_CHARS = 100
+# 직접 고친 답변 상한. 글자 수 제한을 넘겨도 저장은 되게 넉넉히 (화면에서 초과를 알려 준다)
+MAX_ANSWER_CHARS = 5000
+PREVIEW_CHARS = 80
 
 
 class MaterialsParamsSerializer(serializers.Serializer):
@@ -100,6 +104,13 @@ class DraftCreateSerializer(serializers.Serializer):
         return attrs
 
 
+def posting_payload(posting):
+    """초안의 지원 공고. 공고가 지워졌거나 고르지 않았으면 None."""
+    if posting is None:
+        return None
+    return {"id": posting.id, "title": posting.title, "deadline_at": posting.deadline_at}
+
+
 class QuestionSerializer(serializers.ModelSerializer):
     """초안의 문항과 답변."""
 
@@ -149,11 +160,84 @@ class DraftSerializer(serializers.ModelSerializer):
         return {"id": draft.company_id, "name": draft.company.name}
 
     def get_job_posting(self, draft) -> dict | None:
-        posting = draft.job_posting
-        if posting is None:
-            return None
-        return {"id": posting.id, "title": posting.title, "deadline_at": posting.deadline_at}
+        return posting_payload(draft.job_posting)
 
     def get_questions(self, draft) -> list:
         questions = draft.questions.order_by("sort_order", "id")
         return QuestionSerializer(questions, many=True).data
+
+
+class DraftListParamsSerializer(serializers.Serializer):
+    """초안 목록 쿼리. company_id가 없으면 모든 기업."""
+
+    company_id = serializers.IntegerField(
+        min_value=1, max_value=MAX_BIGINT, required=False, allow_null=True
+    )
+
+
+class DraftSummarySerializer(serializers.ModelSerializer):
+    """초안 목록의 한 줄. 본문은 상세에서."""
+
+    company = serializers.SerializerMethodField()
+    job_posting = serializers.SerializerMethodField()
+    question_count = serializers.SerializerMethodField()
+    preview = serializers.SerializerMethodField()
+
+    class Meta:
+        model = CoverLetterDraft
+        fields = [
+            "id",
+            "title",
+            "company",
+            "job_posting",
+            "question_count",
+            "preview",
+            "updated_at",
+        ]
+
+    def get_company(self, draft) -> dict:
+        return {"id": draft.company_id, "name": draft.company.name}
+
+    def get_job_posting(self, draft) -> dict | None:
+        return posting_payload(draft.job_posting)
+
+    def get_question_count(self, draft) -> int:
+        return len(draft.questions.all())
+
+    def get_preview(self, draft) -> str:
+        """첫 문항 답변 앞부분."""
+        questions = sorted(draft.questions.all(), key=lambda q: (q.sort_order, q.id))
+        answer = " ".join(questions[0].answer.split()) if questions else ""
+        return answer if len(answer) <= PREVIEW_CHARS else answer[:PREVIEW_CHARS].rstrip() + "…"
+
+
+class QuestionUpdateSerializer(serializers.Serializer):
+    """직접 고친 문항 하나. 문항 · 글자 수 제한은 바꾸지 않는다."""
+
+    id = serializers.IntegerField(min_value=1, max_value=MAX_BIGINT)
+    title = serializers.CharField(
+        max_length=prompts.TITLE_MAX, required=False, allow_blank=True, trim_whitespace=True
+    )
+    answer = serializers.CharField(
+        max_length=MAX_ANSWER_CHARS, required=False, allow_blank=True, trim_whitespace=False
+    )
+
+
+class DraftUpdateSerializer(serializers.Serializer):
+    """초안 저장: 제목, 문항별 소제목 · 답변."""
+
+    title = serializers.CharField(
+        max_length=MAX_DRAFT_TITLE_CHARS,
+        required=False,
+        error_messages={"blank": "제목을 입력해 주세요."},
+    )
+    questions = QuestionUpdateSerializer(many=True, required=False, max_length=MAX_QUESTIONS)
+
+    def validate_questions(self, questions):
+        ids = [item["id"] for item in questions]
+        if len(ids) != len(set(ids)):
+            raise serializers.ValidationError("같은 문항이 두 번 들어 있어요.")
+        for item in questions:
+            if "answer" in item:
+                item["answer"] = item["answer"].strip()
+        return questions
