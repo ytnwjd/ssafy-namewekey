@@ -56,3 +56,7 @@ export function updateMySkill(slug, level) {
 export function deleteMySkill(slug) {
   return client.delete(`/users/me/skills/${encodeURIComponent(slug)}/`)
 }
+
+export function fetchRecommendedRoles({ signal } = {}) {
+  return client.get('/users/me/recommended-roles/', { signal })
+}

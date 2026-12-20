@@ -569,3 +569,18 @@ def test_company_contract_does_not_change_list(api, postings):
     assert row["company_name"] == posting.company_name_raw
     assert "company" not in row
     assert "company_name_raw" not in row
+
+
+def test_refresh_matches_is_scoped_and_repeatable(users, postings):
+    from django.core.management import call_command
+
+    scores = JobMatchScore.objects.filter(user=users["a"])
+    args = {"user_id": users["a"].pk}
+    call_command("refresh_job_matches", **args)
+    assert not scores.filter(job_posting=postings["H"]).exists()
+    for _ in range(2):
+        call_command("refresh_job_matches", save=True, **args)
+        assert scores.get(job_posting=postings["H"]).score == 0
+        assert scores.get(job_posting=postings["D"]).score == 100
+        assert scores.get(job_posting=postings["G"]).score == 95
+        assert JobMatchScore.objects.get(user=users["b"], job_posting=postings["H"]).score == 99

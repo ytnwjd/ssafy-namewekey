@@ -20,7 +20,7 @@ const jobs = computed(() => (data.value?.results ?? []).slice(0, JOB_LIMIT))
 <template>
   <BaseCard as="section" title="나에게 맞는 공고" title-tag="h2">
     <template #actions>
-      <RouterLink :to="{ name: 'jobs' }" class="more">채용 더 보기</RouterLink>
+      <RouterLink :to="{ name: 'jobs', query: { tab: 'recommended' } }" class="more">추천 공고 더 보기</RouterLink>
     </template>
 
     <WidgetState
@@ -32,10 +32,10 @@ const jobs = computed(() => (data.value?.results ?? []).slice(0, JOB_LIMIT))
     >
       <ul class="jobs">
         <li v-for="job in jobs" :key="job.id">
-          <RouterLink :to="{ name: 'job-detail', params: { id: String(job.id) } }">
+          <RouterLink :to="{ name: 'job-detail', params: { id: String(job.id) }, query: { tab: 'recommended' } }">
             <span class="top">
               <span class="company">{{ job.companyName }}</span>
-              <span v-if="hasMatchScore(job)" class="score">매칭 {{ job.matchScore }}%</span>
+              <span v-if="hasMatchScore(job)" class="score">매칭 {{ job.matchScore }}점</span>
             </span>
             <span class="title">{{ job.title }}</span>
             <span class="meta">{{ job.location || '지역 미정' }} · {{ deadlineLabel(job) }}</span>

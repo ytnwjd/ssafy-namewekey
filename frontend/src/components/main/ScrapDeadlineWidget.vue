@@ -19,6 +19,11 @@ const jobs = computed(() => data.value ?? [])
 
 <template>
   <BaseCard as="section" title="스크랩 마감 임박" title-tag="h2">
+    <template #actions>
+      <RouterLink :to="{ name: 'jobs', query: { tab: 'scraps' } }" class="more">
+        내 스크랩 보기
+      </RouterLink>
+    </template>
     <WidgetState
       :is-loading="isLoading"
       :error="error"
@@ -28,7 +33,7 @@ const jobs = computed(() => data.value ?? [])
     >
       <ul class="list">
         <li v-for="job in jobs" :key="job.id">
-          <RouterLink :to="{ name: 'job-detail', params: { id: String(job.id) } }">
+          <RouterLink :to="{ name: 'job-detail', params: { id: String(job.id) }, query: { tab: 'scraps' } }">
             <span class="badge" :class="{ 'is-urgent': job.daysLeft <= URGENT_DAYS }">
               {{ dDayLabel(job.daysLeft) }}
             </span>
@@ -44,6 +49,11 @@ const jobs = computed(() => data.value ?? [])
 </template>
 
 <style scoped>
+.more {
+  color: var(--color-text-sub);
+  font-size: 12px;
+}
+
 .list {
   display: flex;
   flex-direction: column;

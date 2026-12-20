@@ -1,5 +1,7 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { jobTab } from '@/utils/jobs'
 import Button from 'primevue/button'
 import Select from 'primevue/select'
 import Paginator from 'primevue/paginator'
@@ -93,7 +95,17 @@ async function handleSaveMemo(jobId, memo) {
   }
 }
 
+const route = useRoute()
+const router = useRouter()
+
+function selectTab(tab) {
+  router.replace({ query: { ...route.query, tab: tab === 'all' ? undefined : tab } })
+}
+
+watch(() => route.query.tab, (tab) => changeTab(jobTab(tab)))
+
 onMounted(() => {
+  activeTab.value = jobTab(route.query.tab)
   loadJobs()
   loadJobRoles()
 })
@@ -106,7 +118,7 @@ onMounted(() => {
       <p>나의 기술과 관심 직무에 맞는 채용 공고를 찾아보세요.</p>
     </header>
 
-    <JobTabs :model-value="activeTab" @update:model-value="changeTab" />
+    <JobTabs :model-value="activeTab" @update:model-value="selectTab" />
 
     <JobFilters
       v-if="activeTab !== 'scraps'"
@@ -157,6 +169,7 @@ onMounted(() => {
           v-for="job in items"
           :key="job.id"
           :job="job"
+          :tab="activeTab"
           :is-submitting="isSubmitting"
           @toggle-scrap="handleToggleScrap"
         >
