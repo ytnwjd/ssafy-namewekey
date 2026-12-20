@@ -1,0 +1,162 @@
+"""뉴스 수집 한 번 (Airflow news_collect DAG가 부른다): 수집 -> HDFS 원본 -> Kafka(news.raw).
+
+- 수집원마다 collector.collect()를 한 번만 부르고, 같은 메시지를 두 곳에 쓴다.
+  - HDFS: {RAW_NEWS_ROOT}/dt=YYYY-MM-DD/news_HHMMSS.jsonl (날짜 · 시각은 실행 기준 시각, 한국 시간)
+    한 줄에 news.raw 메시지 하나 (docs/stream-contract.md). 같은 실행을 다시 돌리면 같은 파일을 덮어쓴다.
+  - Kafka: news.raw. DB 저장은 Flink Job(consumer/)이 맡는다.
+- Kafka 연결을 먼저 확인한다. 브로커가 없으면 수집(네이버 호출)도 하지 않고 실패한다.
+- 실패로 보는 것 (Airflow가 재시도): Kafka 연결 실패, 모든 수집원 실패, HDFS 저장 실패, 전송 실패.
+  수집원 일부만 실패하면 나머지는 저장 · 전송하고 결과에 오류를 남긴다.
+
+사용 예 (data/ 에서, HDFS · Kafka가 떠 있을 때):
+  python -m producer.news_batch
+"""
+
+import json
+import logging
+import os
+import sys
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+from collector.collect import collect
+from common.config import load_settings
+from common.message import MessageSchemaError
+from common.sources import supported_sources
+from producer.kafka_client import NewsProducer
+from producer.serializer import serialize
+
+logger = logging.getLogger("producer.news_batch")
+
+KST = ZoneInfo("Asia/Seoul")
+DEFAULT_RAW_NEWS_ROOT = "/raw/news"
+
+Writer = Callable[[str, str], object]
+
+
+@dataclass
+class SourceBatchResult:
+    source: str
+    collected: int = 0  # collect()가 돌려준 기사 수 (정제 · 중복 제거 후)
+    invalid: int = 0  # 메시지 계약을 어겨 뺀 건수
+    errors: list[str] = field(default_factory=list)
+
+
+@dataclass
+class NewsBatchResult:
+    run_at: str
+    hdfs_path: str | None = None  # 보낼 기사가 없으면 None
+    messages: int = 0
+    sent: int = 0
+    delivered: int = 0
+    failed: int = 0
+    sources: list[SourceBatchResult] = field(default_factory=list)
+
+
+def raw_news_path(run_at: datetime, root: str | None = None) -> str:
+    """실행 시각(한국 시간 기준)으로 HDFS 원본 파일 경로를 만든다."""
+    root = (root or os.getenv("RAW_NEWS_ROOT") or DEFAULT_RAW_NEWS_ROOT).rstrip("/")
+    local = run_at.astimezone(KST)
+    return f"{root}/dt={local:%Y-%m-%d}/news_{local:%H%M%S}.jsonl"
+
+
+def collect_messages(sources: tuple[str, ...]) -> tuple[list[tuple[bytes, bytes]], list[SourceBatchResult]]:
+    """수집원마다 수집해 news.raw 메시지 (key, value)로 바꾼다. 수집원 하나가 실패해도 계속한다."""
+    messages: list[tuple[bytes, bytes]] = []
+    results: list[SourceBatchResult] = []
+    for source in sources:
+        result = SourceBatchResult(source)
+        results.append(result)
+        try:
+            articles, stats = collect(source)
+        except Exception as exc:  # 설정 파일 누락 등 수집원 전체 실패
+            logger.exception("collect failed: source=%s", source)
+            result.errors.append(f"collect failed: {exc}")
+            continue
+
+        result.errors.extend(stats.errors)
+        result.collected = len(articles)
+        for article in articles:
+            try:
+                messages.append(serialize(article))
+            except MessageSchemaError as exc:
+                result.invalid += 1
+                logger.warning("skip article breaking message contract: url=%s (%s)", article.url, exc)
+        logger.info(
+            "[%s] collected=%d invalid=%d errors=%d",
+            source,
+            result.collected,
+            result.invalid,
+            len(result.errors),
+        )
+    return messages, results
+
+
+def run_news_batch(
+    run_at: datetime | None = None,
+    *,
+    sources: tuple[str, ...] | None = None,
+    producer: NewsProducer | None = None,
+    write: Writer | None = None,
+) -> NewsBatchResult:
+    """한 번 수집해 HDFS에 원본을 남기고 Kafka로 보낸다. 실패하면 RuntimeError 계열을 던진다."""
+    run_at = run_at or datetime.now(timezone.utc)
+    settings = load_settings()
+    sources = sources or supported_sources()
+
+    if producer is None:
+        producer = NewsProducer(settings.kafka_bootstrap_servers, settings.kafka_topic_news)
+    producer.ensure_topic()  # 브로커가 없으면 수집 전에 실패 (KafkaUnavailableError)
+
+    if write is None:
+        from storage import hdfs  # 테스트 · dry 실행에서는 불러오지 않는다
+
+        write = hdfs.write_file
+
+    result = NewsBatchResult(run_at=run_at.isoformat())
+    messages, result.sources = collect_messages(sources)
+    result.messages = len(messages)
+
+    if all(r.errors and not r.collected for r in result.sources):
+        raise RuntimeError(f"every source failed: {[asdict(r) for r in result.sources]}")
+
+    if not messages:
+        logger.info("no articles to store or send")
+        return result
+
+    path = raw_news_path(run_at)
+    lines = "".join(value.decode("utf-8") + "\n" for _, value in messages)
+    write(path, lines)
+    result.hdfs_path = path
+    logger.info("stored %d raw articles: %s", len(messages), path)
+
+    before = producer.stats.snapshot()
+    for key, value in messages:
+        producer.send(key, value)
+    producer.flush()
+    delta = producer.stats.since(before)
+    result.sent, result.delivered, result.failed = delta.sent, delta.delivered, delta.failed
+    logger.info(
+        "sent to %s: sent=%d delivered=%d failed=%d",
+        producer.topic,
+        result.sent,
+        result.delivered,
+        result.failed,
+    )
+
+    if result.failed:
+        raise RuntimeError(f"{result.failed} message(s) failed to reach Kafka (raw kept at {path})")
+    return result
+
+
+def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+    result = run_news_batch()
+    print(json.dumps(asdict(result), ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
