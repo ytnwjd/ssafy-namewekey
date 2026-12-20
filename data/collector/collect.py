@@ -2,7 +2,9 @@
 
 collect(source_name) -> tuple[list[Article], CollectStats]
   1. 원본 데이터 fetch
-     - naver_news: config/companies.yaml의 기업마다 검색
+     - naver_news: 관심 기업마다 검색
+       관심 기업 = config/companies.yaml (기본). COMPANY_SOURCE=db면 뉴스 DB company 테이블
+       (사용자가 서비스에서 추가한 기업 포함). DB를 못 읽거나 비어 있으면 yaml로 돌아간다
      - rss_*: config/rss_feeds.yaml의 해당 피드를 한 번 받음
   2. clean.py로 정제 (strip_html, normalize_url, parse_datetime)
   3. clean.validate로 검증, 실패 항목은 skipped로 집계하고 계속 진행
@@ -27,6 +29,7 @@ collect(source_name) -> tuple[list[Article], CollectStats]
 import argparse
 import json
 import logging
+import os
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -34,7 +37,11 @@ from pathlib import Path
 import requests
 
 from collector import clean
-from collector.company_matcher import load_companies, match_companies
+from collector.company_matcher import (
+    load_companies,
+    load_companies_from_db,
+    match_companies,
+)
 from collector.sources import naver_news, rss
 from common.config import load_settings
 from common.logging_setup import setup_logging
@@ -43,6 +50,20 @@ from common.sources import NAVER_NEWS, load_rss_feeds, supported_sources
 from consumer.enrich import enrich, is_excluded
 
 logger = logging.getLogger(__name__)
+
+
+def load_target_companies() -> list[dict]:
+    """검색 · 매칭할 관심 기업 목록. COMPANY_SOURCE=db면 뉴스 DB, 아니면 config/companies.yaml."""
+    if os.getenv("COMPANY_SOURCE", "yaml").strip().lower() == "db":
+        try:
+            companies = load_companies_from_db()
+        except Exception:
+            logger.exception("could not load companies from news DB, falling back to companies.yaml")
+        else:
+            if companies:
+                return companies
+            logger.warning("news DB company table is empty, falling back to companies.yaml")
+    return load_companies()
 
 
 def collect(source_name: str) -> tuple[list[Article], CollectStats]:
@@ -55,7 +76,7 @@ def collect(source_name: str) -> tuple[list[Article], CollectStats]:
     if source_name not in sources:
         raise ValueError(f"unknown source: {source_name!r} (supported: {sources})")
 
-    companies = load_companies()
+    companies = load_target_companies()
     started_at = datetime.now(timezone.utc)
     errors: list[str] = []
 
