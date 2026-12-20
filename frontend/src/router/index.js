@@ -108,6 +108,12 @@ const router = createRouter({
       component: () => import('@/views/companies/CompanyDetailView.vue'),
       meta: { title: '기업 위키' },
     },
+    {
+      path: '/companies/:id(\\d+)/cover-letter',
+      name: 'company-cover-letter',
+      component: () => import('@/views/cover-letters/CoverLetterView.vue'),
+      meta: { title: 'AI 자소서' },
+    },
 
     // 로그인 · 가입 (로그인 전) · 승인 대기 (승인 전)
     {
