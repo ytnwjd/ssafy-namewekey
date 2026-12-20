@@ -1,0 +1,348 @@
+"""합성 채용공고를 격리 PostgreSQL에 적재한다."""
+
+import argparse
+import json
+import os
+import sys
+
+from datetime import date, datetime, time
+from zoneinfo import ZoneInfo
+
+
+KST = ZoneInfo("Asia/Seoul")
+
+
+INSERT_JOB = """
+INSERT INTO job_posting (
+    source,
+    source_id,
+    url,
+    company_name_raw,
+    title,
+    description,
+    keywords,
+    source_job_codes,
+    job_roles,
+    location,
+    career_type,
+    career_min,
+    career_max,
+    employment_type,
+    education,
+    salary_text,
+    posted_at,
+    deadline_at,
+    is_always_open,
+    created_at,
+    updated_at
+)
+VALUES (
+    %(source)s,
+    %(source_id)s,
+    %(url)s,
+    %(company_name_raw)s,
+    %(title)s,
+    %(description)s,
+    %(keywords)s,
+    %(source_job_codes)s,
+    ARRAY[]::text[],
+    %(location)s,
+    %(career_type)s,
+    %(career_min)s,
+    %(career_max)s,
+    %(employment_type)s,
+    %(education)s,
+    %(salary_text)s,
+    %(posted_at)s,
+    %(deadline_at)s,
+    %(is_always_open)s,
+    NOW(),
+    NOW()
+)
+ON CONFLICT (source, source_id) DO NOTHING
+RETURNING id
+"""
+
+
+INSERT_SKILL = """
+INSERT INTO job_posting_skill (
+    job_posting_id,
+    skill_id,
+    is_required
+)
+VALUES (%s, %s, %s)
+ON CONFLICT (job_posting_id, skill_id) DO NOTHING
+"""
+
+
+def parse_args():
+    parser = argparse.ArgumentParser()
+
+    parser.add_argument(
+        "--mode",
+        choices=["export", "load"],
+        required=True,
+    )
+
+    parser.add_argument("--input")
+
+    return parser.parse_args()
+
+
+def parse_array(value):
+    if not value:
+        return []
+
+    if isinstance(value, list):
+        return value
+
+    try:
+        parsed = json.loads(value)
+
+        if isinstance(parsed, list):
+            return [str(item) for item in parsed]
+
+    except (ValueError, TypeError):
+        pass
+
+    return [
+        item.strip()
+        for item in value.split(",")
+        if item.strip()
+    ]
+
+
+def parse_datetime(value, end=False):
+    if not value:
+        return None
+
+    if len(value) == 10:
+        day = date.fromisoformat(value)
+
+        return datetime.combine(
+            day,
+            time.max if end else time.min,
+            tzinfo=KST,
+        )
+
+    result = datetime.fromisoformat(
+        value.replace("Z", "+00:00")
+    )
+
+    if result.tzinfo is None:
+        result = result.replace(tzinfo=KST)
+
+    return result
+
+
+# 1. HDFS Parquet 읽기
+def export_jobs(input_path):
+    from pyspark.sql import SparkSession
+
+    spark = (
+        SparkSession.builder
+        .appName("wekey-synthetic-db-export")
+        .getOrCreate()
+    )
+
+    spark.sparkContext.setLogLevel("WARN")
+
+    try:
+        jobs = spark.read.parquet(input_path)
+
+        count = 0
+
+        for row in jobs.toLocalIterator():
+            record = row.asDict(recursive=True)
+
+            if record["source"] != "synthetic":
+                raise ValueError("Unexpected source")
+
+            if record.get("dataset_purpose") != "demo":
+                raise ValueError("Unexpected dataset purpose")
+
+            print(
+                "JOB_RECORD=" + json.dumps(
+                    record,
+                    ensure_ascii=False,
+                )
+            )
+
+            count += 1
+
+        print(f"EXPORT_COMPLETE={count}")
+
+    finally:
+        spark.stop()
+
+
+# 2. DB 입력값 구성
+def build_params(record):
+    payload = record["payload"]
+
+    return {
+        "source": record["source"],
+        "source_id": record["source_id"],
+        "url": payload["url"],
+        "company_name_raw": payload["company_name_raw"],
+        "title": payload["title"],
+        "description": payload["raw_text"],
+        "keywords": parse_array(payload["keywords"]),
+        "source_job_codes": parse_array(
+            payload["source_job_codes"]
+        ),
+        "location": payload["location"],
+        "career_type": record["career_type"],
+        "career_min": record["career_min"],
+        "career_max": record["career_max"],
+        "employment_type": payload["employment_type"],
+        "education": payload["education"],
+        "salary_text": payload["salary_text"],
+        "posted_at": parse_datetime(record["posted_at"]),
+        "deadline_at": parse_datetime(
+            record["deadline_at"],
+            end=True,
+        ),
+        "is_always_open": record["is_always_open"],
+    }
+
+
+# 3. PostgreSQL 적재
+def load_jobs():
+    import psycopg
+
+    records = []
+    expected = None
+
+    for line in sys.stdin:
+        if line.startswith("JOB_RECORD="):
+            records.append(
+                json.loads(line.split("=", 1)[1])
+            )
+
+        elif line.startswith("EXPORT_COMPLETE="):
+            expected = int(line.split("=", 1)[1])
+
+    if not records or expected != len(records):
+        raise RuntimeError("Incomplete Spark export")
+
+    keys = {
+        (row["source"], row["source_id"])
+        for row in records
+    }
+
+    if len(keys) != len(records):
+        raise RuntimeError("Duplicate input jobs")
+
+    inserted = 0
+    relations = 0
+    skipped = 0
+    existing = 0
+
+    with psycopg.connect(
+        host="127.0.0.1",
+        port=5432,
+        dbname="wekey_jobs_demo",
+        user="wekey_jobs",
+        password=os.environ["POSTGRES_PASSWORD"],
+        connect_timeout=10,
+    ) as conn:
+
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT current_database(), current_user"
+            )
+
+            if cur.fetchone() != (
+                "wekey_jobs_demo",
+                "wekey_jobs",
+            ):
+                raise RuntimeError("Unexpected database")
+
+            cur.execute("SELECT slug, id FROM skill")
+
+            skills = dict(cur.fetchall())
+
+            if not skills:
+                raise RuntimeError("Empty skill dictionary")
+
+            print("INPUT_COUNT:", len(records))
+            print("SKILL_COUNT:", len(skills))
+
+            for record in records:
+                if (
+                    record["source"] != "synthetic"
+                    or record["dataset_purpose"] != "demo"
+                ):
+                    raise RuntimeError("Unexpected dataset")
+
+                if (
+                    not record.get("posted_at")
+                    or record.get("review_required")
+                ):
+                    skipped += 1
+                    continue
+
+                params = build_params(record)
+
+                cur.execute(INSERT_JOB, params)
+
+                result = cur.fetchone()
+
+                if result is None:
+                    existing += 1
+                    continue
+
+                job_id = result[0]
+                inserted += 1
+
+                required = set(
+                    record["required_skill_candidates"]
+                )
+
+                preferred = set(
+                    record["preferred_skill_candidates"]
+                ) - required
+
+                for slug in sorted(required | preferred):
+                    if slug not in skills:
+                        raise ValueError(
+                            f"Unknown skill: {slug}"
+                        )
+
+                    cur.execute(
+                        INSERT_SKILL,
+                        (
+                            job_id,
+                            skills[slug],
+                            slug in required,
+                        ),
+                    )
+
+                    relations += cur.rowcount
+
+            if inserted + skipped + existing != len(records):
+                raise RuntimeError("Job count mismatch")
+
+    print("INSERTED_JOBS:", inserted)
+    print("INSERTED_SKILL_RELATIONS:", relations)
+    print("SKIPPED_JOBS:", skipped)
+    print("EXISTING_JOBS:", existing)
+    print("DATABASE_COMMIT_COMPLETE")
+
+
+def main():
+    args = parse_args()
+
+    if args.mode == "export":
+        if not args.input:
+            raise ValueError("Missing input path")
+
+        export_jobs(args.input)
+
+    else:
+        load_jobs()
+
+
+if __name__ == "__main__":
+    main()
