@@ -4,11 +4,27 @@
   기업 위키 목록 · 기업 추가 전 중복 안내에서 같이 쓴다.
 - 추가: POST /companies/ (승인된 사용자 누구나, 바로 공개)
 - 상세: GET /companies/{id}/ (숨긴 기업은 루트만, 아니면 404)
+- 뉴스: GET /companies/{id}/news/?category= (뉴스 DB에서 복사해 둔 기사, 최신순)
 """
 
-from django.db.models import BooleanField, Case, DateTimeField, F, IntegerField, Q, When
+from datetime import timedelta
+
+from django.db.models import (
+    BooleanField,
+    Case,
+    Count,
+    DateTimeField,
+    F,
+    IntegerField,
+    OuterRef,
+    Q,
+    Subquery,
+    When,
+)
 from django.db.models.expressions import RawSQL
 from django.db.models.functions import Coalesce, Collate
+from django.utils import timezone
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework.exceptions import NotFound
 from rest_framework.response import Response
@@ -16,15 +32,45 @@ from rest_framework.views import APIView
 
 from apps.common.pagination import PageNumberPagination
 from apps.common.permissions import MAX_BIGINT, is_root
-from apps.companies.models import Company, make_name_key
+from apps.companies.models import Company, CompanyNews, make_name_key
 from apps.companies.serializers import (
     CompanyCreateSerializer,
     CompanyDetailSerializer,
     CompanyListParamsSerializer,
     CompanyListSerializer,
+    CompanyNewsParamsSerializer,
+    CompanyNewsSerializer,
 )
 from apps.companies.services import create_company
 from apps.wiki.services import create_company_wiki
+
+# 목록의 "최근 기사 수"는 최근 며칠 동안 발행된 기사로 센다
+RECENT_NEWS_DAYS = 7
+
+
+def recent_news_count():
+    """기업별 최근 RECENT_NEWS_DAYS일 기사 수 (없으면 0)."""
+    since = timezone.now() - timedelta(days=RECENT_NEWS_DAYS)
+    counts = (
+        CompanyNews.objects.filter(company=OuterRef("pk"), published_at__gte=since)
+        .order_by()
+        .values("company")
+        .annotate(count=Count("id"))
+        .values("count")
+    )
+    return Coalesce(Subquery(counts, output_field=IntegerField()), 0)
+
+
+def visible_company(request, pk):
+    """보여 줄 수 있는 기업. 없거나 숨긴 기업이면(루트 제외) 404."""
+    if pk > MAX_BIGINT:
+        raise NotFound()
+
+    company = Company.objects.filter(pk=pk).first()
+    if company is None or (company.is_hidden and not is_root(request.user)):
+        raise NotFound()
+
+    return company
 
 
 def escape_like(value):
@@ -71,6 +117,7 @@ class CompanyListCreateView(APIView):
                 default=None,
                 output_field=DateTimeField(),
             ),
+            recent_news_count=recent_news_count(),
         )
 
         if params.get("q"):
@@ -109,13 +156,47 @@ class CompanyDetailView(APIView):
 
         위키가 아직 없으면(수집기로 들어온 기업 등) 처음 열 때 만든다.
         """
-        if pk > MAX_BIGINT:
-            raise NotFound()
-
-        company = Company.objects.filter(pk=pk).first()
-        if company is None or (company.is_hidden and not is_root(request.user)):
-            raise NotFound()
-
+        company = visible_company(request, pk)
         create_company_wiki(company)
         company = Company.objects.select_related("wiki_document").get(pk=company.pk)
         return Response(CompanyDetailSerializer(company).data)
+
+
+@extend_schema(tags=["companies"])
+class CompanyNewsView(APIView):
+    """기업 뉴스. sync_company_news가 뉴스 DB에서 복사해 둔 기사를 보여 준다."""
+
+    @extend_schema(
+        parameters=[CompanyNewsParamsSerializer],
+        responses={200: OpenApiTypes.OBJECT},
+        summary="기업 뉴스 목록",
+    )
+    def get(self, request, pk):
+        """최신순 기사와 분류별 개수.
+
+        category_counts는 분류 필터와 상관없이 이 기업의 기사 전체로 센다 (많은 순, 같으면 이름순).
+        """
+        company = visible_company(request, pk)
+        params = CompanyNewsParamsSerializer(data=request.query_params)
+        params.is_valid(raise_exception=True)
+        category = params.validated_data.get("category", "").strip()
+
+        news = CompanyNews.objects.filter(company=company)
+        category_counts = [
+            {"category": row["category"], "count": row["count"]}
+            for row in news.order_by()
+            .values("category")
+            .annotate(count=Count("id"))
+            .order_by("-count", "category")
+        ]
+
+        if category:
+            news = news.filter(category=category)
+
+        paginator = PageNumberPagination()
+        page = paginator.paginate_queryset(
+            news.order_by("-published_at", "-id"), request, view=self
+        )
+        response = paginator.get_paginated_response(CompanyNewsSerializer(page, many=True).data)
+        response.data["category_counts"] = category_counts
+        return response
