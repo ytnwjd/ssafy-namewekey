@@ -29,7 +29,7 @@ PULL=1
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-# 이 스크립트가 만드는 파일(백업 · 기록 · lock)은 소유자만 읽고 쓴다 (폴더 700, 파일 600)
+# 이 스크립트가 만드는 파일(백업 · 기록 · lock)은 소유자만 읽고 쓴다 (폴더 700, 파일 600). git pull만 예외 (3/7 참고)
 umask 077
 
 fail() { printf '\n배포 중단 (%s): %s\n' "$stage" "$*" >&2; exit 1; }
@@ -173,7 +173,9 @@ if [[ $PULL -eq 1 ]]; then
   current="$(git rev-parse --abbrev-ref HEAD)"
   [[ "$current" == "$BRANCH" ]] || fail "지금 브랜치가 $current 입니다. git switch $BRANCH 후 다시 실행해 주세요."
   # --ff-only: 서버에서 실수로 만든 커밋이 있으면 병합하지 않고 멈춘다 (서버 코드는 항상 master와 같게)
-  git pull --ff-only origin "$BRANCH"
+  # 받은 코드는 이미지에 그대로 COPY되고 컨테이너는 root가 아닌 app 사용자로 돈다.
+  # 위의 umask 077이 적용되면 새 파일이 600이 되어 컨테이너가 못 읽으니, pull만 기본 권한(022)으로 실행한다
+  (umask 022 && git pull --ff-only origin "$BRANCH")
 else
   echo "--no-pull: 건너뜀"
 fi
