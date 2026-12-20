@@ -305,3 +305,45 @@ def test_partial_collect_errors_log_partial(env):
 
     status, fetched, valid, skipped, inserted, *_rest = last_log(env["source"])
     assert (status, fetched, valid, skipped, inserted) == ("partial", 3, 1, 1, 1)
+
+
+# ── 분류 · 키워드 ──────────────────────────────────────
+
+
+def category_row(url: str):
+    """(category, keywords)"""
+    return fetch_one("SELECT category, keywords FROM news_article WHERE url = %s", (url,))
+
+
+def test_save_fills_category_and_keywords_with_enrich_rules(env):
+    article = make_article(env, "category", title="신입 공채 일정 공개", summary="하반기 채용 규모 확대")
+
+    save([article], make_stats(env["source"]))
+
+    category, keywords = category_row(article.url)
+    assert category == "채용"
+    assert keywords[0] == env["company_a"]  # 기업명이 키워드 맨 앞
+    assert "공채" in keywords
+
+
+def test_unmatched_article_falls_back_to_default_category(env):
+    article = make_article(env, "default", title="오늘의 날씨", summary="맑음")
+
+    save([article], make_stats(env["source"]))
+
+    assert category_row(article.url)[0] == "기타"
+
+
+def test_same_content_with_stale_category_is_reclassified(env):
+    """분류 규칙이 바뀌었거나 예전 코드로 '기타'로 저장된 기사도 다음 수집에서 새 분류로 바뀐다."""
+    article = make_article(env, "stale", title="신입 공채 일정 공개")
+    save([article], make_stats(env["source"]))
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            "UPDATE news_article SET category = '기타', keywords = '{}' WHERE url = %s", (article.url,)
+        )
+
+    result = save([article], make_stats(env["source"]))
+
+    assert counts(result) == (0, 1, 0, 0)
+    assert category_row(article.url)[0] == "채용"

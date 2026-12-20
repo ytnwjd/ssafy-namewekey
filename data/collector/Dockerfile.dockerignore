@@ -5,4 +5,6 @@
 !collector/
 !storage/
 !config/
+!consumer/__init__.py
+!consumer/enrich.py
 **/__pycache__/

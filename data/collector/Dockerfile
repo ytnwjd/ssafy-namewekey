@@ -15,6 +15,8 @@ COPY main.py ./
 COPY common/ ./common/
 COPY collector/ ./collector/
 COPY storage/ ./storage/
+# 저장할 때 분류 · 키워드를 붙이는 규칙 기반 가공 (Flink 없이 쓰는 순수 함수만)
+COPY consumer/__init__.py consumer/enrich.py ./consumer/
 COPY config/ ./config/
 
 # root가 아닌 사용자로 실행한다. 파일 로그(logs/collector.log)를 쓸 폴더만 쓰기 권한을 준다
