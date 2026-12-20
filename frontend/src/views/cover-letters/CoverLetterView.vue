@@ -1,43 +1,68 @@
-<!-- AI 자소서. 문항을 넣고 재료(내 위키 · 보유 기술 · 기업 위키 · 지원 공고)를 골라 문항별 초안을 만든다. -->
+<!--
+  AI 자소서. 문항을 넣고 재료(내 위키 · 보유 기술 · 기업 위키 · 지원 공고)를 골라 문항별 초안을 만든다.
+  만든 초안은 바로 저장되고, ?draft={id}로 다시 열어 고친 뒤 저장 · 삭제할 수 있다.
+-->
 <script setup>
-import { ArrowLeft, Copy, Plus, Sparkles, Trash2 } from '@lucide/vue'
+import { ArrowLeft, Copy, FileText, Plus, Sparkles, Trash2 } from '@lucide/vue'
 import Button from 'primevue/button'
 import Checkbox from 'primevue/checkbox'
 import InputText from 'primevue/inputtext'
 import Select from 'primevue/select'
 import Textarea from 'primevue/textarea'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import {
+  onBeforeRouteLeave,
+  onBeforeRouteUpdate,
+  RouterLink,
+  useRoute,
+  useRouter,
+} from 'vue-router'
 
-import { fetchCoverLetterMaterials, generateCoverLetter } from '@/api/coverLetters'
+import {
+  deleteCoverLetterDraft,
+  fetchCoverLetterDraft,
+  fetchCoverLetterDrafts,
+  fetchCoverLetterMaterials,
+  generateCoverLetter,
+  saveCoverLetterDraft,
+} from '@/api/coverLetters'
 import BaseBadge from '@/components/common/BaseBadge.vue'
 import BaseCard from '@/components/common/BaseCard.vue'
 import BaseTag from '@/components/common/BaseTag.vue'
 import { useAuthStore } from '@/stores/auth'
 import {
   buildPayload,
+  buildSavePayload,
   charCountText,
   defaultJobTitle,
   defaultSelection,
+  editedCharCount,
+  editsFromDraft,
   evidenceText,
+  formFromDraft,
   fullAnswerText,
   generateFailureMessage,
   hasChosenMyMaterials,
   hasMyMaterials,
+  MAX_ANSWER_CHARS,
   MAX_CHAR_LIMIT,
+  MAX_DRAFT_TITLE_CHARS,
   MAX_JOB_DESCRIPTION_CHARS,
   MAX_JOB_TITLE_CHARS,
   MAX_QUESTIONS,
+  MAX_TITLE_CHARS,
   MIN_CHAR_LIMIT,
   newQuestion,
   remainingCount,
+  saveError,
   sectionRows,
 } from '@/utils/coverLetters'
-import { formatDate } from '@/utils/date'
+import { formatDate, formatRelative } from '@/utils/date'
 import { showPageError } from '@/utils/pageError'
 import { myWikiLocation } from '@/utils/wiki'
 
 const route = useRoute()
+const router = useRouter()
 const auth = useAuthStore()
 const myWiki = computed(() => myWikiLocation(auth.user))
 
@@ -57,11 +82,26 @@ let isJobTitleEdited = false
 
 const isGenerating = ref(false)
 const generateError = ref('')
+// 지금 보고 있는 초안과, 고치는 중인 값 { title, questions: { [id]: { title, answer } } }
 const draft = ref(null)
+const edits = ref(null)
+const isSaving = ref(false)
+const saveMessage = ref('')
+const saveErrorText = ref('')
+// 이 기업의 저장한 초안 목록
+const drafts = ref([])
+const draftError = ref('')
 // 복사한 답변 표시. 예: "12-full", "12-body"
 const copiedKey = ref(null)
 
 const companyId = computed(() => Number(route.params.id))
+const draftIdInRoute = computed(() => {
+  const id = Number(route.query.draft)
+  return Number.isInteger(id) && id > 0 ? id : null
+})
+const isDirty = computed(() =>
+  Boolean(draft.value && edits.value && buildSavePayload(draft.value, edits.value)),
+)
 const remaining = computed(() => (materials.value ? remainingCount(materials.value.usage) : 0))
 const wikiRows = computed(() => (materials.value ? sectionRows(materials.value.wikiSections) : []))
 const companyRows = computed(() =>
@@ -95,12 +135,17 @@ async function load(id) {
   loadError.value = null
 
   try {
-    const data = await fetchCoverLetterMaterials(id, { signal })
+    const [data, list] = await Promise.all([
+      fetchCoverLetterMaterials(id, { signal }),
+      fetchCoverLetterDrafts({ companyId: id }, { signal }),
+    ])
     materials.value = data
-    selection.value = defaultSelection(data)
-    jobPostingId.value = null
-    isJobTitleEdited = false
-    job.value = { title: defaultJobTitle(data, null), description: '' }
+    drafts.value = list.items
+    resetForm()
+
+    if (draftIdInRoute.value) {
+      await openDraft(draftIdInRoute.value, signal)
+    }
   } catch (failure) {
     if (signal.aborted) {
       return
@@ -119,11 +164,78 @@ async function load(id) {
   }
 }
 
+function resetForm() {
+  questions.value = [newQuestion()]
+  questionErrorList.value = []
+  selection.value = defaultSelection(materials.value)
+  jobPostingId.value = null
+  isJobTitleEdited = false
+  job.value = { title: defaultJobTitle(materials.value, null), description: '' }
+  jobErrorMap.value = {}
+}
+
+function showDraft(data) {
+  draft.value = data
+  edits.value = editsFromDraft(data)
+  saveMessage.value = ''
+  saveErrorText.value = ''
+}
+
+/** 저장한 초안을 열어 문항 · 직무 · 고른 재료 · 답변을 채운다. */
+async function openDraft(id, signal) {
+  draftError.value = ''
+
+  try {
+    const data = await fetchCoverLetterDraft(id, { signal })
+
+    // 다른 기업의 초안이면 그 기업 화면으로 옮겨서 연다
+    if (data.company.id !== companyId.value) {
+      router.replace({
+        name: 'company-cover-letter',
+        params: { id: data.company.id },
+        query: { draft: id },
+      })
+      return
+    }
+
+    const form = formFromDraft(data, materials.value)
+    questions.value = form.questions
+    questionErrorList.value = []
+    jobPostingId.value = form.jobPostingId
+    // 공고를 바꿔도 저장한 직무명을 덮어쓰지 않게
+    isJobTitleEdited = true
+    job.value = form.job
+    jobErrorMap.value = {}
+    selection.value = form.selection
+    showDraft(data)
+  } catch (failure) {
+    if (signal?.aborted) {
+      return
+    }
+
+    draft.value = null
+    edits.value = null
+    draftError.value =
+      failure.status === 404 ? '저장한 초안을 찾지 못했어요. 지워졌을 수 있어요.' : failure.message
+  }
+}
+
+async function refreshDrafts() {
+  try {
+    drafts.value = (await fetchCoverLetterDrafts({ companyId: companyId.value })).items
+  } catch {
+    // 목록은 다음에 화면을 열 때 다시 불러온다
+  }
+}
+
 watch(
   companyId,
   (id) => {
     materials.value = null
     draft.value = null
+    edits.value = null
+    drafts.value = []
+    draftError.value = ''
     generateError.value = ''
 
     if (id) {
@@ -132,6 +244,29 @@ watch(
   },
   { immediate: true },
 )
+
+// 같은 기업 안에서 ?draft만 바뀌면 (목록에서 고르기 · 뒤로 가기) 그 초안을 연다
+watch(draftIdInRoute, (id) => {
+  if (!materials.value || id === (draft.value?.id ?? null)) {
+    return
+  }
+
+  if (id) {
+    openDraft(id)
+  } else {
+    draft.value = null
+    edits.value = null
+    draftError.value = ''
+    resetForm()
+  }
+})
+
+function confirmLeave() {
+  return !isDirty.value || window.confirm('저장하지 않은 수정 내용이 있어요. 나갈까요?')
+}
+
+onBeforeRouteLeave(confirmLeave)
+onBeforeRouteUpdate((to, from) => (to.query.draft === from.query.draft ? true : confirmLeave()))
 
 onBeforeUnmount(() => controller?.abort())
 
@@ -175,8 +310,11 @@ async function generate() {
   generateError.value = ''
 
   try {
-    draft.value = await generateCoverLetter(payload)
+    const data = await generateCoverLetter(payload)
+    showDraft(data)
     materials.value.usage.used += 1
+    router.replace({ query: { draft: data.id } })
+    refreshDrafts()
   } catch (failure) {
     generateError.value = generateFailureMessage(failure)
 
@@ -189,10 +327,67 @@ async function generate() {
   }
 }
 
+async function save() {
+  const error = saveError(edits.value)
+  saveErrorText.value = error
+  saveMessage.value = ''
+
+  if (error) {
+    return
+  }
+
+  const body = buildSavePayload(draft.value, edits.value)
+
+  if (!body) {
+    saveMessage.value = '바뀐 내용이 없어요.'
+    return
+  }
+
+  isSaving.value = true
+
+  try {
+    showDraft(await saveCoverLetterDraft(draft.value.id, body))
+    saveMessage.value = '저장했어요.'
+    refreshDrafts()
+  } catch (failure) {
+    saveErrorText.value = failure.message || '저장하지 못했어요. 잠시 후 다시 시도해 주세요.'
+  } finally {
+    isSaving.value = false
+  }
+}
+
+async function removeDraft(item) {
+  if (!window.confirm(`'${item.title}' 초안을 지울까요? 지운 초안은 되돌릴 수 없어요.`)) {
+    return
+  }
+
+  try {
+    await deleteCoverLetterDraft(item.id)
+  } catch (failure) {
+    // 이미 지워졌으면 목록에서만 빼면 된다
+    if (failure.status !== 404) {
+      draftError.value = failure.message || '초안을 지우지 못했어요.'
+      return
+    }
+  }
+
+  drafts.value = drafts.value.filter((row) => row.id !== item.id)
+
+  if (draft.value?.id === item.id) {
+    draft.value = null
+    edits.value = null
+    router.replace({ query: {} })
+  }
+}
+
 async function copyAnswer(question, withTitle) {
   const key = `${question.id}-${withTitle ? 'full' : 'body'}`
+  const edit = edits.value.questions[question.id]
+  const answer = edit.answer.trim()
   try {
-    await navigator.clipboard.writeText(withTitle ? fullAnswerText(question) : question.answer)
+    await navigator.clipboard.writeText(
+      withTitle ? fullAnswerText({ title: edit.title.trim(), answer }) : answer,
+    )
     copiedKey.value = key
   } catch {
     copiedKey.value = null
@@ -228,6 +423,42 @@ async function copyAnswer(question, withTitle) {
           오늘 {{ remaining }}번 남음 ({{ materials.usage.limit }}번 중)
         </BaseBadge>
       </header>
+
+      <BaseCard v-if="drafts.length" as="section" title="저장한 초안" title-tag="h2">
+        <ul class="drafts">
+          <li
+            v-for="item in drafts"
+            :key="item.id"
+            class="draft-row"
+            :class="{ 'is-current': draft?.id === item.id }"
+          >
+            <RouterLink
+              :to="{ query: { draft: item.id } }"
+              class="draft-link"
+              :aria-current="draft?.id === item.id ? 'true' : undefined"
+            >
+              <span class="draft-title">
+                <FileText :size="14" aria-hidden="true" />
+                {{ item.title }}
+              </span>
+              <span class="hint">
+                문항 {{ item.questionCount }}개 · {{ formatRelative(item.updatedAt) }} 수정
+              </span>
+              <span v-if="item.preview" class="draft-preview">{{ item.preview }}</span>
+            </RouterLink>
+            <Button
+              text
+              severity="secondary"
+              size="small"
+              :aria-label="`${item.title} 초안 지우기`"
+              @click="removeDraft(item)"
+            >
+              <Trash2 :size="14" aria-hidden="true" />
+            </Button>
+          </li>
+        </ul>
+      </BaseCard>
+      <p v-if="draftError" class="error" role="alert">{{ draftError }}</p>
 
       <BaseCard as="section" title="1. 자소서 문항" title-tag="h2">
         <ol class="questions">
@@ -434,17 +665,49 @@ async function copyAnswer(question, withTitle) {
       </p>
       <p v-if="generateError" class="error status" role="alert">{{ generateError }}</p>
 
-      <BaseCard v-if="draft" as="section" title="초안" title-tag="h2" class="result">
-        <p class="hint">초안은 자동으로 저장돼요. 그대로 내지 말고 내 말투로 다듬어 주세요.</p>
+      <BaseCard v-if="draft && edits" as="section" title="초안" title-tag="h2" class="result">
+        <p class="hint">
+          초안은 만들 때 자동으로 저장돼요. 고친 내용은 아래 저장을 눌러야 남아요. 그대로 내지 말고
+          내 말투로 다듬어 주세요.
+        </p>
+        <div class="draft-name">
+          <label for="draft-title" class="label">초안 제목</label>
+          <InputText id="draft-title" v-model="edits.title" :maxlength="MAX_DRAFT_TITLE_CHARS" />
+        </div>
         <article v-for="(item, index) in draft.questions" :key="item.id" class="answer">
-          <h3 class="answer-question">{{ index + 1 }}. {{ item.question }}</h3>
-          <p v-if="item.title" class="answer-title">[{{ item.title }}]</p>
-          <p class="answer-text">{{ item.answer }}</p>
+          <h3 class="answer-question">
+            {{ index + 1 }}. {{ item.question }}
+            <BaseBadge v-if="item.isEdited" variant="neutral">직접 고침</BaseBadge>
+          </h3>
+          <label :for="`answer-title-${item.id}`" class="label">소제목</label>
+          <InputText
+            :id="`answer-title-${item.id}`"
+            v-model="edits.questions[item.id].title"
+            :maxlength="MAX_TITLE_CHARS"
+            placeholder="비우면 소제목 없이 내요"
+          />
+          <label :for="`answer-${item.id}`" class="label">답변</label>
+          <Textarea
+            :id="`answer-${item.id}`"
+            v-model="edits.questions[item.id].answer"
+            auto-resize
+            rows="8"
+            :maxlength="MAX_ANSWER_CHARS"
+            class="answer-input"
+          />
           <div class="answer-foot">
-            <span class="count">{{ charCountText(item.charCount, item.charLimit) }}</span>
+            <span
+              class="count"
+              :class="{
+                'is-over':
+                  item.charLimit && editedCharCount(edits.questions[item.id]) > item.charLimit,
+              }"
+            >
+              {{ charCountText(editedCharCount(edits.questions[item.id]), item.charLimit) }}
+            </span>
             <div class="copy-actions">
               <Button
-                v-if="item.title"
+                v-if="edits.questions[item.id].title.trim()"
                 text
                 size="small"
                 severity="secondary"
@@ -474,6 +737,12 @@ async function copyAnswer(question, withTitle) {
             />
           </div>
         </article>
+        <div class="save">
+          <p v-if="saveErrorText" class="error" role="alert">{{ saveErrorText }}</p>
+          <p v-else-if="saveMessage" class="hint" role="status">{{ saveMessage }}</p>
+          <p v-else-if="isDirty" class="hint">저장하지 않은 수정 내용이 있어요.</p>
+          <Button label="저장" :loading="isSaving" :disabled="isSaving" @click="save" />
+        </div>
       </BaseCard>
     </template>
   </div>
@@ -684,6 +953,10 @@ async function copyAnswer(question, withTitle) {
 }
 
 .answer-question {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   margin: 0;
   font-size: 15px;
 }
@@ -695,17 +968,81 @@ async function copyAnswer(question, withTitle) {
   margin-top: 12px;
 }
 
-.answer-title {
+.drafts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   margin: 0;
-  font-size: 14px;
-  font-weight: 700;
+  padding: 0;
+  list-style: none;
 }
 
-.answer-text {
-  margin: 0;
-  font-size: 14px;
+.draft-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-card);
+}
+
+.draft-row:hover,
+.draft-row.is-current {
+  background: var(--color-surface-green);
+}
+
+.draft-link {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+.draft-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.draft-preview {
+  overflow: hidden;
+  color: var(--color-text-sub);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.draft-name {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.answer-input {
+  width: 100%;
   line-height: 1.7;
-  white-space: pre-wrap;
+}
+
+.count.is-over {
+  color: var(--color-danger);
+  font-weight: 600;
+}
+
+.save {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.save p {
+  margin: 0;
 }
 
 .answer-foot {
