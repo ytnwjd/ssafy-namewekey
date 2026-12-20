@@ -51,6 +51,12 @@ async function load({ more = false } = {}) {
   } catch (failure) {
     if (!signal.aborted) {
       error.value = failure
+      // 분류를 바꾸다 실패하면 이전 분류 기사가 남지 않게 비운다. 더 보기 실패는 받은 기사를 둔다
+      if (!more) {
+        items.value = []
+        page.value = 1
+        hasNext.value = false
+      }
     }
   } finally {
     if (!signal.aborted) {
