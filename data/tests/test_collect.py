@@ -192,6 +192,18 @@ def test_rss_keeps_only_articles_mentioning_companies(rss_env):
     assert stats.errors == []
 
 
+def test_sports_articles_are_dropped_as_irrelevant(rss_env):
+    rss_env.return_value = [
+        _rss_entry("네이버 신규 서비스", "https://example.com/1"),
+        _rss_entry("네이버 후원 프로농구 경기, 삼성 5연승", "https://example.com/2"),  # 스포츠
+    ]
+
+    articles, stats = collect("rss_test")
+
+    assert [a.url for a in articles] == ["https://example.com/1"]
+    assert (stats.fetched, stats.valid, stats.skipped) == (2, 1, 0)
+
+
 def test_rss_fetch_failure_is_recorded(rss_env):
     rss_env.side_effect = requests.ConnectionError("down")
 
