@@ -11,6 +11,9 @@
   (겹치면 서로의 새 인덱스를 "남은 인덱스"로 알고 지울 수 있다).
 - 재색인이 DB를 읽은 뒤 저장된 글은 옛 인덱스에만 들어간다. 그래서 별칭을 옮긴 뒤
   시작 시각(조금 앞당김) 이후에 바뀐 행을 한 번 더 반영한다.
+- 재색인이 읽은 뒤 물리 삭제된 행은 삭제 시그널이 옛 인덱스에서만 지우고, DB에 없어
+  changed_since로도 찾을 수 없다. 그래서 새 인덱스에 넣은 pk 중 별칭을 옮긴 뒤 DB에 없는
+  것도 따라잡기 때 지운다.
 - 한 건 반영은 요청 스레드에서 돌므로 짧게 기다리고 재시도하지 않는다 (ES가 멈춰도 저장은 빠르게).
 - 같은 글을 거의 동시에 두 번 고치면 늦게 읽은 쪽이 먼저 반영돼 ES에 옛 내용이 남을 수 있다.
   ES 버전(external version)으로 막을 수 있지만 위키는 섹션 삭제 등으로 기준 시각이 애매해
@@ -106,12 +109,12 @@ def _rebuild(kind, client):
 
     new = f"{alias}-{timezone.now():%Y%m%d%H%M%S%f}"
     _create_index(client, kind, new)
-    count = 0
+    indexed = set()
     try:
         actions = []
         for row in indexable_rows(kind).iterator(chunk_size=BULK_CHUNK):
             actions += [{"index": {"_index": new, "_id": str(row.pk)}}, to_document(kind, row)]
-            count += 1
+            indexed.add(row.pk)
             if len(actions) >= BULK_CHUNK * 2:
                 _bulk(client, new, actions)
                 actions = []
@@ -131,10 +134,24 @@ def _rebuild(kind, client):
     for name in current:
         client.indices.delete(index=name)
 
-    # 채우는 동안 저장된 글은 옛 인덱스에만 들어갔으므로 새 인덱스에 다시 반영한다
-    for pk in sorted(SPECS[kind].changed_since(started - CATCH_UP_MARGIN)):
+    # 채우는 동안 저장 · 삭제된 행은 옛 인덱스에만 반영됐으므로 새 인덱스에 다시 반영한다.
+    # 별칭을 옮긴 뒤에 읽어야 이후 삭제는 시그널이 새 인덱스에서 지운다
+    changed = SPECS[kind].changed_since(started - CATCH_UP_MARGIN)
+    for pk in sorted(changed | _deleted_since_read(kind, indexed)):
         index_one(kind, pk)
-    return count
+    return len(indexed)
+
+
+def _deleted_since_read(kind, pks):
+    """재색인이 읽은 pk 중 지금 DB에 행이 없는 것 (재색인 중 물리 삭제)."""
+    model = indexable_rows(kind).model
+    ordered = sorted(pks)
+    existing = set()
+    # IN 목록이 너무 길어지지 않게 나눠서 확인한다
+    for start in range(0, len(ordered), BULK_CHUNK):
+        chunk = ordered[start : start + BULK_CHUNK]
+        existing |= set(model.objects.filter(pk__in=chunk).values_list("pk", flat=True))
+    return pks - existing
 
 
 def index_one(kind, pk):
