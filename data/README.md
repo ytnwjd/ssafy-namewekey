@@ -665,6 +665,7 @@ Flink 최초 Job 제출은 전용 checkpoint volume의 소유권 문제로 실�
 Airflow news_collect (10분마다)
   └─ producer.news_batch.run_news_batch()
        ├─ Kafka 연결 · news.raw 토픽 확인   (없으면 수집 전에 실패)
+       ├─ 같은 실행의 HDFS 원본이 이미 있으면 (재시도) 수집하지 않고 그 원본을 그대로 Kafka로 다시 보냄
        ├─ collector.collect()               수집원마다 한 번 (네이버 뉴스 · RSS)
        ├─ HDFS /raw/news/dt=YYYY-MM-DD/news_HHMMSS.jsonl   원본 (한 줄에 news.raw 메시지 하나)
        └─ Kafka news.raw                     → Flink Job → PostgreSQL
@@ -680,7 +681,9 @@ Airflow news_collect (10분마다)
 | 네이버 키 | `.env`의 `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET` (없으면 RSS만 수집) |
 
 - 수집원 일부만 실패하면 나머지는 저장 · 전송하고, 결과(XCom)에 수집원별 건수와 오류를 남긴다.
-- 모든 수집원 실패, HDFS 저장 실패, Kafka 연결 · 전송 실패는 태스크 실패로 끝나고 2분 뒤 최대 2번 재시도한다. 재시도는 같은 HDFS 파일을 덮어쓴다.
+- 모든 수집원 실패, HDFS 저장 실패, Kafka 연결 · 전송 실패는 태스크 실패로 끝나고 2분 뒤 최대 2번 재시도한다.
+- 재시도는 다시 수집하지 않는다. 같은 실행 시각의 HDFS 원본이 있으면 그 파일의 줄을 그대로 다시 보내므로, 한 실행에서 Kafka로 나간 메시지는 항상 HDFS 원본과 같다 (XCom `reused_raw: true`). 원본이 깨져 있으면 덮어쓰지 않고 실패한다.
+- 전송은 at-least-once다. 재시도하면 이미 전달된 메시지도 다시 보낸다. 메시지 key가 `article_id`이고 Flink Sink가 URL 기준 upsert · 기업 연결 `ON CONFLICT DO NOTHING`으로 저장해서 DB에 중복이 생기지 않는다 (위 "오류 처리 정책").
 - 운영 서버의 `news-collector`(루트 compose `news` 프로필, DB 직접 저장)와 같은 네이버 키로 함께 켜면 네이버 호출량이 두 배가 된다.
 
 **실행 순서.** 위 [실행 순서](#실행-순서)의 1~4단계(.env · 네트워크 · Airflow 시작)에 더해 HDFS와 Kafka를 띄운다.

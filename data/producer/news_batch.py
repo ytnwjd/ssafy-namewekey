@@ -2,8 +2,12 @@
 
 - 수집원마다 collector.collect()를 한 번만 부르고, 같은 메시지를 두 곳에 쓴다.
   - HDFS: {RAW_NEWS_ROOT}/dt=YYYY-MM-DD/news_HHMMSS.jsonl (날짜 · 시각은 실행 기준 시각, 한국 시간)
-    한 줄에 news.raw 메시지 하나 (docs/stream-contract.md). 같은 실행을 다시 돌리면 같은 파일을 덮어쓴다.
+    한 줄에 news.raw 메시지 하나 (docs/stream-contract.md).
   - Kafka: news.raw. DB 저장은 Flink Job(consumer/)이 맡는다.
+- 같은 실행을 다시 돌리면 (Airflow 재시도) 수집하지 않고, 이미 저장한 HDFS 원본을 읽어 그대로 다시 보낸다.
+  그래서 한 실행에서 Kafka로 나간 메시지는 항상 HDFS 원본과 같다.
+- 전송은 at-least-once다. 재시도하면 이미 전달된 메시지도 다시 보낸다.
+  key가 article_id이고 Flink Sink가 URL 기준 upsert · 기업 연결 ON CONFLICT DO NOTHING이라 DB에 중복이 생기지 않는다.
 - Kafka 연결을 먼저 확인한다. 브로커가 없으면 수집(네이버 호출)도 하지 않고 실패한다.
 - 실패로 보는 것 (Airflow가 재시도): Kafka 연결 실패, 모든 수집원 실패, HDFS 저장 실패, 전송 실패.
   수집원 일부만 실패하면 나머지는 저장 · 전송하고 결과에 오류를 남긴다.
@@ -23,7 +27,7 @@ from zoneinfo import ZoneInfo
 
 from collector.collect import collect
 from common.config import load_settings
-from common.message import MessageSchemaError
+from common.message import MessageError, MessageSchemaError, parse_message
 from common.sources import supported_sources
 from producer.kafka_client import NewsProducer
 from producer.serializer import serialize
@@ -34,6 +38,7 @@ KST = ZoneInfo("Asia/Seoul")
 DEFAULT_RAW_NEWS_ROOT = "/raw/news"
 
 Writer = Callable[[str, str], object]
+Reader = Callable[[str], str | None]  # 파일이 없으면 None
 
 
 @dataclass
@@ -48,6 +53,7 @@ class SourceBatchResult:
 class NewsBatchResult:
     run_at: str
     hdfs_path: str | None = None  # 보낼 기사가 없으면 None
+    reused_raw: bool = False  # 재시도라서 수집하지 않고 기존 HDFS 원본을 다시 보냈는지
     messages: int = 0
     sent: int = 0
     delivered: int = 0
@@ -94,14 +100,33 @@ def collect_messages(sources: tuple[str, ...]) -> tuple[list[tuple[bytes, bytes]
     return messages, results
 
 
+def messages_from_raw(content: str, path: str) -> list[tuple[bytes, bytes]]:
+    """저장해 둔 HDFS 원본을 news.raw 메시지 (key, value)로 되돌린다. value는 파일의 줄 그대로다."""
+    messages: list[tuple[bytes, bytes]] = []
+    for number, line in enumerate(content.splitlines(), start=1):
+        if not line:
+            continue
+        try:
+            article_id = parse_message(line)["article_id"]
+        except MessageError as exc:
+            # 원본이 깨졌으면 다시 수집해 덮어쓰지 않고 멈춘다 (이미 보낸 메시지와 달라질 수 있다)
+            raise RuntimeError(f"raw file has an invalid message at line {number}: {path} ({exc})") from exc
+        messages.append((article_id.encode("utf-8"), line.encode("utf-8")))
+    return messages
+
+
 def run_news_batch(
     run_at: datetime | None = None,
     *,
     sources: tuple[str, ...] | None = None,
     producer: NewsProducer | None = None,
     write: Writer | None = None,
+    read: Reader | None = None,
 ) -> NewsBatchResult:
-    """한 번 수집해 HDFS에 원본을 남기고 Kafka로 보낸다. 실패하면 RuntimeError 계열을 던진다."""
+    """한 번 수집해 HDFS에 원본을 남기고 Kafka로 보낸다. 실패하면 RuntimeError 계열을 던진다.
+
+    같은 실행 시각의 원본이 이미 있으면 (재시도) 수집하지 않고 그 원본을 그대로 다시 보낸다.
+    """
     run_at = run_at or datetime.now(timezone.utc)
     settings = load_settings()
     sources = sources or supported_sources()
@@ -110,27 +135,37 @@ def run_news_batch(
         producer = NewsProducer(settings.kafka_bootstrap_servers, settings.kafka_topic_news)
     producer.ensure_topic()  # 브로커가 없으면 수집 전에 실패 (KafkaUnavailableError)
 
-    if write is None:
+    if write is None or read is None:
         from storage import hdfs  # 테스트 · dry 실행에서는 불러오지 않는다
 
-        write = hdfs.write_file
+        write = write or hdfs.write_file
+        read = read or hdfs.read_file
 
     result = NewsBatchResult(run_at=run_at.isoformat())
-    messages, result.sources = collect_messages(sources)
-    result.messages = len(messages)
-
-    if all(r.errors and not r.collected for r in result.sources):
-        raise RuntimeError(f"every source failed: {[asdict(r) for r in result.sources]}")
-
-    if not messages:
-        logger.info("no articles to store or send")
-        return result
-
     path = raw_news_path(run_at)
-    lines = "".join(value.decode("utf-8") + "\n" for _, value in messages)
-    write(path, lines)
-    result.hdfs_path = path
-    logger.info("stored %d raw articles: %s", len(messages), path)
+    existing = read(path)
+
+    if existing is not None:
+        messages = messages_from_raw(existing, path)
+        result.reused_raw = True
+        result.hdfs_path = path
+        result.messages = len(messages)
+        logger.info("raw file already exists, resending it without collecting: %s (%d)", path, len(messages))
+    else:
+        messages, result.sources = collect_messages(sources)
+        result.messages = len(messages)
+
+        if all(r.errors and not r.collected for r in result.sources):
+            raise RuntimeError(f"every source failed: {[asdict(r) for r in result.sources]}")
+
+        if not messages:
+            logger.info("no articles to store or send")
+            return result
+
+        lines = "".join(value.decode("utf-8") + "\n" for _, value in messages)
+        write(path, lines)
+        result.hdfs_path = path
+        logger.info("stored %d raw articles: %s", len(messages), path)
 
     before = producer.stats.snapshot()
     for key, value in messages:

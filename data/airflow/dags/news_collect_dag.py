@@ -4,7 +4,8 @@
 DB 저장은 Kafka를 읽는 Flink Job이 맡는다.
 
 - 기본 10분마다 (NEWS_COLLECT_SCHEDULE로 바꿈, "none"이면 수동 실행만)
-- HDFS 파일 이름은 실행 구간 끝 시각이라, 재시도하면 같은 파일을 덮어쓴다
+- HDFS 파일 이름은 실행 구간 끝 시각이라, 재시도하면 다시 수집하지 않고 그 원본을 그대로 다시 보낸다
+  (전송은 at-least-once, 중복은 Flink Sink의 URL upsert가 흡수한다)
 - 운영 서버의 news-collector(DB 직접 저장)와 같은 네이버 키로 함께 켜면 호출량이 두 배가 된다
 """
 

@@ -77,3 +77,27 @@ def write_file(path, content):
         )
 
     return path
+
+
+def read_file(path):
+    """WebHDFS로 파일을 UTF-8 문자열로 읽는다. 파일이 없으면 None."""
+
+    # NameNode가 DataNode 주소로 307 리다이렉트하고, GET은 requests가 따라간다
+    response = requests.get(
+        f"{WEBHDFS_URL}/webhdfs/v1{path}",
+        params={
+            "op": "OPEN",
+            "user.name": HDFS_USER,
+        },
+        timeout=60,
+    )
+
+    if response.status_code == 404:
+        return None
+
+    if response.status_code != 200:
+        raise RuntimeError(
+            f"HDFS read failed: {response.status_code}"
+        )
+
+    return response.content.decode("utf-8")
