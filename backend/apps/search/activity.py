@@ -104,8 +104,16 @@ def _chat_rows(since):
 
 
 def _wiki_rows(since):
-    rows = WikiRevision.objects.filter(
-        is_hidden=False, document__deleted_at__isnull=True, document__is_hidden=False
+    # 검색 색인(wiki_body)과 같은 기준: 숨긴 문서 · 기업 · 섹션(상위 섹션을 숨기면 하위도)은 뺀다
+    rows = (
+        WikiRevision.objects.filter(
+            is_hidden=False,
+            document__deleted_at__isnull=True,
+            document__is_hidden=False,
+            section__is_hidden=False,
+        )
+        .exclude(document__company__is_hidden=True)
+        .exclude(section__parent__is_hidden=True)
     )
     if since:
         rows = rows.filter(created_at__gte=since)
