@@ -19,8 +19,17 @@ set -eu
 KIBANA_URL="${1:-${KIBANA_URL:-http://localhost:5601}}"
 DIR="$(cd "$(dirname "$0")" && pwd)"
 
-curl -fsS -X POST "$KIBANA_URL/api/saved_objects/_import?overwrite=true" \
+response="$(curl -fsS -X POST "$KIBANA_URL/api/saved_objects/_import?overwrite=true" \
   -H 'kbn-xsrf: true' \
-  --form file=@"$DIR/wekey-class-activity.ndjson"
-echo
+  --form file=@"$DIR/wekey-class-activity.ndjson")"
+echo "$response"
+
+# HTTP 200이어도 일부 객체가 실패하면 success가 false다 (errors에 실패한 객체가 온다)
+case "$response" in
+  *'"success":true'*) ;;
+  *)
+    echo "대시보드 가져오기 실패: 위 응답의 errors를 확인하세요." >&2
+    exit 1
+    ;;
+esac
 echo "열기: $KIBANA_URL/app/dashboards#/view/wekey-class-activity"
