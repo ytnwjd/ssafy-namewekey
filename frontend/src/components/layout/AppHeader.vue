@@ -1,15 +1,19 @@
 <script setup>
+import { Search } from '@lucide/vue'
 import Button from 'primevue/button'
-import { computed } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import InputText from 'primevue/inputtext'
+import { computed, ref, watch } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 import logoUrl from '@/assets/images/logo-header.png'
 import { useFeedbackDialog } from '@/composables/useFeedbackDialog'
 import { useLogout } from '@/composables/useLogout'
 import { useAuthStore } from '@/stores/auth'
 import { isActiveMenu, MENU_ITEMS } from '@/utils/menu'
+import { normalizeKeyword, parseSearchQuery, Q_MAX, toSearchQuery } from '@/utils/search'
 
 const route = useRoute()
+const router = useRouter()
 const auth = useAuthStore()
 const feedback = useFeedbackDialog()
 const { isLoggingOut, logout } = useLogout()
@@ -17,6 +21,26 @@ const { isLoggingOut, logout } = useLogout()
 const userName = computed(() => auth.user?.name ?? '')
 // 성을 뺀 이름의 첫 글자. 한 글자 이름이면 그대로 쓴다.
 const userInitial = computed(() => userName.value[1] ?? userName.value[0])
+
+// 통합 검색창. 검색 결과 화면에서는 지금 검색어를 보여 주고, 다른 화면으로 가면 비운다
+const searchText = ref('')
+
+watch(
+  () => (route.name === 'search' ? parseSearchQuery(route.query).q : ''),
+  (q) => {
+    searchText.value = q
+  },
+  { immediate: true },
+)
+
+/** 검색 결과 화면(전체 탭)으로 간다. 빈 검색어는 무시한다. */
+function search() {
+  const q = normalizeKeyword(searchText.value)
+  if (!q) {
+    return
+  }
+  router.push({ name: 'search', query: toSearchQuery({ q }) })
+}
 </script>
 
 <template>
@@ -38,6 +62,18 @@ const userInitial = computed(() => userName.value[1] ?? userName.value[0])
         {{ item.label }}
       </RouterLink>
     </nav>
+
+    <form v-if="auth.isApproved" class="search" role="search" @submit.prevent="search">
+      <Search :size="16" class="search-icon" aria-hidden="true" />
+      <InputText
+        v-model="searchText"
+        type="search"
+        size="small"
+        :maxlength="Q_MAX"
+        placeholder="위키 · 자료 · 공고 검색"
+        aria-label="위키 · 자료 · 공고 통합 검색"
+      />
+    </form>
 
     <div v-if="userName" class="user">
       <RouterLink
@@ -157,6 +193,27 @@ const userInitial = computed(() => userName.value[1] ?? userName.value[0])
   white-space: nowrap;
 }
 
+.search {
+  position: relative;
+  flex: 0 1 220px;
+  min-width: 140px;
+}
+
+.search :deep(input) {
+  width: 100%;
+  padding-left: 32px;
+}
+
+.search-icon {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  left: 10px;
+  transform: translateY(-50%);
+  color: var(--color-text-sub);
+  pointer-events: none;
+}
+
 .user-name {
   max-width: 120px;
   overflow: hidden;
@@ -203,6 +260,56 @@ const userInitial = computed(() => userName.value[1] ?? userName.value[0])
   object-fit: cover;
 }
 
+/* 메뉴와 검색창이 한 줄에 다 들어가지 않는 너비: 검색창을 돋보기 크기로 줄이고, 누르면 펼친다 */
+@media (min-width: 901px) and (max-width: 1320px) {
+  .header {
+    gap: 24px;
+  }
+
+  .menu {
+    gap: 20px;
+  }
+
+  .search {
+    flex: 0 0 36px;
+    min-width: 36px;
+    height: 32px;
+  }
+
+  .search :deep(input) {
+    position: absolute;
+    top: 50%;
+    right: 0;
+    width: 36px;
+    padding-right: 0;
+    color: transparent;
+    cursor: pointer;
+    transform: translateY(-50%);
+    transition: width 0.15s;
+  }
+
+  .search :deep(input::placeholder) {
+    color: transparent;
+  }
+
+  .search:focus-within :deep(input) {
+    z-index: 1;
+    width: 260px;
+    padding-right: 12px;
+    color: var(--color-text);
+    cursor: text;
+  }
+
+  .search:focus-within :deep(input::placeholder) {
+    color: var(--color-text-sub);
+  }
+
+  /* 펼친 입력칸은 오른쪽 끝에 붙어 왼쪽으로 자라므로 돋보기도 입력칸 왼쪽 끝으로 옮긴다 (36 - 260 + 10) */
+  .search:focus-within .search-icon {
+    left: -214px;
+  }
+}
+
 /* 좁은 화면: 메뉴를 둘째 줄로 내리고 옆으로 넘긴다 */
 @media (max-width: 900px) {
   .header {
@@ -222,6 +329,11 @@ const userInitial = computed(() => userName.value[1] ?? userName.value[0])
   .menu-item {
     padding: 12px 0;
   }
+
+  /* 검색창은 로고 · 사용자 영역 사이에 남기고, 메뉴만 아랫줄로 */
+  .search {
+    flex: 1 1 160px;
+  }
 }
 
 /* 휴대폰: 관리자 링크가 있어도 한 줄에 들어가게 한다 */
@@ -236,6 +348,16 @@ const userInitial = computed(() => userName.value[1] ?? userName.value[0])
 
   .user-name {
     max-width: 64px;
+  }
+
+  /* 검색창은 한 줄을 다 쓴다 (메뉴 위) */
+  .search {
+    order: 1;
+    flex: 0 0 100%;
+  }
+
+  .menu {
+    order: 2;
   }
 }
 </style>
