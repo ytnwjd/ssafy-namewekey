@@ -16,9 +16,10 @@ from dataclasses import dataclass
 
 from django.conf import settings
 
+from apps.companies.models import Company
 from apps.jobs.models import JobPosting
 from apps.posts.models import Post
-from apps.wiki.models import WikiDocument
+from apps.wiki.models import WikiDocument, WikiSection
 
 # 한국어 형태소 분석 (nori). 영문 기술 이름은 소문자로 맞춘다
 ANALYSIS = {
@@ -59,6 +60,8 @@ class IndexSpec:
     # 색인할 행 전부 (QuerySet)와 행 → ES 문서 변환
     queryset: Callable
     to_document: Callable
+    # since 이후에 바뀐 행의 pk (숨김 · 삭제 표시된 것 포함). 재색인 뒤 따라잡기에 쓴다
+    changed_since: Callable
     preview_field: str = "body"
 
     @property
@@ -161,6 +164,25 @@ def job_document(job):
     }
 
 
+def wiki_changed_since(since):
+    """문서 · 섹션 · 기업 중 하나라도 since 뒤에 바뀐 위키."""
+    pks = set(WikiDocument.objects.filter(updated_at__gte=since).values_list("pk", flat=True))
+    pks |= set(
+        WikiSection.objects.filter(updated_at__gte=since).values_list("document_id", flat=True)
+    )
+    companies = Company.objects.filter(updated_at__gte=since).values("pk")
+    pks |= set(WikiDocument.objects.filter(company__in=companies).values_list("pk", flat=True))
+    return pks
+
+
+def post_changed_since(since):
+    return set(Post.objects.filter(updated_at__gte=since).values_list("pk", flat=True))
+
+
+def job_changed_since(since):
+    return set(JobPosting.objects.filter(updated_at__gte=since).values_list("pk", flat=True))
+
+
 SPECS = {
     "wiki": IndexSpec(
         kind="wiki",
@@ -177,6 +199,7 @@ SPECS = {
         highlight_fields=("body", "title"),
         queryset=wiki_queryset,
         to_document=wiki_document,
+        changed_since=wiki_changed_since,
     ),
     "posts": IndexSpec(
         kind="posts",
@@ -195,6 +218,7 @@ SPECS = {
         highlight_fields=("body", "title"),
         queryset=post_queryset,
         to_document=post_document,
+        changed_since=post_changed_since,
     ),
     "jobs": IndexSpec(
         kind="jobs",
@@ -215,6 +239,7 @@ SPECS = {
         preview_field="description",
         queryset=job_queryset,
         to_document=job_document,
+        changed_since=job_changed_since,
     ),
 }
 

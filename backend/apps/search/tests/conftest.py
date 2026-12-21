@@ -61,6 +61,7 @@ class FakeES:
         self.indices = FakeIndices(self)
 
     def options(self, **kwargs):
+        self.calls.append(("options", kwargs))
         return self
 
     def _call(self, name, kwargs):

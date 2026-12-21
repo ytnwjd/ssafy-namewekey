@@ -173,6 +173,9 @@ services:
     environment:
       discovery.type: single-node
       xpack.security.enabled: "false"
+      # 지워진 검색 인덱스로 문서가 들어와도 nori 매핑 없는 인덱스가 저절로 생기지 않게
+      # (SEARCH_INDEX_PREFIX 기본값 wekey 기준. 다른 인덱스는 자동 생성 허용)
+      action.auto_create_index: "-wekey-wiki*,-wekey-posts*,-wekey-jobs*,+*"
       ES_JAVA_OPTS: "-Xms${SEARCH_ES_HEAP:-512m} -Xmx${SEARCH_ES_HEAP:-512m}"
     volumes:
       - esdata:/usr/share/elasticsearch/data

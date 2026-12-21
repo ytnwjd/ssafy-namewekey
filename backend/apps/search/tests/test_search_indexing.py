@@ -1,16 +1,20 @@
 """검색 색인: 문서 변환 · 저장 시 동기화 · 전체 재색인 테스트 (가짜 ES)."""
 
+from datetime import timedelta
+
 import pytest
 from django.contrib.admin.sites import AdminSite
 from django.core.management import CommandError, call_command
+from django.db import connections
 from django.utils import timezone
 
 from apps.accounts.models import Classroom, User
 from apps.companies.models import Company
 from apps.posts.admin import PostAdmin
 from apps.posts.models import Post
+from apps.search import indexing
 from apps.search.documents import indexable_rows, load_indexable, to_document, wiki_body
-from apps.search.indexing import index_one, rebuild
+from apps.search.indexing import LOCK_NAMESPACE, RebuildInProgress, index_one, rebuild
 from apps.wiki.models import WikiDocument, WikiSection
 
 pytestmark = pytest.mark.django_db
@@ -170,6 +174,12 @@ def test_index_one_deletes_rows_that_no_longer_exist(es):
     assert es.named("delete") == [{"index": "wekey-jobs", "id": "123456"}]
 
 
+def test_index_one_waits_briefly_without_retry(es):
+    # 저장 요청 안에서 돌므로 ES가 멈춰도 오래 붙잡지 않는다
+    index_one("jobs", 123456)
+    assert es.named("options")[0] == {"request_timeout": 2, "max_retries": 0}
+
+
 # ── 전체 재색인 ──
 
 
@@ -215,3 +225,91 @@ def test_rebuild_command(es, user):
 def test_rebuild_command_needs_search_settings():
     with pytest.raises(CommandError, match="ELASTICSEARCH_URL"):
         call_command("rebuild_search_index")
+
+
+# ── 재색인 동시성 ──
+
+
+def test_post_saved_during_rebuild_is_caught_up(es, user, monkeypatch):
+    make_post(user)
+    saved = {}
+    original = indexing.to_document
+
+    def to_document_with_write(kind, row):
+        # 재색인이 DB를 읽은 뒤, 다른 요청이 글을 저장해 옛 인덱스에만 반영된 상황
+        if not saved:
+            saved["post"] = None
+            saved["post"] = make_post(user, title="재색인 중에 쓴 글")
+        return original(kind, row)
+
+    monkeypatch.setattr(indexing, "to_document", to_document_with_write)
+    rebuild("posts", client=es)
+
+    [bulk] = es.named("bulk")
+    late = str(saved["post"].pk)
+    assert late not in [op["index"]["_id"] for op in bulk["operations"][::2]]
+    # 별칭을 옮긴 뒤 새 인덱스(별칭)에 다시 반영한다
+    assert es.calls.index(("bulk", bulk)) < next(
+        i for i, (name, kwargs) in enumerate(es.calls) if name == "index" and kwargs["id"] == late
+    )
+
+
+def test_catch_up_only_touches_rows_changed_since_the_rebuild(es, user):
+    old, recent = make_post(user), make_post(user)
+    Post.objects.filter(pk=old.pk).update(updated_at=timezone.now() - timedelta(hours=1))
+
+    rebuild("posts", client=es)
+
+    assert [call["id"] for call in es.named("index")] == [str(recent.pk)]
+
+
+def test_catch_up_removes_posts_hidden_during_rebuild(es, user):
+    post = make_post(user, is_hidden=True)  # 재색인 직전에 숨김 (updated_at이 최근)
+    rebuild("posts", client=es)
+    assert es.named("delete") == [{"index": "wekey-posts", "id": str(post.pk)}]
+
+
+@pytest.fixture
+def other_session():
+    """다른 프로세스의 DB 세션 (advisory lock은 같은 세션이면 다시 잡힌다)."""
+    other = connections.create_connection("default")
+    yield other
+    other.close()
+
+
+def hold_lock(session, kind):
+    with session.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_advisory_lock(%s, %s)", [LOCK_NAMESPACE, indexing.KINDS.index(kind)]
+        )
+
+
+def test_overlapping_rebuild_is_skipped(es, user, other_session):
+    hold_lock(other_session, "posts")
+
+    with pytest.raises(RebuildInProgress):
+        rebuild("posts", client=es)
+    assert es.named("indices.create") == []
+    rebuild("jobs", client=es)  # 다른 종류는 막지 않는다
+
+
+def test_command_skips_kinds_being_rebuilt(es, user, other_session, capsys):
+    hold_lock(other_session, "posts")
+
+    call_command("rebuild_search_index")
+
+    assert "posts: 다른 재색인이 돌고 있어 건너뜀" in capsys.readouterr().out
+    assert set(es.indices.aliases) == {"wekey-wiki", "wekey-jobs"}
+
+
+def test_lock_is_released_after_a_failed_rebuild(es, user, other_session):
+    make_post(user)
+    es.fail = RuntimeError("bulk failed")
+    with pytest.raises(RuntimeError):
+        rebuild("posts", client=es)
+
+    with other_session.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_try_advisory_lock(%s, %s)", [LOCK_NAMESPACE, indexing.KINDS.index("posts")]
+        )
+        assert cursor.fetchone()[0] is True

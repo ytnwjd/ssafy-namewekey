@@ -5,20 +5,64 @@
   시그널을 거치지 않는 queryset.update 변경도 이것으로 맞춘다 (search-sync가 주기적으로 돈다).
 - schedule(kind, pk): 저장 · 삭제 시그널이 부른다. 트랜잭션이 커밋된 뒤에 한 번만 반영한다.
   ES가 꺼져 있거나 실패해도 저장 요청은 실패시키지 않고 로그만 남긴다 (다음 재색인 때 맞춰진다).
+
+동시성
+- 같은 종류의 재색인은 Postgres advisory lock으로 하나만 돈다. 겹치면 뒤에 온 쪽은 건너뛴다
+  (겹치면 서로의 새 인덱스를 "남은 인덱스"로 알고 지울 수 있다).
+- 재색인이 DB를 읽은 뒤 저장된 글은 옛 인덱스에만 들어간다. 그래서 별칭을 옮긴 뒤
+  시작 시각(조금 앞당김) 이후에 바뀐 행을 한 번 더 반영한다.
+- 한 건 반영은 요청 스레드에서 돌므로 짧게 기다리고 재시도하지 않는다 (ES가 멈춰도 저장은 빠르게).
+- 같은 글을 거의 동시에 두 번 고치면 늦게 읽은 쪽이 먼저 반영돼 ES에 옛 내용이 남을 수 있다.
+  ES 버전(external version)으로 막을 수 있지만 위키는 섹션 삭제 등으로 기준 시각이 애매해
+  두지 않는다. 노출 여부는 검색할 때 DB 권한으로 다시 확인하고, 내용은 다음 재색인 때 맞춰진다.
 """
 
 import logging
 import threading
+from contextlib import contextmanager
+from datetime import timedelta
 
-from django.db import transaction
+from django.db import connection, transaction
 from django.utils import timezone
 
 from apps.search.client import SearchUnavailable, get_client, is_enabled
-from apps.search.documents import INDEX_SETTINGS, SPECS, indexable_rows, load_indexable, to_document
+from apps.search.documents import (
+    INDEX_SETTINGS,
+    KINDS,
+    SPECS,
+    indexable_rows,
+    load_indexable,
+    to_document,
+)
 
 logger = logging.getLogger(__name__)
 
 BULK_CHUNK = 500
+# 재색인 잠금 키 (pg advisory lock의 첫 번째 키). 두 번째 키는 종류 순서
+LOCK_NAMESPACE = 0x5EA4C4
+# 따라잡기 기준을 앞당기는 시간: 재색인 시작 전에 저장했지만 커밋이 늦은 트랜잭션까지 잡으려고
+CATCH_UP_MARGIN = timedelta(minutes=1)
+# 한 건 반영은 저장 요청 안에서 도므로 짧게
+SYNC_TIMEOUT = 2
+
+
+class RebuildInProgress(Exception):
+    """같은 종류의 재색인이 이미 돌고 있다."""
+
+
+@contextmanager
+def _rebuild_lock(kind):
+    """같은 종류의 재색인을 하나만 돌린다. 이미 돌고 있으면 RebuildInProgress."""
+    key = (LOCK_NAMESPACE, KINDS.index(kind))
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_try_advisory_lock(%s, %s)", key)
+        if not cursor.fetchone()[0]:
+            raise RebuildInProgress(f"{kind}: 다른 재색인이 돌고 있어 건너뜀")
+    try:
+        yield
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_unlock(%s, %s)", key)
 
 
 def _create_index(client, kind, name):
@@ -41,9 +85,18 @@ def _current_indices(client, alias):
 
 
 def rebuild(kind, client=None):
-    """kind 인덱스를 새로 만들어 별칭을 옮긴다. 색인한 문서 수를 돌려준다."""
+    """kind 인덱스를 새로 만들어 별칭을 옮긴다. 색인한 문서 수를 돌려준다.
+
+    같은 종류의 재색인이 이미 돌고 있으면 RebuildInProgress.
+    """
     client = client or get_client()
+    with _rebuild_lock(kind):
+        return _rebuild(kind, client)
+
+
+def _rebuild(kind, client):
     alias = SPECS[kind].alias
+    started = timezone.now()
     current = _current_indices(client, alias)
 
     # 지난 재색인이 중간에 실패해 남은 인덱스 (별칭이 없는 {alias}-*) 정리
@@ -77,6 +130,10 @@ def rebuild(kind, client=None):
     client.indices.update_aliases(actions=swap)
     for name in current:
         client.indices.delete(index=name)
+
+    # 채우는 동안 저장된 글은 옛 인덱스에만 들어갔으므로 새 인덱스에 다시 반영한다
+    for pk in sorted(SPECS[kind].changed_since(started - CATCH_UP_MARGIN)):
+        index_one(kind, pk)
     return count
 
 
@@ -84,7 +141,7 @@ def index_one(kind, pk):
     """한 건을 지금 상태로 반영한다. 색인할 상태가 아니면 ES에서 지운다. 실패는 로그만 남긴다."""
     alias = SPECS[kind].alias
     try:
-        client = get_client()
+        client = get_client().options(request_timeout=SYNC_TIMEOUT, max_retries=0)
         row = load_indexable(kind, pk)
         if row is None:
             client.options(ignore_status=404).delete(index=alias, id=str(pk))
