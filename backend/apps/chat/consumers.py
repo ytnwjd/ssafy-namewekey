@@ -1,7 +1,8 @@
 """채팅 WebSocket. ws/chat/{room_id}/?token=<access 토큰>
 
 받는 이벤트: chat.send {content, client_id}
-보내는 이벤트: chat.message {message, client_id} (방 전체)
+보내는 이벤트: chat.ready {} (연결을 받아 줬을 때 한 번, 나만)
+            chat.message {message, client_id} (방 전체)
             chat.error {code, message, details, client_id} (보낸 사람만)
 
 권한은 연결할 때와 메시지를 보낼 때마다 확인한다. 연결 중에 비활성 · 승인 취소 ·
@@ -96,6 +97,9 @@ class ChatConsumer(JsonWebsocketConsumer):
         self.user_group = user_group(user.pk)
         async_to_sync(self.channel_layer.group_add)(self.group, self.channel_name)
         async_to_sync(self.channel_layer.group_add)(self.user_group, self.channel_name)
+        # 거절할 때도 accept 후 close해서, 화면은 onopen만으로 연결 성공을 알 수 없다.
+        # 권한 확인 · 그룹 참여까지 끝났다고 알려 준다 (화면은 이때 재시도 횟수를 되돌린다)
+        self.send_json({"type": "chat.ready"})
 
     def disconnect(self, code):
         """방 · 사용자 그룹에서 빠진다. 거절당한 연결은 그룹에 없다."""
