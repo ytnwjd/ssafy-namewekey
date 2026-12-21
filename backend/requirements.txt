@@ -12,6 +12,7 @@ django-environ==0.14.0
 psycopg[binary]==3.3.9
 PyYAML==6.0.3
 pillow==12.3.0
+confluent-kafka==2.16.2
 
 # 개발 · 테스트
 pytest==9.2.0
