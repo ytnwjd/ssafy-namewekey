@@ -21,3 +21,6 @@ backups/
 /.jobs_workspace/
 
 /backend/role_model.json
+
+# Claude Code 로컬 미리보기 설정
+/.claude/launch.json
