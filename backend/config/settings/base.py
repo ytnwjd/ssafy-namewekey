@@ -94,6 +94,9 @@ NEWS_POSTGRES = {
 
 REDIS_URL = env("REDIS_URL", default="redis://localhost:6379/0")
 
+# 채팅 이벤트(chat_outbox)를 보낼 Kafka. 비어 있으면 publish_chat_events가 돌지 않는다
+KAFKA_BOOTSTRAP_SERVERS = env("KAFKA_BOOTSTRAP_SERVERS", default="")
+
 # LLM (SSAFY GMS, OpenAI 호환). 키가 없으면 AI 기능은 502 LLM_UNAVAILABLE
 GMS_API_KEY = env("GMS_API_KEY", default="")
 # 빈 값으로 남겨 둔 .env 줄도 기본값을 쓰게 or로 받는다
