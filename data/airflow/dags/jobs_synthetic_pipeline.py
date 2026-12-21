@@ -218,17 +218,27 @@ finally:
 
             exported.seek(0)
 
-            subprocess.run(
+            result = subprocess.run(
                 [
                     sys.executable,
                     loader,
                     "--mode", "load",
                 ],
                 stdin=exported,
+                stdout=subprocess.PIPE,
+                text=True,
                 check=True,
             )
+            print(result.stdout, end="")
+            counts = {}
+            for line in result.stdout.splitlines():
+                key, separator, value = line.partition(":")
+                if separator and key in {"INSERTED_JOBS", "SKIPPED_JOBS", "EXISTING_JOBS"}:
+                    counts[key] = int(value.strip())
+            if len(counts) != 3 or sum(counts.values()) != batch["input_count"]:
+                raise RuntimeError("Loaded job count mismatch")
 
-        return batch
+        return {**batch, "load_counts": counts}
 
     # 5. 최종 적재 검증
     @task
@@ -258,7 +268,8 @@ finally:
         print("UNIQUE_JOBS:", unique_jobs)
         print("SKILL_RELATIONS:", relations)
         # 로더는 검토 대상과 게시일 미확인 공고를 제외한다.
-        if total <= 0 or total != unique_jobs:
+        if (total <= 0 or total != unique_jobs
+                or total < batch["load_counts"]["INSERTED_JOBS"] + batch["load_counts"]["EXISTING_JOBS"]):
             raise RuntimeError("Unexpected demo database result")
 
         print("PREDICTION_PATH:", batch["predicted"])
