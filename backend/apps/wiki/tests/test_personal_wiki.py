@@ -209,3 +209,64 @@ def test_skill_backfill_fills_up_to_limit(classroom):
     backfill(apps, SimpleNamespace(connection=connection))
 
     assert parent.children.count() == SUBSECTION_LIMIT
+
+
+# 이름 변경 → 개인 위키 제목
+
+
+@pytest.fixture
+def renamed_wikis(classroom):
+    """개인 위키 둘과 기업 위키 하나. 기업 위키는 이름 변경과 상관없다."""
+    from apps.companies.models import Company
+
+    me = make_user("유수정test2", classroom=classroom, status=User.Status.APPROVED)
+    friend = make_user("친구", classroom=classroom, status=User.Status.APPROVED)
+    create_personal_wiki(me)
+    create_personal_wiki(friend)
+    company = WikiDocument.objects.create(
+        doc_type="company", title="유수정test2", company=Company.objects.create(name="가상")
+    )
+    return me, friend, company
+
+
+def titles(*documents):
+    return [WikiDocument.objects.get(pk=document.pk).title for document in documents]
+
+
+def test_renaming_user_renames_personal_wiki(renamed_wikis):
+    me, friend, company = renamed_wikis
+
+    me.name = "유수정"
+    me.save()
+
+    assert titles(me.wiki_documents.get(), friend.wiki_documents.get(), company) == [
+        "유수정",
+        "친구",
+        "유수정test2",
+    ]
+
+
+def test_saving_other_fields_does_not_touch_title(renamed_wikis, django_assert_num_queries):
+    me, _, _ = renamed_wikis
+    me.name = "저장 안 한 이름"
+
+    # 로그인 시각만 저장하면 위키는 건드리지 않는다 (UPDATE 1번)
+    with django_assert_num_queries(1):
+        me.save(update_fields=["last_login"])
+
+    assert titles(me.wiki_documents.get()) == ["유수정test2"]
+
+
+def test_migration_syncs_titles_already_out_of_date(renamed_wikis):
+    me, friend, company = renamed_wikis
+    # 시그널 전에 바뀐 이름 (관리자 화면에서 바꿔 제목이 남아 있던 상태)
+    User.objects.filter(pk=me.pk).update(name="유수정")
+    migration = importlib.import_module("apps.wiki.migrations.0004_sync_personal_wiki_titles")
+
+    migration.sync_titles(apps, SimpleNamespace(connection=connection))
+
+    assert titles(me.wiki_documents.get(), friend.wiki_documents.get(), company) == [
+        "유수정",
+        "친구",
+        "유수정test2",
+    ]
