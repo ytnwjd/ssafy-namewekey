@@ -102,6 +102,14 @@ GMS_CHAT_MODEL = env("GMS_CHAT_MODEL", default="") or "gpt-6-luna"
 # nginx가 API 응답을 60초까지 기다리므로 그보다 짧게
 GMS_TIMEOUT = int(env("GMS_TIMEOUT", default="") or 50)
 
+# 통합 검색 (Elasticsearch).
+# 주소가 비어 있으면 검색 API는 503 SEARCH_UNAVAILABLE, 색인 동기화는 건너뛴다
+ELASTICSEARCH_URL = env("ELASTICSEARCH_URL", default="")
+# 인덱스 별칭 앞에 붙인다 ({prefix}-wiki · {prefix}-posts · {prefix}-jobs)
+SEARCH_INDEX_PREFIX = env("SEARCH_INDEX_PREFIX", default="") or "wekey"
+# 검색 요청이 nginx 60초에 걸리지 않게 짧게
+ELASTICSEARCH_TIMEOUT = int(env("ELASTICSEARCH_TIMEOUT", default="") or 5)
+
 CHANNEL_LAYERS = {
     "default": {
         "BACKEND": "channels_redis.core.RedisChannelLayer",
