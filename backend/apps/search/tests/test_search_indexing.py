@@ -313,3 +313,42 @@ def test_lock_is_released_after_a_failed_rebuild(es, user, other_session):
             "SELECT pg_try_advisory_lock(%s, %s)", [LOCK_NAMESPACE, indexing.KINDS.index("posts")]
         )
         assert cursor.fetchone()[0] is True
+
+
+def test_post_deleted_during_rebuild_is_removed_from_the_new_index(
+    es, user, monkeypatch, django_capture_on_commit_callbacks
+):
+    kept, doomed = make_post(user), make_post(user, title="재색인 중에 지울 글")
+    # 오래전 글이라 changed_since로는 찾을 수 없다 (삭제된 행은 updated_at도 없다)
+    Post.objects.filter(pk__in=[kept.pk, doomed.pk]).update(
+        updated_at=timezone.now() - timedelta(hours=1)
+    )
+    doomed_id = str(doomed.pk)
+    # 글을 만들 때 모아 둔 반영 예약은 테스트 트랜잭션이 커밋되지 않아 남아 있으므로 비운다
+    indexing._pending.items = set()
+    original = indexing.to_document
+
+    def to_document_then_delete(kind, row):
+        # 재색인이 이 글을 읽은 뒤, 다른 요청이 글을 지워 삭제 시그널이 옛 인덱스에만 반영된 상황
+        document = original(kind, row)
+        if row.pk == doomed.pk:
+            with django_capture_on_commit_callbacks(execute=True):
+                Post.objects.filter(pk=doomed.pk).delete()
+        return document
+
+    monkeypatch.setattr(indexing, "to_document", to_document_then_delete)
+    rebuild("posts", client=es)
+
+    [bulk] = es.named("bulk")
+    assert doomed_id in [op["index"]["_id"] for op in bulk["operations"][::2]]
+    deletes = [
+        i
+        for i, (name, kwargs) in enumerate(es.calls)
+        if name == "delete" and kwargs["id"] == doomed_id
+    ]
+    swap = next(i for i, (name, _) in enumerate(es.calls) if name == "indices.update_aliases")
+    # 시그널이 한 번(별칭을 옮기기 전, 옛 인덱스), 따라잡기가 한 번(옮긴 뒤, 새 인덱스) 지운다
+    assert len(deletes) == 2
+    assert deletes[0] < swap < deletes[1]
+    # 남은 글은 다시 보내지 않는다
+    assert [call["id"] for call in es.named("index")] == []
