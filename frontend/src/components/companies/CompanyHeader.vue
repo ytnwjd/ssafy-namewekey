@@ -4,7 +4,8 @@ import { ExternalLink } from '@lucide/vue'
 import { computed } from 'vue'
 
 import BaseBadge from '@/components/common/BaseBadge.vue'
-import { companyInitial, homepageLabel, homepageLink } from '@/utils/companies'
+import CompanyLogo from '@/components/companies/CompanyLogo.vue'
+import { homepageLabel, homepageLink } from '@/utils/companies'
 import { formatDateTime, formatRelative } from '@/utils/date'
 import { editorName } from '@/utils/wiki'
 
@@ -21,10 +22,7 @@ const homepage = computed(() => homepageLink(props.company.homepageUrl))
 
 <template>
   <header class="company">
-    <div class="logo" aria-hidden="true">
-      <img v-if="company.logoImage" :src="company.logoImage" alt="" />
-      <span v-else>{{ companyInitial(company.name) }}</span>
-    </div>
+    <CompanyLogo class="logo" :name="company.name" :src="company.logoImage" />
 
     <div class="info">
       <div class="name-row">
@@ -87,12 +85,6 @@ const homepage = computed(() => homepageLink(props.company.homepageUrl))
   color: var(--color-primary-strong);
   font-size: 28px;
   font-weight: 700;
-}
-
-.logo img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
 }
 
 .info {
