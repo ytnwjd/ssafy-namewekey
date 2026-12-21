@@ -9,6 +9,7 @@ collect(source_name) -> tuple[list[Article], CollectStats]
   4. company_matcher로 companies 채우기 (정제된 title+summary 기준으로 전체 관심기업과 재매칭)
      - naver_news는 매칭이 없으면 검색어 기업으로 대체
      - rss_*는 검색어가 없으므로 관심 기업이 하나도 언급되지 않은 기사는 저장하지 않음 (irrelevant)
+     - config/categories.yaml의 exclude_categories(스포츠)로 분류되는 기사도 저장하지 않음 (irrelevant)
   5. 정규화 URL 기준으로 중복 제거 — 여러 기업 검색에 같은 기사가 걸리면 1건으로 합치고
      companies는 합집합으로 모은다. valid는 중복 제거 후 건수다
      (fetched = valid + skipped + 중복으로 합쳐진 건수 + irrelevant)
@@ -39,6 +40,7 @@ from common.config import load_settings
 from common.logging_setup import setup_logging
 from common.models import Article, CollectStats
 from common.sources import NAVER_NEWS, load_rss_feeds, supported_sources
+from consumer.enrich import enrich, is_excluded
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +128,7 @@ def _clean_and_merge(
     """정제·검증·기업 매칭 후 정규화 URL 기준으로 중복을 합친다.
 
     keep_unmatched=False면 관심 기업이 하나도 매칭되지 않은 기사는 버리고 irrelevant로 센다.
+    exclude_categories(스포츠)로 분류되는 기사도 버리고 irrelevant로 센다.
     """
     counts = {"skipped": 0, "duplicates": 0, "irrelevant": 0}
     articles_by_url: dict[str, Article] = {}
@@ -147,6 +150,12 @@ def _clean_and_merge(
                 counts["irrelevant"] += 1
                 continue
             matched_companies = raw.get("companies", [])
+
+        category = enrich(title, summary, matched_companies).category
+        if is_excluded(category):
+            counts["irrelevant"] += 1
+            logger.debug("skip %s article: %r", category, title)
+            continue
 
         existing = articles_by_url.get(url)
         if existing is not None:

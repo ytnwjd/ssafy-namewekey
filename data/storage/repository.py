@@ -2,7 +2,10 @@
 
 save(articles, stats) -> SaveResult
   1. content_hash = sha256(JSON [title, summary]) 계산 (summary None과 ""를 구분)
-  2. INSERT ... ON CONFLICT (url) DO UPDATE ... WHERE content_hash가 다를 때만 갱신
+     category · keywords는 consumer.enrich의 규칙 기반 가공으로 채운다 (Flink 경로와 같은 규칙)
+  2. INSERT ... ON CONFLICT (url) DO UPDATE ... WHERE content_hash나 category가 다를 때만 갱신
+     (분류 규칙을 바꾼 뒤 다시 수집하면 내용이 같은 기사도 새 분류로 바뀐다)
+     keywords는 비교하지 않는다. 기업명이 들어가서 기업 연결만 늘어도 바뀌기 때문이다 (갱신될 때 함께 덮어쓴다)
      -> RETURNING (xmax = 0)으로 inserted / updated 구분, 반환 행이 없으면 unchanged
   3. URL 충돌 시 source_id, collected_at, publisher, published_at은 기존 값 유지 (최초 수집 보존)
   4. article_company 매핑은 ON CONFLICT DO NOTHING으로 추가. company에 없는 기업명은 경고 후 건너뜀
@@ -21,6 +24,7 @@ import json
 import logging
 
 from common.models import Article, CollectStats, SaveResult
+from consumer.enrich import enrich
 from storage import db
 
 logger = logging.getLogger(__name__)
@@ -28,14 +32,17 @@ logger = logging.getLogger(__name__)
 _UPSERT_ARTICLE_SQL = """
 INSERT INTO news_article (
     url, source_id, title, summary, publisher,
-    published_at, collected_at, content_hash
-) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+    published_at, collected_at, content_hash, category, keywords
+) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
 ON CONFLICT (url) DO UPDATE SET
     title = EXCLUDED.title,
     summary = EXCLUDED.summary,
     content_hash = EXCLUDED.content_hash,
+    category = EXCLUDED.category,
+    keywords = EXCLUDED.keywords,
     updated_at = now()
 WHERE news_article.content_hash IS DISTINCT FROM EXCLUDED.content_hash
+   OR news_article.category IS DISTINCT FROM EXCLUDED.category
 RETURNING id, (xmax = 0) AS inserted
 """
 
@@ -98,6 +105,8 @@ def _save_batch(articles: list[Article]) -> SaveResult:
     with db.transaction(conn) as cur:
         for article in articles:
             source_id = _lookup_source_id(cur, article.source, source_ids)
+            # 예외를 던지지 않는다. 가공에 실패하면 category="기타", keywords=[]
+            enriched = enrich(article.title, article.summary, article.companies)
 
             cur.execute(
                 _UPSERT_ARTICLE_SQL,
@@ -110,6 +119,8 @@ def _save_batch(articles: list[Article]) -> SaveResult:
                     article.published_at,
                     article.collected_at,
                     _content_hash(article.title, article.summary),
+                    enriched.category,
+                    enriched.keywords,
                 ),
             )
             row = cur.fetchone()

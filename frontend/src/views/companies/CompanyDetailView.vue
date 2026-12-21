@@ -1,4 +1,4 @@
-<!-- 기업 분석 문서. 기업 헤더 아래에 기업 위키(목차 · 섹션 · 편집 · 편집 이력)를 그대로 보여 준다. -->
+<!-- 기업 분석 문서. 기업 헤더 · AI 자소서 · 최근 뉴스 아래에 기업 위키(목차 · 섹션 · 편집 · 편집 이력)를 보여 준다. -->
 <script setup>
 import { ArrowLeft, FileText, Sparkles } from '@lucide/vue'
 import Button from 'primevue/button'
@@ -8,6 +8,7 @@ import { RouterLink, useRoute } from 'vue-router'
 import { fetchCompany } from '@/api/companies'
 import { fetchCoverLetterDrafts } from '@/api/coverLetters'
 import CompanyHeader from '@/components/companies/CompanyHeader.vue'
+import CompanyNewsCard from '@/components/companies/CompanyNewsCard.vue'
 import { showPageError } from '@/utils/pageError'
 import WikiDocumentView from '@/views/wiki/WikiDocumentView.vue'
 
@@ -129,6 +130,7 @@ onBeforeUnmount(() => controller?.abort())
             </Button>
           </div>
         </section>
+        <CompanyNewsCard :company-id="company.id" />
       </template>
     </WikiDocumentView>
   </div>

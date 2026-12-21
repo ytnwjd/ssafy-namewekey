@@ -18,3 +18,14 @@ export function createCompany(payload) {
 export function fetchCompany(id, { signal } = {}) {
   return client.get(`/companies/${id}/`, { signal })
 }
+
+/**
+ * 기업 뉴스. 최신순 기사(results)와 분류별 개수(categoryCounts, 필터와 상관없이 전체 기준).
+ * 뉴스 DB에서 복사해 둔 기사라 아직 복사 전이면 비어 있다.
+ */
+export function fetchCompanyNews(id, { category, page, pageSize, signal } = {}) {
+  return client.get(`/companies/${id}/news/`, {
+    params: { category: category || undefined, page, pageSize },
+    signal,
+  })
+}

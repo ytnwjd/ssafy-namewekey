@@ -7,6 +7,7 @@ Flink에 의존하지 않는 순수 함수라 단위 테스트로 확인한다.
 - 규칙: config/categories.yaml (판단 방법은 파일 주석 참고)
 - 예외를 밖으로 던지지 않는다. 가공에 실패하면 기본값 category="기타", keywords=[]
 - 재시도하지 않는다: 같은 입력이면 결과가 같은 규칙 기반 처리라 다시 해도 결과가 같다
+- is_excluded(category): exclude_categories(예: 스포츠)에 든 카테고리인지. 수집 단계에서 이런 기사를 버린다
 """
 
 import logging
@@ -47,6 +48,7 @@ class _Rules:
     max_keywords: int
     categories: tuple[_Category, ...]
     stopwords: frozenset[str]
+    exclude: frozenset[str] = frozenset()
 
 
 def _keyword_pattern(keyword: str) -> re.Pattern:
@@ -75,6 +77,7 @@ def load_rules(path: str | Path = CATEGORIES_PATH) -> _Rules:
         max_keywords=int(data.get("max_keywords", 8)),
         categories=tuple(categories),
         stopwords=frozenset(data.get("stopwords") or []),
+        exclude=frozenset(data.get("exclude_categories") or []),
     )
 
 
@@ -91,6 +94,15 @@ def enrich(
     except Exception:
         logger.exception("enrich failed, using defaults: title=%r", title)
         return EnrichResult()
+
+
+def is_excluded(category: str, rules_path: str | Path = CATEGORIES_PATH) -> bool:
+    """저장하지 않을 카테고리(exclude_categories)인지. 규칙을 못 읽으면 버리지 않는다(False)."""
+    try:
+        return category in load_rules(rules_path).exclude
+    except Exception:
+        logger.exception("could not load exclude_categories, keeping article: category=%r", category)
+        return False
 
 
 def _enrich(rules: _Rules, title: str, summary: str, companies: list[str]) -> EnrichResult:
