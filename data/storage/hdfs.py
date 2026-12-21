@@ -101,3 +101,47 @@ def read_file(path):
         )
 
     return response.content.decode("utf-8")
+
+
+def rename_file(source, destination):
+    """HDFS에서 파일 이름을 바꾼다 (NameNode 메타데이터만 바뀌어 한 번에 바뀐다).
+
+    destination이 이미 있으면 HDFS가 바꾸지 않으므로 False를 돌려준다.
+    """
+
+    response = requests.put(
+        f"{WEBHDFS_URL}/webhdfs/v1{source}",
+        params={
+            "op": "RENAME",
+            "destination": destination,
+            "user.name": HDFS_USER,
+        },
+        timeout=30,
+    )
+
+    if response.status_code != 200:
+        raise RuntimeError(
+            f"HDFS rename failed: {response.status_code}"
+        )
+
+    return bool(response.json().get("boolean"))
+
+
+def delete_file(path):
+    """HDFS 파일을 지운다. 지웠으면 True, 없었으면 False."""
+
+    response = requests.delete(
+        f"{WEBHDFS_URL}/webhdfs/v1{path}",
+        params={
+            "op": "DELETE",
+            "user.name": HDFS_USER,
+        },
+        timeout=30,
+    )
+
+    if response.status_code != 200:
+        raise RuntimeError(
+            f"HDFS delete failed: {response.status_code}"
+        )
+
+    return bool(response.json().get("boolean"))

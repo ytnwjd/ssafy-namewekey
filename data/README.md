@@ -668,6 +668,7 @@ Airflow news_collect (10분마다)
        ├─ 같은 실행의 HDFS 원본이 이미 있으면 (재시도) 수집하지 않고 그 원본을 그대로 Kafka로 다시 보냄
        ├─ collector.collect()               수집원마다 한 번 (네이버 뉴스 · RSS)
        ├─ HDFS /raw/news/dt=YYYY-MM-DD/news_HHMMSS.jsonl   원본 (한 줄에 news.raw 메시지 하나)
+       │    (같은 폴더 임시 파일 .news_HHMMSS.jsonl.tmp-* 에 다 쓴 뒤 rename)
        └─ Kafka news.raw                     → Flink Job → PostgreSQL
 ```
 
@@ -683,6 +684,7 @@ Airflow news_collect (10분마다)
 - 수집원 일부만 실패하면 나머지는 저장 · 전송하고, 결과(XCom)에 수집원별 건수와 오류를 남긴다.
 - 모든 수집원 실패, HDFS 저장 실패, Kafka 연결 · 전송 실패는 태스크 실패로 끝나고 2분 뒤 최대 2번 재시도한다.
 - 재시도는 다시 수집하지 않는다. 같은 실행 시각의 HDFS 원본이 있으면 그 파일의 줄을 그대로 다시 보내므로, 한 실행에서 Kafka로 나간 메시지는 항상 HDFS 원본과 같다 (XCom `reused_raw: true`). 원본이 깨져 있으면 덮어쓰지 않고 실패한다.
+- 원본은 같은 폴더의 임시 파일(`.news_HHMMSS.jsonl.tmp-*`)에 다 쓴 뒤 최종 경로로 rename한다. WebHDFS 업로드가 중간에 끊기면 그때까지 받은 내용으로 파일이 닫혀 남을 수 있는데, 이 파일은 임시 경로에만 남는다. 그래서 재시도가 잘린 원본을 완성본으로 알고 재사용하지 않고, 원본이 없으니 새로 수집한다. 실패한 임시 파일은 지우고, 지우지 못해도 점으로 시작해 읽히지 않는다. rename 때 최종 경로에 이미 파일이 있으면 덮어쓰지 않고 실패한다 (다음 재시도가 그 파일을 재사용).
 - 전송은 at-least-once다. 재시도하면 이미 전달된 메시지도 다시 보낸다. 메시지 key가 `article_id`이고 Flink Sink가 URL 기준 upsert · 기업 연결 `ON CONFLICT DO NOTHING`으로 저장해서 DB에 중복이 생기지 않는다 (위 "오류 처리 정책").
 - 운영 서버의 `news-collector`(루트 compose `news` 프로필, DB 직접 저장)와 같은 네이버 키로 함께 켜면 네이버 호출량이 두 배가 된다.
 

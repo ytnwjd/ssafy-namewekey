@@ -6,6 +6,9 @@
   - Kafka: news.raw. DB 저장은 Flink Job(consumer/)이 맡는다.
 - 같은 실행을 다시 돌리면 (Airflow 재시도) 수집하지 않고, 이미 저장한 HDFS 원본을 읽어 그대로 다시 보낸다.
   그래서 한 실행에서 Kafka로 나간 메시지는 항상 HDFS 원본과 같다.
+- 원본은 같은 폴더의 임시 파일(.news_HHMMSS.jsonl.tmp-*)에 다 쓴 뒤 최종 경로로 rename한다.
+  업로드가 중간에 끊겨 잘린 파일이 남아도 임시 경로에만 남으므로, 재시도가 불완전한 원본을
+  완성본으로 알고 재사용하지 않는다. rename은 NameNode에서 이름만 바뀌어 한 번에 일어난다.
 - 전송은 at-least-once다. 재시도하면 이미 전달된 메시지도 다시 보낸다.
   key가 article_id이고 Flink Sink가 URL 기준 upsert · 기업 연결 ON CONFLICT DO NOTHING이라 DB에 중복이 생기지 않는다.
 - Kafka 연결을 먼저 확인한다. 브로커가 없으면 수집(네이버 호출)도 하지 않고 실패한다.
@@ -20,6 +23,7 @@ import json
 import logging
 import os
 import sys
+import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -39,6 +43,8 @@ DEFAULT_RAW_NEWS_ROOT = "/raw/news"
 
 Writer = Callable[[str, str], object]
 Reader = Callable[[str], str | None]  # 파일이 없으면 None
+Renamer = Callable[[str, str], bool]  # 대상이 이미 있으면 False
+Deleter = Callable[[str], object]
 
 
 @dataclass
@@ -66,6 +72,30 @@ def raw_news_path(run_at: datetime, root: str | None = None) -> str:
     root = (root or os.getenv("RAW_NEWS_ROOT") or DEFAULT_RAW_NEWS_ROOT).rstrip("/")
     local = run_at.astimezone(KST)
     return f"{root}/dt={local:%Y-%m-%d}/news_{local:%H%M%S}.jsonl"
+
+
+def temp_raw_path(path: str) -> str:
+    """같은 폴더의 임시 경로. 점으로 시작해 Spark · Hive가 읽지 않는다."""
+    folder, name = path.rsplit("/", 1)
+    return f"{folder}/.{name}.tmp-{uuid.uuid4().hex[:12]}"
+
+
+def store_raw(path: str, content: str, *, write: Writer, rename: Renamer, delete: Deleter) -> None:
+    """임시 경로에 다 쓴 뒤 path로 rename한다. 실패하면 임시 파일을 지우고 예외를 그대로 낸다.
+
+    path에 이미 파일이 있으면 (겹쳐 돈 실행) 덮어쓰지 않고 실패한다. 다음 재시도가 그 파일을 재사용한다.
+    """
+    temp = temp_raw_path(path)
+    try:
+        write(temp, content)
+        if not rename(temp, path):
+            raise RuntimeError(f"raw file already exists, not overwritten: {path}")
+    except Exception:
+        try:
+            delete(temp)
+        except Exception:  # 지우지 못해도 임시 파일은 재시도에서 읽지 않는다
+            logger.warning("could not delete temp raw file: %s", temp, exc_info=True)
+        raise
 
 
 def collect_messages(sources: tuple[str, ...]) -> tuple[list[tuple[bytes, bytes]], list[SourceBatchResult]]:
@@ -122,6 +152,8 @@ def run_news_batch(
     producer: NewsProducer | None = None,
     write: Writer | None = None,
     read: Reader | None = None,
+    rename: Renamer | None = None,
+    delete: Deleter | None = None,
 ) -> NewsBatchResult:
     """한 번 수집해 HDFS에 원본을 남기고 Kafka로 보낸다. 실패하면 RuntimeError 계열을 던진다.
 
@@ -135,11 +167,13 @@ def run_news_batch(
         producer = NewsProducer(settings.kafka_bootstrap_servers, settings.kafka_topic_news)
     producer.ensure_topic()  # 브로커가 없으면 수집 전에 실패 (KafkaUnavailableError)
 
-    if write is None or read is None:
+    if None in (write, read, rename, delete):
         from storage import hdfs  # 테스트 · dry 실행에서는 불러오지 않는다
 
         write = write or hdfs.write_file
         read = read or hdfs.read_file
+        rename = rename or hdfs.rename_file
+        delete = delete or hdfs.delete_file
 
     result = NewsBatchResult(run_at=run_at.isoformat())
     path = raw_news_path(run_at)
@@ -163,7 +197,7 @@ def run_news_batch(
             return result
 
         lines = "".join(value.decode("utf-8") + "\n" for _, value in messages)
-        write(path, lines)
+        store_raw(path, lines, write=write, rename=rename, delete=delete)
         result.hdfs_path = path
         logger.info("stored %d raw articles: %s", len(messages), path)
 

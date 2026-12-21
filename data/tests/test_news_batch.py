@@ -18,12 +18,45 @@ RUN_AT = datetime(2026, 12, 21, 1, 30, tzinfo=timezone.utc)  # 한국 시간 10:
 SETTINGS = SimpleNamespace(kafka_bootstrap_servers="kafka:29092", kafka_topic_news=TOPIC)
 
 
+class FakeHdfs(dict):
+    """경로 -> 내용. write는 임시 경로에, rename이 최종 경로로 옮긴다 (대상이 있으면 False).
+
+    fail_write: 쓰다가 끊김 (잘린 내용을 임시 경로에 남기고 예외), fail_rename: rename 오류.
+    """
+
+    def __init__(self, *args, fail_write=False, fail_rename=False):
+        super().__init__(*args)
+        self.fail_write = fail_write
+        self.fail_rename = fail_rename
+        self.deleted = []
+
+    def write(self, path, content):
+        if self.fail_write:
+            self[path] = content[: len(content) // 2]
+            raise RuntimeError("HDFS write failed: connection reset")
+        self[path] = content
+
+    def rename(self, source, destination):
+        if self.fail_rename:
+            raise RuntimeError("HDFS rename failed: 500")
+        if destination in self:
+            return False
+        self[destination] = self.pop(source)
+        return True
+
+    def delete(self, path):
+        self.deleted.append(path)
+        return self.pop(path, None) is not None
+
+
 def run(collected, *, producer=None, sources=("naver_news", "rss_a"), hdfs=None):
     """collect를 source -> (기사 목록 | 예외)로 바꿔 끼우고 한 번 실행한다. (결과, 저장 기록, producer)
 
-    hdfs는 경로 -> 내용 dict로, 실행 사이에 같은 dict를 넘기면 재시도처럼 원본이 남아 있다.
+    hdfs는 FakeHdfs로, 실행 사이에 같은 것을 넘기면 재시도처럼 원본이 남아 있다.
+    저장 기록은 rename으로 최종 경로에 생긴 (경로, 내용)이다.
     """
     writes = []
+    hdfs = FakeHdfs() if hdfs is None else hdfs
     hdfs = {} if hdfs is None else hdfs
     producer = producer or NewsProducer("kafka:29092", TOPIC, producer=FakeProducer())
 
@@ -33,9 +66,11 @@ def run(collected, *, producer=None, sources=("naver_news", "rss_a"), hdfs=None)
             raise value
         return value, _stats(source)
 
-    def fake_write(path, content):
-        writes.append((path, content))
-        hdfs[path] = content
+    def fake_rename(source, destination):
+        renamed = hdfs.rename(source, destination)
+        if renamed:
+            writes.append((destination, hdfs[destination]))
+        return renamed
 
     with (
         patch.object(news_batch, "load_settings", return_value=SETTINGS),
@@ -45,8 +80,10 @@ def run(collected, *, producer=None, sources=("naver_news", "rss_a"), hdfs=None)
             RUN_AT,
             sources=sources,
             producer=producer,
-            write=fake_write,
+            write=hdfs.write,
             read=hdfs.get,
+            rename=fake_rename,
+            delete=hdfs.delete,
         )
     return result, writes, producer
 
@@ -140,7 +177,7 @@ def test_retry_resends_the_stored_raw_file_without_collecting_again():
         TOPIC,
         producer=FakeProducer(fail_keys=[message.make_article_id(second.url).encode()]),
     )
-    hdfs = {}
+    hdfs = FakeHdfs()
     with pytest.raises(RuntimeError, match="1 message"):
         run({"naver_news": [first, second], "rss_a": []}, producer=failing, hdfs=hdfs)
     [(path, stored)] = hdfs.items()
@@ -164,7 +201,7 @@ def test_first_run_collects_and_marks_raw_as_new():
 
 def test_broken_raw_file_stops_without_collecting_or_overwriting():
     path = news_batch.raw_news_path(RUN_AT)
-    hdfs = {path: '{"not": "a news message"}\n'}
+    hdfs = FakeHdfs({path: '{"not": "a news message"}\n'})
 
     with (
         patch.object(news_batch, "collect_messages") as collect_messages,
@@ -173,6 +210,83 @@ def test_broken_raw_file_stops_without_collecting_or_overwriting():
         run({"naver_news": [_article("1")], "rss_a": []}, hdfs=hdfs)
     collect_messages.assert_not_called()
     assert hdfs == {path: '{"not": "a news message"}\n'}
+
+
+def test_raw_file_is_written_to_temp_path_then_renamed():
+    hdfs = FakeHdfs()
+    written = []
+    original = hdfs.write
+
+    def spy(path, content):
+        written.append(path)
+        original(path, content)
+
+    hdfs.write = spy
+    result, _, _ = run({"naver_news": [_article("1")], "rss_a": []}, hdfs=hdfs)
+
+    [temp] = written
+    assert temp.startswith("/raw/news/dt=2026-12-21/.news_103000.jsonl.tmp-")
+    assert list(hdfs) == [result.hdfs_path]  # 임시 파일은 남지 않는다
+
+
+@pytest.mark.parametrize("failure", ["fail_write", "fail_rename"])
+def test_failed_upload_leaves_no_raw_file_and_retry_collects_again(failure):
+    path = news_batch.raw_news_path(RUN_AT)
+    hdfs = FakeHdfs(**{failure: True})
+
+    with pytest.raises(RuntimeError, match="HDFS"):
+        run({"naver_news": [_article("1"), _article("2")], "rss_a": []}, hdfs=hdfs)
+
+    # 잘린 내용이 최종 경로에 남지 않고, 임시 파일도 지웠다
+    assert path not in hdfs and dict(hdfs) == {}
+    assert len(hdfs.deleted) == 1
+
+    # 재시도는 원본이 없으니 새로 수집해 완전한 원본을 만든다
+    hdfs.fail_write = hdfs.fail_rename = False
+    result, writes, _ = run({"naver_news": [_article("1"), _article("2")], "rss_a": []}, hdfs=hdfs)
+    assert result.reused_raw is False
+    assert [p for p, _ in writes] == [path] and len(hdfs[path].splitlines()) == 2
+
+
+def test_existing_raw_file_is_not_overwritten_by_rename():
+    path = news_batch.raw_news_path(RUN_AT)
+    hdfs = FakeHdfs()
+    calls = []
+
+    def read(p):  # 읽을 때는 없었는데, 저장하기 전에 겹쳐 돈 실행이 먼저 만들었다
+        calls.append(p)
+        return None
+
+    def write(p, content):
+        hdfs.write(p, content)
+        hdfs[path] = "earlier run\n"
+
+    with (
+        patch.object(news_batch, "load_settings", return_value=SETTINGS),
+        patch.object(news_batch, "collect", return_value=([_article("1")], _stats("naver_news"))),
+        pytest.raises(RuntimeError, match="already exists, not overwritten"),
+    ):
+        news_batch.run_news_batch(
+            RUN_AT,
+            sources=("naver_news",),
+            producer=NewsProducer("kafka:29092", TOPIC, producer=FakeProducer()),
+            write=write,
+            read=read,
+            rename=hdfs.rename,
+            delete=hdfs.delete,
+        )
+    assert dict(hdfs) == {path: "earlier run\n"}
+
+
+def test_temp_file_delete_failure_keeps_original_error():
+    hdfs = FakeHdfs(fail_rename=True)
+
+    def broken_delete(path):
+        raise RuntimeError("namenode gone")
+
+    hdfs.delete = broken_delete
+    with pytest.raises(RuntimeError, match="HDFS rename failed"):
+        run({"naver_news": [_article("1")], "rss_a": []}, hdfs=hdfs)
 
 
 # ── storage.hdfs.read_file ──────────────────────────
@@ -197,6 +311,42 @@ def test_hdfs_read_file_returns_text_or_none_when_missing():
         pytest.raises(RuntimeError, match="HDFS read failed: 500"),
     ):
         hdfs.read_file("/raw/news/a.jsonl")
+
+
+def _json_response(status, body):
+    return SimpleNamespace(status_code=status, json=lambda: body)
+
+
+def test_hdfs_rename_file_reports_existing_destination():
+    from storage import hdfs
+
+    with patch.object(hdfs.requests, "put", return_value=_json_response(200, {"boolean": True})) as put:
+        assert hdfs.rename_file("/raw/news/.a.tmp-1", "/raw/news/a.jsonl") is True
+    params = put.call_args.kwargs["params"]
+    assert (params["op"], params["destination"]) == ("RENAME", "/raw/news/a.jsonl")
+
+    with patch.object(hdfs.requests, "put", return_value=_json_response(200, {"boolean": False})):
+        assert hdfs.rename_file("/raw/news/.a.tmp-1", "/raw/news/a.jsonl") is False
+
+    with (
+        patch.object(hdfs.requests, "put", return_value=_json_response(403, {})),
+        pytest.raises(RuntimeError, match="HDFS rename failed: 403"),
+    ):
+        hdfs.rename_file("/raw/news/.a.tmp-1", "/raw/news/a.jsonl")
+
+
+def test_hdfs_delete_file():
+    from storage import hdfs
+
+    with patch.object(hdfs.requests, "delete", return_value=_json_response(200, {"boolean": True})) as delete:
+        assert hdfs.delete_file("/raw/news/.a.tmp-1") is True
+    assert delete.call_args.kwargs["params"]["op"] == "DELETE"
+
+    with (
+        patch.object(hdfs.requests, "delete", return_value=_json_response(500, {})),
+        pytest.raises(RuntimeError, match="HDFS delete failed: 500"),
+    ):
+        hdfs.delete_file("/raw/news/.a.tmp-1")
 
 
 def test_result_is_json_serializable_for_xcom():
