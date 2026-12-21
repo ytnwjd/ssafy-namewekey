@@ -6,6 +6,12 @@ Flink 없이도 테스트할 수 있게 계산만 모았다. 잡 구성은 consu
 - 발행기는 최소 한 번 보내므로 같은 이벤트가 다시 올 수 있다. (방, 구간) 상태에
   이미 센 event_id를 두고 한 번만 센다.
 - ES 문서 id는 "방-구간"이라 같은 구간을 몇 번 다시 써도 결과가 같다 (덮어쓰기).
+- (방, 구간) 상태는 마지막으로 쓴 뒤 STATE_TTL이 지나면 지워진다. 상태가 지워진 구간에
+  이벤트가 오면 1부터 다시 세어 ES의 기존 집계를 덮어쓰므로, 구간이 끝난 지
+  LATE_LIMIT(STATE_TTL보다 짧게)가 지난 이벤트는 세지 않고 버린다.
+  상태는 구간 시작 뒤에야 쓰이므로 구간 시작 + STATE_TTL까지는 남아 있고,
+  LATE_LIMIT 안에 온 이벤트의 구간 상태는 지워지지 않았다.
+  잡을 처음 띄울 때 토픽에 쌓여 있던 오래된 이벤트도 같은 이유로 세지 않는다.
 - 이벤트에는 본문 · 이름이 없다. 보낸 사람 id는 Flink 상태에만 두고 ES에는 수만 쓴다.
 """
 
@@ -19,6 +25,10 @@ logger = logging.getLogger(__name__)
 
 EVENT_TYPE = "chat.message.created"
 BUCKET = timedelta(minutes=10)
+# (방, 구간) 상태를 지우는 시간 (Flink state TTL, 처리 시각 기준)
+STATE_TTL = timedelta(days=2)
+# 구간이 끝난 뒤 이만큼 지나 도착한 이벤트는 버린다. BUCKET + LATE_LIMIT < STATE_TTL이어야 한다
+LATE_LIMIT = timedelta(days=1)
 INDEX = "wekey-chat-activity"
 ROOM_TYPE_LABELS = {"all": "반 전체방", "company": "기업방", "topic": "주제방"}
 
@@ -44,6 +54,8 @@ class InvalidEvent(ValueError):
 
 
 def _parse_time(value: str) -> datetime:
+    if not isinstance(value, str):
+        raise InvalidEvent(f"시각이 문자열이 아님: {type(value).__name__}")
     moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if moment.tzinfo is None:
         raise InvalidEvent(f"시간대가 없는 시각: {value}")
@@ -99,17 +111,31 @@ def state_key(event: dict) -> str:
     return f"{event['room_id']}|{bucket_start(occurred_at):%Y%m%d%H%M}"
 
 
+def is_too_late(occurred_at: datetime, now: datetime) -> bool:
+    """구간이 끝난 지 LATE_LIMIT가 지났는지. 그 구간 상태는 이미 지워졌을 수 있다."""
+    return bucket_start(occurred_at) + BUCKET + LATE_LIMIT <= now
+
+
 def apply_event(state: dict | None, event: dict, now: datetime | None = None):
     """(방, 구간) 상태에 이벤트를 더한다. (다음 상태, ES 문서 또는 None)을 돌려준다.
 
-    이미 센 event_id면 상태를 그대로 두고 문서를 내지 않는다.
+    이미 센 event_id거나 너무 늦게 온 이벤트면 상태를 그대로 두고 문서를 내지 않는다.
     """
-    state = state or {"event_ids": [], "senders": []}
-    if event["event_id"] in state["event_ids"]:
-        return state, None
+    now = now or datetime.now(timezone.utc)
     occurred_at = event["occurred_at"]
     if isinstance(occurred_at, str):
         occurred_at = _parse_time(occurred_at)
+    if is_too_late(occurred_at, now):
+        logger.warning(
+            "chat event 버림: 구간이 끝난 지 %s 넘게 지남 (event_id=%s, occurred_at=%s)",
+            LATE_LIMIT,
+            event["event_id"],
+            occurred_at.isoformat(),
+        )
+        return state, None
+    state = state or {"event_ids": [], "senders": []}
+    if event["event_id"] in state["event_ids"]:
+        return state, None
     senders = state["senders"]
     if event["sender_id"] not in senders:
         senders = [*senders, event["sender_id"]]
@@ -123,7 +149,7 @@ def apply_event(state: dict | None, event: dict, now: datetime | None = None):
         "bucket_start": start.isoformat(),
         "message_count": len(next_state["event_ids"]),
         "sender_count": len(senders),
-        "updated_at": (now or datetime.now(timezone.utc)).isoformat(),
+        "updated_at": now.isoformat(),
     }
     return next_state, doc
 

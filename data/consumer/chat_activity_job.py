@@ -5,7 +5,8 @@
 - 처음 시작하면 토픽 처음부터, 그 뒤로는 커밋한 위치부터 읽는다.
 - (방, 구간) 상태는 체크포인트에 같이 저장된다. 재시작하면 상태와 Kafka 위치가 같이 되돌아가
   같은 이벤트를 다시 읽어도 수가 늘지 않는다. ES 문서는 덮어쓰기라 다시 써도 같다.
-- 지난 구간 상태는 2일 뒤 지운다 (그보다 늦게 온 중복은 다시 셀 수 있다).
+- 지난 구간 상태는 STATE_TTL(2일) 뒤 지운다. 구간이 끝난 지 LATE_LIMIT(1일)가 지난 이벤트는
+  세지 않아서, 상태가 지워진 구간을 1부터 다시 세어 ES 집계를 덮어쓰지 않는다.
 
 실행 (data 폴더, Kafka · Flink compose가 떠 있을 때):
   docker compose -f docker-compose.yml -f docker-compose-kafka.yml -f docker-compose-flink.yml \\
@@ -21,11 +22,9 @@ import logging
 import os
 from typing import Any
 
-from consumer.chat_activity import INDEX, EsWriter, apply_event, state_key, try_parse
+from consumer.chat_activity import INDEX, STATE_TTL, EsWriter, apply_event, state_key, try_parse
 
 logger = logging.getLogger(__name__)
-
-STATE_TTL_DAYS = 2
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -51,7 +50,9 @@ def create_count_function():
         def open(self, runtime_context: RuntimeContext):
             descriptor = ValueStateDescriptor("chat_bucket_v1", Types.STRING())
             descriptor.enable_time_to_live(
-                StateTtlConfig.new_builder(Time.days(STATE_TTL_DAYS)).build()
+                StateTtlConfig.new_builder(
+                    Time.milliseconds(int(STATE_TTL.total_seconds() * 1000))
+                ).build()
             )
             self.bucket = runtime_context.get_state(descriptor)
 
