@@ -1,12 +1,15 @@
 """채팅 활동 집계 계산 테스트 (Flink · ES 없이)."""
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from consumer.chat_activity import (
+    BUCKET,
+    LATE_LIMIT,
     MAPPINGS,
+    STATE_TTL,
     EsWriter,
     InvalidEvent,
     apply_event,
@@ -73,6 +76,9 @@ def test_parse_event_keeps_only_aggregate_fields():
         envelope(room_id=""),
         envelope(occurred_at="2026-12-21T05:03:12"),  # 시간대 없음
         envelope(occurred_at="어제"),
+        envelope(occurred_at=1766293392),  # 숫자 (epoch)
+        envelope(occurred_at=None),
+        envelope(occurred_at=["2026-12-21T05:03:12Z"]),
     ],
 )
 def test_parse_event_rejects_bad_envelopes(raw):
@@ -82,6 +88,8 @@ def test_parse_event_rejects_bad_envelopes(raw):
 
 def test_try_parse_returns_none_for_bad_event_and_json_for_good_one():
     assert try_parse("not json") is None
+    # 숫자 시각도 예외로 잡이 멈추지 않고 건너뛴다
+    assert try_parse(envelope(occurred_at=1766293392)) is None
     assert json.loads(try_parse(envelope()))["occurred_at"] == "2026-12-21T05:03:12.345000+00:00"
 
 
@@ -143,6 +151,32 @@ def test_late_event_goes_to_its_own_bucket():
     _, doc = apply_event(None, late, datetime(2026, 12, 21, 6, 5, tzinfo=timezone.utc))
 
     assert doc["bucket_start"] == "2026-12-21T05:50:00+00:00"
+
+
+def test_event_after_late_limit_is_dropped_without_overwriting_es():
+    # 05:00 구간에 3건을 센 뒤 상태가 TTL로 지워진 상황: 늦게 온 이벤트가 1건으로 덮어쓰면 안 된다
+    expired = NOW + STATE_TTL
+    late = event(event_id="late", occurred_at="2026-12-21T05:03:00Z")
+
+    state, doc = apply_event(None, late, expired)
+
+    assert doc is None
+    assert state is None
+
+
+def test_late_limit_boundary():
+    # 구간(05:00~05:10)이 끝나고 LATE_LIMIT 직전까지는 센다
+    end = datetime(2026, 12, 21, 5, 10, tzinfo=timezone.utc)
+
+    _, doc = apply_event(None, event(), end + LATE_LIMIT - timedelta(seconds=1))
+    assert doc["message_count"] == 1
+    _, doc = apply_event(None, event(), end + LATE_LIMIT)
+    assert doc is None
+
+
+def test_state_outlives_the_late_limit():
+    # 받는 마지막 순간에도 그 구간의 상태가 TTL로 지워지기 전이어야 한다
+    assert BUCKET + LATE_LIMIT < STATE_TTL
 
 
 def test_doc_id_is_room_and_bucket():
