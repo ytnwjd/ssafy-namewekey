@@ -102,10 +102,17 @@ GMS_CHAT_MODEL = env("GMS_CHAT_MODEL", default="") or "gpt-6-luna"
 # nginx가 API 응답을 60초까지 기다리므로 그보다 짧게
 GMS_TIMEOUT = int(env("GMS_TIMEOUT", default="") or 50)
 
+# 채널 레이어는 Redis에 메시지를 최대 5초(BZPOPMIN, brpop_timeout) 기다려 달라고 한다.
+# redis-py 8부터 읽기 시간 제한 기본값이 5초라,
+# 메시지 없는 채팅 연결이 5초마다 TimeoutError로 죽었다.
+# 기다리는 시간보다 넉넉하게 준다 (Redis가 정말 멈추면 10초 뒤 오류)
+CHANNEL_LAYER_SOCKET_TIMEOUT = 10
 CHANNEL_LAYERS = {
     "default": {
         "BACKEND": "channels_redis.core.RedisChannelLayer",
-        "CONFIG": {"hosts": [REDIS_URL]},
+        "CONFIG": {
+            "hosts": [{"address": REDIS_URL, "socket_timeout": CHANNEL_LAYER_SOCKET_TIMEOUT}]
+        },
     }
 }
 

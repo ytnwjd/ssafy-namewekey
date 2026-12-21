@@ -7,6 +7,7 @@ djangorestframework-simplejwt==5.5.1
 drf-spectacular==0.30.0
 channels==4.3.2
 channels-redis==4.3.0
+redis==8.2.1  # channels-redis가 버전을 고정하지 않아 빌드마다 바뀌지 않게 고정한다
 daphne==4.2.3
 django-environ==0.14.0
 psycopg[binary]==3.3.9
