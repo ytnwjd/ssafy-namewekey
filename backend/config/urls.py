@@ -28,3 +28,9 @@ urlpatterns = [
 ]
 
 handler500 = "apps.common.exceptions.server_error"
+
+from django.urls import include as trend_include, path as trend_path
+
+urlpatterns.insert(
+    0, trend_path("api/trends/", trend_include("apps.trends.urls"))
+)

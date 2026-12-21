@@ -1,0 +1,26 @@
+{
+  "index_patterns": [
+    "tech-mentions-*"
+  ],
+  "template": {
+    "mappings": {
+      "properties": {
+        "skill_id": {
+          "type": "keyword"
+        },
+        "window_size": {
+          "type": "keyword"
+        },
+        "window_start": {
+          "type": "date"
+        },
+        "window_end": {
+          "type": "date"
+        },
+        "mention_count": {
+          "type": "long"
+        }
+      }
+    }
+  }
+}
