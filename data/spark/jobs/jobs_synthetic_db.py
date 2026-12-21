@@ -4,10 +4,8 @@ import argparse
 import json
 import os
 import sys
-
 from datetime import date, datetime, time
 from zoneinfo import ZoneInfo
-
 
 KST = ZoneInfo("Asia/Seoul")
 
@@ -105,11 +103,7 @@ def parse_array(value):
     except (ValueError, TypeError):
         pass
 
-    return [
-        item.strip()
-        for item in value.split(",")
-        if item.strip()
-    ]
+    return [item.strip() for item in value.split(",") if item.strip()]
 
 
 def parse_datetime(value, end=False):
@@ -125,9 +119,9 @@ def parse_datetime(value, end=False):
             tzinfo=KST,
         )
 
-    result = datetime.fromisoformat(
-        value.replace("Z", "+00:00")
-    )
+    if value.endswith("Z"):
+        value = value[:-1] + "+00:00"
+    result = datetime.fromisoformat(value)
 
     if result.tzinfo is None:
         result = result.replace(tzinfo=KST)
@@ -139,11 +133,7 @@ def parse_datetime(value, end=False):
 def export_jobs(input_path):
     from pyspark.sql import SparkSession
 
-    spark = (
-        SparkSession.builder
-        .appName("wekey-synthetic-db-export")
-        .getOrCreate()
-    )
+    spark = SparkSession.builder.appName("wekey-synthetic-db-export").getOrCreate()
 
     spark.sparkContext.setLogLevel("WARN")
 
@@ -162,7 +152,8 @@ def export_jobs(input_path):
                 raise ValueError("Unexpected dataset purpose")
 
             print(
-                "JOB_RECORD=" + json.dumps(
+                "JOB_RECORD="
+                + json.dumps(
                     record,
                     ensure_ascii=False,
                 )
@@ -189,9 +180,7 @@ def build_params(record):
         "title": payload["title"],
         "description": payload["raw_text"],
         "keywords": parse_array(payload["keywords"]),
-        "source_job_codes": parse_array(
-            payload["source_job_codes"]
-        ),
+        "source_job_codes": parse_array(payload["source_job_codes"]),
         "location": payload["location"],
         "career_type": record["career_type"],
         "career_min": record["career_min"],
@@ -209,17 +198,28 @@ def build_params(record):
 
 
 # 3. PostgreSQL 적재
-def load_jobs():
+def connect_demo_db():
+    """격리된 시연 DB에만 연결한다. DB 이름과 사용자는 고정한다."""
     import psycopg
 
+    return psycopg.connect(
+        host=os.getenv("JOBS_DEMO_DB_HOST", "127.0.0.1"),
+        port=int(os.getenv("JOBS_DEMO_DB_PORT", "5432")),
+        dbname="wekey_jobs_demo",
+        user="wekey_jobs",
+        password=os.environ.get("JOBS_DEMO_DB_PASSWORD")
+        or os.environ["POSTGRES_PASSWORD"],
+        connect_timeout=10,
+    )
+
+
+def load_jobs():
     records = []
     expected = None
 
     for line in sys.stdin:
         if line.startswith("JOB_RECORD="):
-            records.append(
-                json.loads(line.split("=", 1)[1])
-            )
+            records.append(json.loads(line.split("=", 1)[1]))
 
         elif line.startswith("EXPORT_COMPLETE="):
             expected = int(line.split("=", 1)[1])
@@ -227,10 +227,7 @@ def load_jobs():
     if not records or expected != len(records):
         raise RuntimeError("Incomplete Spark export")
 
-    keys = {
-        (row["source"], row["source_id"])
-        for row in records
-    }
+    keys = {(row["source"], row["source_id"]) for row in records}
 
     if len(keys) != len(records):
         raise RuntimeError("Duplicate input jobs")
@@ -239,103 +236,110 @@ def load_jobs():
     relations = 0
     skipped = 0
     existing = 0
+    updated_roles = 0
+    expected_jobs = {}
 
-    with psycopg.connect(
-        host="127.0.0.1",
-        port=5432,
-        dbname="wekey_jobs_demo",
-        user="wekey_jobs",
-        password=os.environ["POSTGRES_PASSWORD"],
-        connect_timeout=10,
-    ) as conn:
+    with connect_demo_db() as conn, conn.cursor() as cur:
+        cur.execute("SELECT current_database(), current_user")
 
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT current_database(), current_user"
-            )
+        if cur.fetchone() != (
+            "wekey_jobs_demo",
+            "wekey_jobs",
+        ):
+            raise RuntimeError("Unexpected database")
 
-            if cur.fetchone() != (
-                "wekey_jobs_demo",
-                "wekey_jobs",
-            ):
-                raise RuntimeError("Unexpected database")
+        cur.execute("SELECT slug, id FROM skill")
 
-            cur.execute("SELECT slug, id FROM skill")
+        skills = dict(cur.fetchall())
 
-            skills = dict(cur.fetchall())
+        if not skills:
+            raise RuntimeError("Empty skill dictionary")
 
-            if not skills:
-                raise RuntimeError("Empty skill dictionary")
+        print("INPUT_COUNT:", len(records))
+        print("SKILL_COUNT:", len(skills))
 
-            print("INPUT_COUNT:", len(records))
-            print("SKILL_COUNT:", len(skills))
+        for record in records:
+            if record["source"] != "synthetic" or record["dataset_purpose"] != "demo":
+                raise RuntimeError("Unexpected dataset")
 
-            for record in records:
-                if (
-                    record["source"] != "synthetic"
-                    or record["dataset_purpose"] != "demo"
-                ):
-                    raise RuntimeError("Unexpected dataset")
+            if not record.get("posted_at") or record.get("review_required"):
+                skipped += 1
+                continue
 
-                if (
-                    not record.get("posted_at")
-                    or record.get("review_required")
-                ):
-                    skipped += 1
-                    continue
+            params = build_params(record)
 
-                params = build_params(record)
+            required = set(record["required_skill_candidates"])
+            preferred = set(record["preferred_skill_candidates"]) - required
+            expected_jobs[params["source_id"]] = required | preferred
+            cur.execute(INSERT_JOB, params)
 
-                cur.execute(INSERT_JOB, params)
+            result = cur.fetchone()
 
-                result = cur.fetchone()
+            if result is None:
+                if params["job_roles"]:
+                    cur.execute(
+                        "UPDATE job_posting SET job_roles=%s::text[], updated_at=NOW() "
+                        "WHERE source='synthetic' AND source_id=%s "
+                        "AND cardinality(job_roles)=0",
+                        (params["job_roles"], params["source_id"]),
+                    )
+                    updated_roles += cur.rowcount
+                existing += 1
+                continue
 
-                if result is None:
-                    if params["job_roles"]:
-                        cur.execute(
-                            "UPDATE job_posting SET job_roles=%s::text[], updated_at=NOW() "
-                            "WHERE source='synthetic' AND source_id=%s "
-                            "AND cardinality(job_roles)=0",
-                            (params["job_roles"], params["source_id"]),
-                        )
-                    existing += 1
-                    continue
+            job_id = result[0]
+            inserted += 1
 
-                job_id = result[0]
-                inserted += 1
+            required = set(record["required_skill_candidates"])
 
-                required = set(
-                    record["required_skill_candidates"]
+            preferred = set(record["preferred_skill_candidates"]) - required
+
+            for slug in sorted(required | preferred):
+                if slug not in skills:
+                    raise ValueError(f"Unknown skill: {slug}")
+
+                cur.execute(
+                    INSERT_SKILL,
+                    (
+                        job_id,
+                        skills[slug],
+                        slug in required,
+                    ),
                 )
 
-                preferred = set(
-                    record["preferred_skill_candidates"]
-                ) - required
+                relations += cur.rowcount
 
-                for slug in sorted(required | preferred):
-                    if slug not in skills:
-                        raise ValueError(
-                            f"Unknown skill: {slug}"
-                        )
+        cur.execute("SELECT source_id FROM job_posting WHERE source = 'synthetic'")
+        actual_ids = [row[0] for row in cur.fetchall()]
+        if len(actual_ids) != len(expected_jobs) or set(actual_ids) != set(
+            expected_jobs
+        ):
+            raise RuntimeError("Demo job identity mismatch")
+        cur.execute("""
+            SELECT j.source_id, s.slug FROM job_posting_skill js
+            JOIN job_posting j ON j.id = js.job_posting_id
+            JOIN skill s ON s.id = js.skill_id
+            WHERE j.source = 'synthetic'
+        """)
+        actual_pairs = cur.fetchall()
+        expected_pairs = {
+            (key, slug) for key, slugs in expected_jobs.items() for slug in slugs
+        }
+        if (
+            len(actual_pairs) != len(expected_pairs)
+            or set(actual_pairs) != expected_pairs
+        ):
+            raise RuntimeError("Demo skill relation mismatch")
 
-                    cur.execute(
-                        INSERT_SKILL,
-                        (
-                            job_id,
-                            skills[slug],
-                            slug in required,
-                        ),
-                    )
-
-                    relations += cur.rowcount
-
-            if inserted + skipped + existing != len(records):
-                raise RuntimeError("Job count mismatch")
+        if inserted + skipped + existing != len(records):
+            raise RuntimeError("Job count mismatch")
 
     print("INSERTED_JOBS:", inserted)
     print("INSERTED_SKILL_RELATIONS:", relations)
     print("SKIPPED_JOBS:", skipped)
     print("EXISTING_JOBS:", existing)
+    print("UPDATED_JOB_ROLES:", updated_roles)
+    print("EXPECTED_SKILL_RELATIONS:", len(expected_pairs))
     print("DATABASE_COMMIT_COMPLETE")
 
 
