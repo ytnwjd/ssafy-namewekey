@@ -2,9 +2,11 @@
 
 import os
 
-from consumer.bluesky_job_validation import validate_raw
 from consumer.bluesky_flink_state import attach_dedup
-from consumer.bluesky_skills import make_skill_id_extractor
+from consumer.bluesky_skills import (
+    attach_skill_filter,
+    make_skill_id_extractor,
+)
 from consumer.bluesky_windows import attach_windows
 from consumer.bluesky_window_sink import attach_es_sinks
 
@@ -23,31 +25,24 @@ def load_skill_ids():
 
 
 def build_job(env, slug_to_id, bootstrap_servers, es_endpoint, *, pg_enabled=False):
-    from pyflink.common import Types, WatermarkStrategy
-    from pyflink.common.serialization import SimpleStringSchema
-    from pyflink.datastream.connectors.kafka import (
-        KafkaOffsetResetStrategy,
-        KafkaOffsetsInitializer,
-        KafkaSource,
-    )
-
     env.enable_checkpointing(30_000)
 
     from consumer.bluesky_kafka_routing import attach_routing
 
     validated = attach_routing(env, bootstrap_servers)
-    unique = attach_dedup(validated)
     extract = make_skill_id_extractor(slug_to_id)
-    windows = attach_windows(unique, extract)
+    filtered = attach_skill_filter(validated, extract)
+    unique = attach_dedup(filtered)
+    windows = attach_windows(unique)
     outputs = attach_es_sinks(windows, es_endpoint)
 
     if pg_enabled:
         from pyflink.common import Types
-        from consumer.bluesky_pg_sink import PostgresWindowWriter
+        from consumer.bluesky_pg_function import PostgresWindowFunction
 
         for size, (stream, _) in windows.items():
             stream.map(
-                PostgresWindowWriter(),
+                PostgresWindowFunction(),
                 output_type=Types.STRING(),
             ).name(f"bluesky-pg-{size}").print()
 

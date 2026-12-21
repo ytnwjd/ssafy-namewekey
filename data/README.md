@@ -879,3 +879,57 @@ Spark는 기술별 `aliases` 패턴을 독립적으로 평가하고 기술마다
 
 - 키워드는 날마다 상위 10개만 저장하므로, 순위 밖 건수를 몰라 기간 비교에서는 순위 진입 · 이탈만 보여 준다.
 - 실제 뉴스 DB와 GMS를 함께 쓰는 Airflow 실행(DAG가 만든 PDF에 해설이 들어가는지)은 아직 확인하지 않았다.
+
+## Bluesky 트렌드 파이프라인
+
+### Kafka 토픽
+
+data/scripts/create_topics.sh에서 다음 토픽을 생성한다.
+
+| 토픽 | 파티션 | 복제 수 |
+|---|---:|---:|
+| bluesky.raw | 3 | 1 |
+| bluesky.dlq | 1 | 1 |
+
+data 디렉터리에서 Kafka 토픽 초기화를 실행한다.
+
+    docker compose -f docker-compose-kafka.yml run --rm kafka-init
+
+기존 토픽은 유지한다. 기존 파티션 수는 초기화 명령으로 변경되지 않는다.
+
+### PostgreSQL 실행 대상
+
+Bluesky Job의 POSTGRES_* 환경변수는 서비스 DB를 가리켜야 한다.
+load_skill_ids()는 서비스 DB의 skill 테이블을 조회한다.
+
+data/postgres/migrations/006_bluesky_mentions.sql은
+skill 테이블이 존재하는 서비스 DB에 적용한다.
+뉴스 전용 DB에는 적용하지 않는다.
+
+bluesky_skill_mention은 현재 SQL로 관리하는 집계 테이블이다.
+Django 모델로 편입할 때 기존 테이블과 제약 조건을 확인하고
+마이그레이션 소유권을 전환한다.
+
+운영 적용 전에 서비스 DB의 skill 데이터를 동기화한다.
+DB 접속 정보는 환경변수 또는 비밀 관리 시스템으로 전달한다.
+### Elasticsearch 템플릿 적용
+
+Bluesky 인덱스 생성 전에 템플릿을 Elasticsearch에 등록한다.
+
+템플릿 파일은
+`data/elasticsearch/templates/bluesky-tech-mentions.json`이다.
+
+Elasticsearch 접근 권한이 있는 환경에서 다음 요청을 실행한다.
+
+    PUT /_index_template/bluesky-tech-mentions
+
+요청 본문에는 위 JSON 파일의 내용을 사용한다.
+기존 인덱스의 필드 타입은 템플릿 등록으로 변경되지 않는다.
+기존 인덱스에 잘못된 매핑이 있다면 별도 재색인이 필요하다.
+
+### PostgreSQL 연결 수명주기
+
+Flink PG 연산자는 첫 쓰기 때 연결하고 이후 연결을 재사용한다.
+정상 종료 시 close()에서 연결을 정리한다.
+쓰기 실패 시 연결을 닫고 예외를 전파한다.
+프로세스 강제 종료 시 close() 호출은 보장되지 않는다.

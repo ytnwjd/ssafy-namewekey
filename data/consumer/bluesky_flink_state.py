@@ -17,12 +17,12 @@ from consumer.bluesky_dedup import (
 )
 
 
-STATE_TTL_DAYS = 35
+STATE_TTL_DAYS = 2
 
 
-def post_uri_key(raw: str) -> str:
+def post_uri_key(post) -> str:
     """검증된 메시지의 URI를 Flink Key로 사용한다."""
-    message = json.loads(raw)
+    message = json.loads(post[0])
     return message["payload"]["uri"]
 
 
@@ -47,7 +47,12 @@ class BlueskyDeduplicate(KeyedProcessFunction):
         self.first_cid = runtime_context.get_state(descriptor)
 
     def process_element(self, value, ctx):
-        message = json.loads(value)
+        raw, skill_ids = value
+
+        if not skill_ids:
+            return
+
+        message = json.loads(raw)
         uri = message["payload"]["uri"]
 
         previous_cid = self.first_cid.value()
@@ -68,12 +73,15 @@ class BlueskyDeduplicate(KeyedProcessFunction):
 
 
 def attach_dedup(stream):
-    """검증된 JSON 문자열 스트림에 URI 중복 제거를 연결한다."""
+    """기술 ID가 포함된 게시글 스트림에 URI 중복 제거를 연결한다."""
     return (
         stream
         .key_by(post_uri_key, key_type=Types.STRING())
         .process(
             BlueskyDeduplicate(),
-            output_type=Types.STRING(),
+            output_type=Types.TUPLE([
+                Types.STRING(),
+                Types.LIST(Types.STRING()),
+            ]),
         )
     )

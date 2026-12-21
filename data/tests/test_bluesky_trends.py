@@ -52,7 +52,7 @@ class BlueskyTrendTests(unittest.TestCase):
             lambda text: ["kafka", "flink", "kafka"],
         )
 
-        self.assertEqual(len(rows), 4)
+        self.assertEqual(len(rows), 6)
         self.assertTrue(all(row["count"] == 1 for row in rows))
 
         self.assertEqual(
@@ -73,7 +73,7 @@ class BlueskyTrendTests(unittest.TestCase):
             captured,
             ["Kafka와 Flink, Kafka를 공부합니다."],
         )
-        self.assertEqual(len(rows), 2)
+        self.assertEqual(len(rows), 3)
         self.assertNotIn("python", {r["skill_id"] for r in rows})
 
     def test_no_skills(self):
@@ -90,7 +90,7 @@ class BlueskyTrendTests(unittest.TestCase):
 
         self.assertEqual(
             {row["window_size"] for row in rows},
-            {"1h", "24h"},
+            {"1m", "1h", "24h"},
         )
 
 

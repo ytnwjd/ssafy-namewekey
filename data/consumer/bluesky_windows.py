@@ -24,6 +24,15 @@ def contribution_rows(raw, extract_skill_ids):
         )
 
 
+def enriched_contribution_rows(post):
+    """사전 추출된 기술 ID를 사용하여 윈도우 기여 데이터를 생성한다."""
+    raw, skill_ids = post
+    yield from contribution_rows(
+        raw,
+        lambda _: skill_ids,
+    )
+
+
 def sum_rows(left, right):
     return (
         left[0],
@@ -34,7 +43,7 @@ def sum_rows(left, right):
     )
 
 
-def attach_windows(unique_posts, extract_skill_ids):
+def attach_windows(unique_posts):
     from pyflink.common import Duration, Time, Types, WatermarkStrategy
     from pyflink.common.watermark_strategy import TimestampAssigner
     from pyflink.datastream import OutputTag
@@ -53,7 +62,7 @@ def attach_windows(unique_posts, extract_skill_ids):
             return int(value[4])
 
     def expand(raw):
-        yield from contribution_rows(raw, extract_skill_ids)
+        yield from enriched_contribution_rows(raw)
 
     rows = unique_posts.flat_map(
         expand,
