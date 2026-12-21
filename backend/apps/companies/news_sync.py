@@ -1,5 +1,8 @@
 """뉴스 DB(data/postgres) 기사를 서비스 DB(company_news)로 복사한다.
 
+- 복사하기 전에 서비스 기업 목록을 뉴스 DB company 테이블에 넣는다 (push_companies).
+  수집기(COMPANY_SOURCE=db)가 이 목록으로 검색 · 매칭해서, 사용자가 추가한 기업도 기사가 잡힌다.
+
 - 뉴스 DB의 company와 서비스 DB의 Company는 id가 다르므로 이름 · 별칭으로 짝을 짓는다.
   양쪽 모두 make_name_key(공백 제거 · 소문자)로 비교한다.
 - 한 키가 서비스 기업 둘 이상에 걸리면 어느 기업인지 알 수 없어 그 키는 쓰지 않는다.
@@ -32,6 +35,63 @@ JOIN company AS c ON c.id = ac.company_id
 WHERE a.published_at >= %s
 ORDER BY a.published_at DESC, a.id DESC
 """
+
+
+# 이름이 같은 뉴스 DB 기업은 별칭만 합친다 (yaml 시드 별칭을 지우지 않게 합집합)
+INSERT_COMPANY_SQL = """
+INSERT INTO company (name, aliases) VALUES (%s, %s)
+ON CONFLICT (name) DO UPDATE
+SET aliases = ARRAY(SELECT DISTINCT unnest(company.aliases || EXCLUDED.aliases) ORDER BY 1)
+WHERE NOT (company.aliases @> EXCLUDED.aliases)
+RETURNING (xmax = 0) AS inserted
+"""
+
+
+@dataclass
+class PushResult:
+    inserted: int = 0
+    updated: int = 0
+
+
+def service_companies():
+    """뉴스 DB에 넣을 서비스 기업 [(이름, 별칭)]. 숨긴 기업은 뺀다."""
+    companies = Company.objects.filter(is_hidden=False).order_by("id")
+    return [(name, list(aliases)) for name, aliases in companies.values_list("name", "aliases")]
+
+
+def push_companies(cursor, companies):
+    """서비스 기업 목록(service_companies)을 뉴스 DB company 테이블에 넣는다.
+
+    - 이름이 같은 뉴스 DB 기업이 있으면 별칭만 합친다.
+    - 이름은 다르지만 이름 · 별칭 키(make_name_key)가 이미 다른 뉴스 DB 기업에 있으면 넣지 않는다
+      ("LG CNS"와 "LGCNS"처럼 같은 기업이 두 번 검색되지 않게).
+    - 숨긴 기업은 넣지 않고, 뉴스 DB에서 지우지도 않는다 (연결된 기사가 같이 지워지므로).
+    """
+    cursor.execute("SELECT name, aliases FROM company")
+    news_names = set()
+    news_keys = set()
+    for name, aliases in cursor.fetchall():
+        news_names.add(name)
+        news_keys.update(key for key in map(make_name_key, [name, *(aliases or [])]) if key)
+
+    result = PushResult()
+
+    for name, aliases in companies:
+        keys = {key for key in map(make_name_key, [name, *aliases]) if key}
+        if name not in news_names and keys & news_keys:
+            continue
+
+        cursor.execute(INSERT_COMPANY_SQL, [name, aliases])
+        row = cursor.fetchone()
+        if row is not None:
+            if row[0]:
+                result.inserted += 1
+            else:
+                result.updated += 1
+        news_names.add(name)
+        news_keys.update(keys)
+
+    return result
 
 
 def clean_text(value):

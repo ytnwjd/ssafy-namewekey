@@ -91,7 +91,7 @@ services:
   # .env에 COMPOSE_PROFILES=news 를 넣을 때만 뜬다. 없으면 아래 세 서비스는 무시된다
   #   news-db        : 뉴스 DB (data/postgres/init.sql로 테이블 생성, 서비스 DB와 별도)
   #   news-collector : data/main.py가 네이버 API · RSS를 모아 뉴스 DB에 저장 (NEWS_COLLECT_INTERVAL_SECONDS마다)
-  #   news-sync      : sync_company_news로 최근 기사를 서비스 DB(company_news)에 복사 (NEWS_SYNC_INTERVAL_SECONDS마다)
+  #   news-sync      : sync_company_news로 서비스 기업 목록을 뉴스 DB에 넣고, 최근 기사를 서비스 DB(company_news)에 복사 (NEWS_SYNC_INTERVAL_SECONDS마다)
   news-db:
     image: pgvector/pgvector:pg16
     profiles: [news]
@@ -127,6 +127,8 @@ services:
       NAVER_CLIENT_ID: ${NAVER_CLIENT_ID:-}
       NAVER_CLIENT_SECRET: ${NAVER_CLIENT_SECRET:-}
       COLLECT_INTERVAL_SECONDS: ${NEWS_COLLECT_INTERVAL_SECONDS:-600}
+      # 검색 · 매칭 기업을 뉴스 DB company 테이블에서 읽는다 (news-sync가 사용자가 추가한 기업도 넣어 둠)
+      COMPANY_SOURCE: db
     depends_on:
       news-db:
         condition: service_healthy

@@ -13,7 +13,15 @@ from rest_framework_simplejwt.tokens import AccessToken
 from apps.accounts.models import Classroom, User
 from apps.companies.management.commands import sync_company_news as command
 from apps.companies.models import Company, CompanyNews
-from apps.companies.news_sync import NewsRow, clean_text, fetch_rows, sync_rows
+from apps.companies.news_sync import (
+    NewsRow,
+    PushResult,
+    clean_text,
+    fetch_rows,
+    push_companies,
+    service_companies,
+    sync_rows,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -226,6 +234,50 @@ def test_fetch_rows_reads_recent_articles_from_the_news_schema():
     assert (rows[0].company_name, rows[0].company_aliases) == ("네이버", ["NAVER"])
 
 
+def test_push_companies_adds_user_added_companies_to_the_news_db(naver):
+    """뉴스 DB company와 같은 테이블을 임시 스키마에 만들어 실제 SQL을 돌린다."""
+    naver.aliases = ["NAVER", "네이버주식회사"]
+    naver.save()
+    Company.objects.create(name="LGCNS")  # 뉴스 DB의 "LG CNS"와 같은 키
+    Company.objects.create(name="우리가추가한회사", aliases=["우추회"])
+    Company.objects.create(name="숨긴회사", is_hidden=True)
+    companies = service_companies()
+    assert "숨긴회사" not in [name for name, _ in companies]
+
+    with connection.cursor() as cursor:
+        cursor.execute("SHOW search_path")
+        search_path = cursor.fetchone()[0]
+        cursor.execute("CREATE SCHEMA news_src")
+        cursor.execute("SET search_path TO news_src")
+        try:
+            cursor.execute(
+                """
+                CREATE TABLE company (
+                    id SERIAL PRIMARY KEY, name TEXT NOT NULL UNIQUE,
+                    aliases TEXT[] NOT NULL DEFAULT '{}'
+                );
+                INSERT INTO company (name, aliases) VALUES ('네이버', '{NAVER}'), ('LG CNS', '{}');
+                """
+            )
+
+            first = push_companies(cursor, companies)
+            second = push_companies(cursor, companies)
+
+            cursor.execute("SELECT name, aliases FROM company ORDER BY id")
+            stored = cursor.fetchall()
+        finally:
+            cursor.execute(f"SET search_path TO {search_path}")
+
+    assert (first.inserted, first.updated) == (1, 1)
+    assert (second.inserted, second.updated) == (0, 0)  # 다시 돌려도 그대로
+    # 별칭은 합집합 (순서는 DB 정렬 규칙을 따름), 키가 같은 LGCNS · 숨긴 기업은 넣지 않음
+    assert [(name, set(aliases)) for name, aliases in stored] == [
+        ("네이버", {"NAVER", "네이버주식회사"}),
+        ("LG CNS", set()),
+        ("우리가추가한회사", {"우추회"}),
+    ]
+
+
 # ---------- 명령 ----------
 
 
@@ -242,6 +294,7 @@ class FakeConnection:
 
 def test_command_copies_rows_and_reports_unmatched(naver, monkeypatch):
     monkeypatch.setattr(command, "news_connection", FakeConnection)
+    monkeypatch.setattr(command, "push_companies", lambda cursor, companies: PushResult())
     monkeypatch.setattr(
         command, "fetch_rows", lambda cursor, since: [row(1, "네이버"), row(2, "없는기업")]
     )
@@ -257,12 +310,34 @@ def test_command_copies_rows_and_reports_unmatched(naver, monkeypatch):
 def test_command_dry_run(naver, monkeypatch):
     monkeypatch.setattr(command, "news_connection", FakeConnection)
     monkeypatch.setattr(command, "fetch_rows", lambda cursor, since: [row(1, "네이버")])
+    pushed = []
+    monkeypatch.setattr(command, "push_companies", lambda cursor, companies: pushed.append(cursor))
     out = StringIO()
 
     call_command("sync_company_news", "--dry-run", stdout=out)
 
     assert not CompanyNews.objects.exists()
+    assert pushed == []  # dry-run은 뉴스 DB에 기업 목록도 쓰지 않는다
     assert out.getvalue().startswith("[dry-run]")
+
+
+def test_command_pushes_companies_before_copying(naver, monkeypatch):
+    monkeypatch.setattr(command, "news_connection", FakeConnection)
+    calls = []
+    monkeypatch.setattr(
+        command,
+        "push_companies",
+        lambda cursor, companies: calls.append("push") or PushResult(2, 1),
+    )
+    monkeypatch.setattr(
+        command, "fetch_rows", lambda cursor, since: calls.append("fetch") or [row(1, "네이버")]
+    )
+    out = StringIO()
+
+    call_command("sync_company_news", stdout=out)
+
+    assert calls == ["push", "fetch"]
+    assert "뉴스 DB 기업 목록: 새로 2곳, 별칭 갱신 1곳" in out.getvalue()
 
 
 def test_command_needs_news_db_settings(settings):
