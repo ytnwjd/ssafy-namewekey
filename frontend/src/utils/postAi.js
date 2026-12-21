@@ -45,6 +45,19 @@ export function applyAiDraft(draft, result) {
   }
 }
 
+/**
+ * AI 초안을 요청한다. 기다리는 동안 종류가 바뀌면 그 응답은 지금 글에 맞지 않으니 쓰지 않는다.
+ * create(payload)는 API 호출, currentCategory()는 응답이 온 시점의 종류를 돌려준다.
+ * 결과: { result, stale }. stale이면 사용량만 반영하고 편집기에는 채우지 않는다
+ */
+export async function requestAiDraft({ category, memo, create, currentCategory }) {
+  const result = await create({ category, memo })
+  return { result, stale: currentCategory() !== category }
+}
+
+export const STALE_DRAFT_MESSAGE =
+  '초안을 만드는 사이 종류가 바뀌어서 채우지 않았어요. 다시 만들어 주세요.'
+
 /** 추천 태그 중 아직 안 넣은 것만 */
 export function newSuggestions(tags, suggested) {
   const taken = new Set(tags.map((tag) => tag.toLowerCase()))

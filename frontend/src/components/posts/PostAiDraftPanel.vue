@@ -6,7 +6,14 @@ import Textarea from 'primevue/textarea'
 import { computed, ref } from 'vue'
 
 import { createPostAiDraft } from '@/api/posts'
-import { aiFailure, MEMO_MAX, memoError, remainingOf } from '@/utils/postAi'
+import {
+  aiFailure,
+  MEMO_MAX,
+  memoError,
+  remainingOf,
+  requestAiDraft,
+  STALE_DRAFT_MESSAGE,
+} from '@/utils/postAi'
 
 const props = defineProps({
   /** 지금 고른 종류. 비어 있으면 먼저 고르게 한다 */
@@ -16,7 +23,8 @@ const props = defineProps({
   disabled: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['apply', 'usage'])
+// busy: 초안을 만드는 동안 true (부모는 그동안 종류를 못 바꾸게 막는다)
+const emit = defineEmits(['apply', 'usage', 'busy'])
 
 const open = ref(false)
 const memo = ref('')
@@ -40,9 +48,19 @@ async function generate() {
   }
 
   isLoading.value = true
+  emit('busy', true)
   try {
-    const result = await createPostAiDraft({ category: props.category, memo: memo.value })
+    const { result, stale } = await requestAiDraft({
+      category: props.category,
+      memo: memo.value,
+      create: createPostAiDraft,
+      currentCategory: () => props.category,
+    })
     emit('usage', result.usage)
+    if (stale) {
+      error.value = STALE_DRAFT_MESSAGE
+      return
+    }
     emit('apply', result)
   } catch (failure) {
     const { message, limitReached } = aiFailure(failure)
@@ -52,6 +70,7 @@ async function generate() {
     }
   } finally {
     isLoading.value = false
+    emit('busy', false)
   }
 }
 </script>

@@ -158,6 +158,9 @@ async function loadAiUsage() {
   }
 }
 
+// AI 초안을 만드는 중인지. 그동안 종류를 바꾸면 다른 종류의 초안이 채워질 수 있어 막는다
+const isDrafting = ref(false)
+
 function applyDraft(result) {
   if (
     willOverwrite(draft.value) &&
@@ -331,6 +334,7 @@ onBeforeUnmount(() => controller?.abort())
         :disabled="isSaving"
         @apply="applyDraft"
         @usage="setUsage('draft', $event)"
+        @busy="isDrafting = $event"
       />
 
       <div class="row">
@@ -342,7 +346,7 @@ onBeforeUnmount(() => controller?.abort())
             option-label="label"
             option-value="value"
             placeholder="종류 고르기"
-            :disabled="isSaving"
+            :disabled="isSaving || isDrafting"
             :invalid="Boolean(fieldError('category'))"
             aria-describedby="post-category-error"
           />

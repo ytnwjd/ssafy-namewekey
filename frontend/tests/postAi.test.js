@@ -9,6 +9,7 @@ import {
   mergeTags,
   newSuggestions,
   remainingOf,
+  requestAiDraft,
   willOverwrite,
 } from '@/utils/postAi'
 import { TAGS_MAX } from '@/utils/posts'
@@ -86,5 +87,43 @@ describe('aiFailure', () => {
       limitReached: true,
     })
     expect(aiFailure({}).limitReached).toBe(false)
+  })
+})
+
+describe('requestAiDraft', () => {
+  const response = { title: '면접 후기', body: '본문', tags: [], usage: { used: 1, limit: 10 } }
+
+  it('보낸 종류 그대로면 응답을 쓴다', async () => {
+    const sent = []
+    const { result, stale } = await requestAiDraft({
+      category: 'interview',
+      memo: '메모',
+      create: async (payload) => {
+        sent.push(payload)
+        return response
+      },
+      currentCategory: () => 'interview',
+    })
+
+    expect(sent).toEqual([{ category: 'interview', memo: '메모' }])
+    expect(result).toBe(response)
+    expect(stale).toBe(false)
+  })
+
+  it('기다리는 사이 종류가 바뀌면 stale (이전 종류 초안을 채우지 않는다)', async () => {
+    let category = 'interview'
+    const { result, stale } = await requestAiDraft({
+      category,
+      memo: '메모',
+      create: async () => {
+        category = 'coding_test'
+        return response
+      },
+      currentCategory: () => category,
+    })
+
+    expect(stale).toBe(true)
+    // 요청은 이미 썼으니 사용량은 반영할 수 있게 결과는 돌려준다
+    expect(result.usage).toEqual({ used: 1, limit: 10 })
   })
 })
