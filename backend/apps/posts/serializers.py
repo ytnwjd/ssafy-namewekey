@@ -194,3 +194,68 @@ class PostListParamsSerializer(serializers.Serializer):
     status = serializers.ChoiceField(choices=Post.Status.choices, default=Post.Status.PUBLISHED)
     page = serializers.IntegerField(min_value=1, required=False)
     page_size = serializers.IntegerField(min_value=1, max_value=100, required=False)
+
+
+MEMO_MIN = 20
+MEMO_MAX = 8000
+TAG_SOURCE_MIN = 10
+
+
+class PostAiUsageSerializer(serializers.Serializer):
+    """오늘 쓴 횟수와 하루 한도."""
+
+    used = serializers.IntegerField()
+    limit = serializers.IntegerField()
+
+
+class PostAiUsageResponseSerializer(serializers.Serializer):
+    """AI 초안 · 태그 추천의 오늘 사용량."""
+
+    draft = PostAiUsageSerializer()
+    tags = PostAiUsageSerializer()
+
+
+class PostAiDraftRequestSerializer(serializers.Serializer):
+    """AI 초안 요청. 붙여 넣은 메모로 제목 · 본문 · 태그를 만든다 (저장하지 않음)."""
+
+    category = serializers.ChoiceField(choices=Post.Category.choices)
+    memo = serializers.CharField(
+        min_length=MEMO_MIN,
+        max_length=MEMO_MAX,
+        error_messages={
+            "min_length": f"메모를 {MEMO_MIN}자 이상 붙여 넣어 주세요.",
+            "max_length": f"메모는 {MEMO_MAX}자까지 넣을 수 있어요.",
+        },
+    )
+
+
+class PostAiDraftResponseSerializer(serializers.Serializer):
+    """AI 초안. 편집기에 채워 넣고 사용자가 고친 뒤 저장한다."""
+
+    title = serializers.CharField()
+    body = serializers.CharField()
+    tags = serializers.ListField(child=serializers.CharField())
+    usage = PostAiUsageSerializer()
+
+
+class PostAiTagsRequestSerializer(serializers.Serializer):
+    """태그 추천 요청. 지금 쓰고 있는 제목 · 본문."""
+
+    title = serializers.CharField(max_length=TITLE_MAX, allow_blank=True, default="")
+    body = serializers.CharField(
+        max_length=BODY_MAX, allow_blank=True, trim_whitespace=False, default=""
+    )
+
+    def validate(self, attrs):
+        if len((attrs["title"] + attrs["body"]).strip()) < TAG_SOURCE_MIN:
+            raise serializers.ValidationError(
+                {"body": [f"제목이나 본문을 {TAG_SOURCE_MIN}자 이상 써 주세요."]}
+            )
+        return attrs
+
+
+class PostAiTagsResponseSerializer(serializers.Serializer):
+    """추천 태그 (3~5개, 작성자가 골라서 넣는다)."""
+
+    tags = serializers.ListField(child=serializers.CharField())
+    usage = PostAiUsageSerializer()
