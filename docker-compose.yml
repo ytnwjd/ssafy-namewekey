@@ -1,4 +1,4 @@
-# 서비스 실행 (웹 · 백엔드 · DB · Redis). 기업 뉴스 수집은 news 프로필(아래), 나머지 데이터 파이프라인은 data/의 compose 파일로 따로 띄운다.
+# 서비스 실행 (웹 · 백엔드 · DB · Redis). 기업 뉴스 수집은 news 프로필, 통합 검색(ES)은 search 프로필(아래), 나머지 데이터 파이프라인은 data/의 compose 파일로 따로 띄운다.
 #
 #   cp .env.example .env   # 값 채우기
 #   docker compose up -d --build
@@ -160,9 +160,55 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # ── 통합 검색 (search 프로필) ──
+  # .env에 COMPOSE_PROFILES=search (뉴스도 쓰면 news,search)와 ELASTICSEARCH_URL=http://elasticsearch:9200 을 넣을 때만 뜬다
+  #   elasticsearch : 검색 엔진 (nori 한국어 분석기 포함, 바깥 포트는 열지 않음)
+  #   search-sync   : rebuild_search_index로 위키 · 자료 · 공고 인덱스를 새로 만든다 (시작할 때 한 번, 그 뒤 SEARCH_REINDEX_INTERVAL_SECONDS마다)
+  #                   평소 변경은 backend가 저장할 때 바로 반영하고, 이것은 SQL로 들어온 공고 · 빠진 변경을 맞춘다
+  #                   같은 주기에 sync_activity_index로 반 활동 인덱스(Kibana 반 활동 대시보드용)도 새로 만든다
+  elasticsearch:
+    image: wekey-elasticsearch:8.17.1
+    build:
+      context: ./data/elasticsearch
+    profiles: [search]
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      # 지워진 검색 인덱스로 문서가 들어와도 nori 매핑 없는 인덱스가 저절로 생기지 않게
+      # (SEARCH_INDEX_PREFIX 기본값 wekey 기준. 다른 인덱스는 자동 생성 허용)
+      action.auto_create_index: "-wekey-wiki*,-wekey-posts*,-wekey-jobs*,+*"
+      ES_JAVA_OPTS: "-Xms${SEARCH_ES_HEAP:-512m} -Xmx${SEARCH_ES_HEAP:-512m}"
+    volumes:
+      - esdata:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s' > /dev/null"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 30s
+    restart: unless-stopped
+
+  search-sync:
+    <<: *backend
+    profiles: [search]
+    # 한 번 실패해도 멈추지 않고 다음 주기에 다시 돌린다 (그동안 검색은 옛 인덱스로 계속된다)
+    command: >
+      sh -c "while true; do
+      python manage.py rebuild_search_index || echo 'rebuild_search_index 실패, 다음 주기에 다시 시도';
+      python manage.py sync_activity_index || echo 'sync_activity_index 실패, 다음 주기에 다시 시도';
+      sleep $${SEARCH_REINDEX_INTERVAL_SECONDS:-3600};
+      done"
+    depends_on:
+      backend-init:
+        condition: service_completed_successfully
+      elasticsearch:
+        condition: service_healthy
+    restart: unless-stopped
+
 volumes:
   pgdata:
   redisdata:
   media:
   static:
   newsdata:
+  esdata:

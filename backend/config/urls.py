@@ -22,8 +22,15 @@ urlpatterns = [
     path("api/v1/", include("apps.jobs.urls")),
     path("api/v1/", include("apps.companies.urls")),
     path("api/v1/", include("apps.cover_letters.urls")),
+    path("api/v1/", include("apps.search.urls")),
     # 항상 마지막에 둔다. 등록되지 않은 API도 공통 에러 형식으로 응답한다
     re_path(r"^api/(?:.*/)?$", api_not_found),
 ]
 
 handler500 = "apps.common.exceptions.server_error"
+
+from django.urls import include as trend_include, path as trend_path
+
+urlpatterns.insert(
+    0, trend_path("api/trends/", trend_include("apps.trends.urls"))
+)
