@@ -4,6 +4,7 @@ from django.contrib import admin
 from django.utils import timezone
 
 from apps.posts.models import Post
+from apps.search.indexing import schedule
 
 # admin에서 바꿀 수 있는 필드. 나머지는 작성자가 API로 고치는 내용이라 보기만 한다
 EDITABLE_FIELDS = ("is_hidden",)
@@ -38,11 +39,21 @@ class PostAdmin(admin.ModelAdmin):
     @admin.action(description="선택한 글 숨기기")
     def hide_posts(self, request, queryset):
         """목록에서 여러 글을 한 번에 숨긴다. 숨김 필드만 바꾼다."""
+        pks = list(queryset.values_list("pk", flat=True))
         count = queryset.update(is_hidden=True, updated_at=timezone.now())
+        self._reindex(pks)
         self.message_user(request, f"{count}개 글을 숨겼어요.")
 
     @admin.action(description="선택한 글 숨김 해제")
     def unhide_posts(self, request, queryset):
         """숨긴 글을 다시 보이게 한다."""
+        pks = list(queryset.values_list("pk", flat=True))
         count = queryset.update(is_hidden=False, updated_at=timezone.now())
+        self._reindex(pks)
         self.message_user(request, f"{count}개 글의 숨김을 풀었어요.")
+
+    @staticmethod
+    def _reindex(pks):
+        """queryset.update는 시그널이 없어 검색 색인에 직접 알린다."""
+        for pk in pks:
+            schedule("posts", pk)
