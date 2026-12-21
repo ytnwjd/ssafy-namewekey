@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
 
 import { refreshAccessToken } from '@/api/client'
-import { useChatSocket } from '@/composables/useChatSocket'
+import { READY_TIMEOUT, useChatSocket } from '@/composables/useChatSocket'
 import { useAuthStore } from '@/stores/auth'
 
 vi.mock('@/api/client', () => ({
@@ -53,6 +53,8 @@ let onOpen
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   vi.stubGlobal('WebSocket', FakeSocket)
+  // 재연결 간격을 흩뜨리지 않고 그 단계의 최대값으로 (Math.random() → 거의 1)
+  vi.spyOn(Math, 'random').mockReturnValue(0.9999999)
   vi.stubGlobal('window', { location: { protocol: 'https:', host: 'wekey.test' } })
   FakeSocket.all = []
   setActivePinia(createPinia())
@@ -67,6 +69,7 @@ afterEach(() => {
   scope.stop()
   vi.useRealTimers()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 // 거절된 연결: 열리고 바로 닫힌다 (chat.ready 없음)
@@ -86,6 +89,57 @@ describe('연결 성공', () => {
     expect(socket.status.value).toBe('open')
     expect(onOpen).toHaveBeenCalledOnce()
     expect(socket.send('안녕', 'c1')).toBe(true)
+  })
+})
+
+describe('chat.ready를 못 받을 때', () => {
+  it('열렸지만 chat.ready가 안 오면 (옛 서버) 끊고 다시 연결한다', () => {
+    const first = latest()
+    first.close = vi.fn()
+    first.open()
+
+    vi.advanceTimersByTime(READY_TIMEOUT - 1)
+    expect(socket.status.value).toBe('connecting')
+    vi.advanceTimersByTime(1)
+
+    expect(first.close).toHaveBeenCalledOnce()
+    expect(socket.status.value).toBe('reconnecting')
+    expect(socket.send('안녕', 'c1')).toBe(false)
+    // 우리가 닫은 연결의 onclose는 다시 연결을 또 걸지 않는다
+    expect(first.onclose).toBeNull()
+
+    vi.advanceTimersByTime(1000)
+    expect(FakeSocket.all).toHaveLength(2)
+    // 새 서버로 바뀌어 chat.ready가 오면 연결된다
+    latest().open()
+    latest().ready()
+    expect(socket.status.value).toBe('open')
+    expect(onOpen).toHaveBeenCalledOnce()
+  })
+
+  it('chat.ready를 받은 뒤에는 시간이 지나도 끊지 않는다', () => {
+    latest().close = vi.fn()
+    latest().open()
+    latest().ready()
+
+    vi.advanceTimersByTime(READY_TIMEOUT * 3)
+
+    expect(latest().close).not.toHaveBeenCalled()
+    expect(FakeSocket.all).toHaveLength(1)
+    expect(socket.status.value).toBe('open')
+  })
+
+  it('계속 chat.ready가 안 오면 간격을 늘려 가며 다시 연결한다', () => {
+    latest().open()
+    vi.advanceTimersByTime(READY_TIMEOUT)
+    vi.advanceTimersByTime(1000)
+    latest().open()
+    vi.advanceTimersByTime(READY_TIMEOUT)
+
+    vi.advanceTimersByTime(1999)
+    expect(FakeSocket.all).toHaveLength(2)
+    vi.advanceTimersByTime(1)
+    expect(FakeSocket.all).toHaveLength(3)
   })
 })
 
