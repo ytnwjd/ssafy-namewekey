@@ -1,4 +1,4 @@
-"""Use a separate Django Python environment on the Airflow worker."""
+"""Service matching writer. Spark fixture matching stays on its isolated DB."""
 import os
 import subprocess
 from datetime import timedelta
@@ -29,6 +29,8 @@ def refresh_matches():
             if not value.strip():
                 raise ValueError("Missing service database setting " + key)
             env["POSTGRES_" + key] = value
+        if env["POSTGRES_HOST"] == "wekey-sprint-service-pg" or env["POSTGRES_DB"] == "wekey_verify":
+            raise ValueError("Service matching cannot target the Spark fixture database")
         env["DJANGO_SETTINGS_MODULE"] = env["WEKEY_DJANGO_SETTINGS_MODULE"]
         env.pop("PYTHONHOME", None)
         env["PYTHONPATH"] = os.pathsep.join([str(backend), str(backend.parent)])
