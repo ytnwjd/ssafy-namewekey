@@ -17,14 +17,42 @@ TAG_MAX = 30
 TAGS_MAX = 10
 EXCERPT_MAX = 120
 
-# 목록 미리보기에서 지울 Markdown 기호. 글자에 붙는 강조 기호는 띄우지 않고 지운다
-_BLOCK_MARKS = re.compile(r"```.*?```|[#>\[\]()!|-]", re.DOTALL)
-_INLINE_MARKS = re.compile(r"[`*_~]")
+# 목록 미리보기에서 지울 Markdown 문법. 기호 자체를 지우지 않고 문법으로 쓰였을 때만 지운다
+# (본문 속 dp[i] · (필수) · 2026-12-21 · snake_case · 합격! 은 그대로 둔다)
+_CODE_BLOCK = re.compile(r"```.*?(```|\Z)", re.DOTALL)
+_IMAGE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
+_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+# 줄 앞: 인용 · 제목 · 목록 · 할 일 목록 기호 (인용 안 목록처럼 겹쳐도 다 지운다)
+_LINE_PREFIX = re.compile(
+    r"^[ \t]*(?:>[ \t]?|#{1,6}[ \t]+|[-*+][ \t]+(?:\[[ xX]\][ \t]+)?|\d+[.)][ \t]+)+",
+    re.MULTILINE,
+)
+_RULE_LINE = re.compile(r"^[ \t]*(?:[-*_][ \t]*){3,}$", re.MULTILINE)  # 구분선
+_TABLE_RULE = re.compile(
+    r"^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?[ \t]*$", re.MULTILINE
+)
+_TABLE_ROW = re.compile(r"^[ \t]*\|.*$", re.MULTILINE)
+_INLINE_CODE = re.compile(r"`([^`\n]*)`")
+_BOLD = re.compile(r"(\*\*|__)(?=\S)(.+?)(?<=\S)\1")
+_STRIKE = re.compile(r"~~(?=\S)(.+?)(?<=\S)~~")
+_ITALIC_STAR = re.compile(r"(?<![\w*])\*(?=\S)(.+?)(?<=\S)\*(?![\w*])")
+_ITALIC_UNDERSCORE = re.compile(r"(?<!\w)_(?=\S)(.+?)(?<=\S)_(?!\w)")
 
 
 def make_excerpt(body):
-    """목록 미리보기. Markdown 기호와 줄바꿈을 지우고 앞 120자만."""
-    text = _INLINE_MARKS.sub("", _BLOCK_MARKS.sub(" ", body))
+    """목록 미리보기. Markdown 문법과 줄바꿈을 지우고 앞 120자만."""
+    text = _CODE_BLOCK.sub(" ", body)
+    text = _IMAGE.sub(r"\1", text)
+    text = _LINK.sub(r"\1", text)
+    text = _TABLE_RULE.sub(" ", text)
+    text = _TABLE_ROW.sub(lambda row: row.group(0).replace("|", " "), text)
+    text = _RULE_LINE.sub(" ", text)
+    text = _LINE_PREFIX.sub("", text)
+    text = _INLINE_CODE.sub(r"\1", text)
+    text = _BOLD.sub(r"\2", text)
+    text = _STRIKE.sub(r"\1", text)
+    text = _ITALIC_STAR.sub(r"\1", text)
+    text = _ITALIC_UNDERSCORE.sub(r"\1", text)
     text = " ".join(text.split())
     return text if len(text) <= EXCERPT_MAX else text[:EXCERPT_MAX].rstrip() + "…"
 
