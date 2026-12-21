@@ -209,9 +209,21 @@ def build_params(record):
 
 
 # 3. PostgreSQL 적재
-def load_jobs():
+def connect_demo_db():
+    """격리된 시연 DB에만 연결한다. DB 이름과 사용자는 고정한다."""
     import psycopg
 
+    return psycopg.connect(
+        host=os.getenv("JOBS_DEMO_DB_HOST", "127.0.0.1"),
+        port=int(os.getenv("JOBS_DEMO_DB_PORT", "5432")),
+        dbname="wekey_jobs_demo",
+        user="wekey_jobs",
+        password=os.environ.get("JOBS_DEMO_DB_PASSWORD") or os.environ["POSTGRES_PASSWORD"],
+        connect_timeout=10,
+    )
+
+
+def load_jobs():
     records = []
     expected = None
 
@@ -240,14 +252,7 @@ def load_jobs():
     skipped = 0
     existing = 0
 
-    with psycopg.connect(
-        host="127.0.0.1",
-        port=5432,
-        dbname="wekey_jobs_demo",
-        user="wekey_jobs",
-        password=os.environ["POSTGRES_PASSWORD"],
-        connect_timeout=10,
-    ) as conn:
+    with connect_demo_db() as conn:
 
         with conn.cursor() as cur:
             cur.execute(
@@ -354,3 +359,8 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+
+
+
