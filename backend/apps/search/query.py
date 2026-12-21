@@ -7,6 +7,10 @@
 - 하이라이트도 ES에 남은 옛 내용일 수 있다 (숨긴 섹션 · 고치기 전 본문).
   지금 DB 내용에 그대로 들어 있을 때만 쓰고, 아니면 지금 내용으로 미리보기를 만든다.
 - 제목 · 미리보기는 HTML로 준다. 검색어는 <mark>로 감싸고 나머지는 이스케이프한다 (encoder=html).
+- 시연 마스킹(DEMO_MASKING)이 켜져 있으면 동의하지 않은 사람의
+  개인 위키 제목 · 자료 작성자 이름을 가린다. 이름으로 찾으면 가린 결과가
+  누구인지 드러나서, 검색어가 그 사람 이름에 걸리는 개인 위키는 빼낸다
+  (위키 멤버 검색과 같은 규칙).
 """
 
 import html
@@ -14,6 +18,7 @@ import html
 from django.utils.html import escape
 from rest_framework import serializers
 
+from apps.accounts.masking import is_masked, mask_name
 from apps.common.permissions import is_root
 from apps.jobs.models import JobPosting
 from apps.posts.models import Post
@@ -130,7 +135,9 @@ def _load_visible(kind, user, ids):
     """DB에서 다시 읽어 볼 수 있는 것만 {pk: 행}."""
     if kind == "wiki":
         rows = (
-            WikiDocument.objects.select_related("company").prefetch_related("sections").in_bulk(ids)
+            WikiDocument.objects.select_related("company", "owner")
+            .prefetch_related("sections")
+            .in_bulk(ids)
         )
         return {pk: row for pk, row in rows.items() if can_view_document(user, row)}
     if kind == "posts":
@@ -139,17 +146,37 @@ def _load_visible(kind, user, ids):
     return JobPosting.objects.in_bulk(ids)
 
 
+def _masked_owner(document):
+    """시연 마스킹으로 주인을 가려야 하는 개인 위키인지."""
+    return document.owner_id is not None and is_masked(document.owner)
+
+
+def _names_owner(document, keyword):
+    """검색어 중 한 단어라도 가린 주인의 이름에 들어 있는지 (이름으로 찾은 결과인지)."""
+    name = document.owner.name or ""
+    return any(word in name for word in keyword.split())
+
+
 def _wiki_result(document, highlight):
     body = wiki_body(document)  # 지금 보이는 섹션만
+    if _masked_owner(document):
+        # 제목이 곧 주인 이름이라 하이라이트도 쓰지 않는다
+        title_html = escape(mask_name(document.title))
+    else:
+        title_html = _html(highlight, "title", document.title, document.title)
     return {
         "id": document.pk,
         "doc_type": document.doc_type,
-        "title_html": _html(highlight, "title", document.title, document.title),
+        "title_html": title_html,
         "snippet_html": _html(highlight, "body", body, _preview(body)),
         "owner_id": document.owner_id,
         "company_id": document.company_id,
         "updated_at": _date(document.updated_at),
     }
+
+
+def _author_name(author):
+    return mask_name(author.name) if is_masked(author) else author.name
 
 
 def _post_result(post, highlight):
@@ -158,7 +185,7 @@ def _post_result(post, highlight):
         "category": post.category,
         "title_html": _html(highlight, "title", post.title, post.title),
         "snippet_html": _html(highlight, "body", post.body, _preview(post.body)),
-        "author_name": post.author.name if post.author_id else None,
+        "author_name": _author_name(post.author) if post.author_id else None,
         "published_at": _date(post.published_at),
     }
 
@@ -206,6 +233,12 @@ def search_kind(user, kind, keyword, page=1, page_size=OVERVIEW_SIZE):
 
     hits = response["hits"]["hits"]
     rows = _load_visible(kind, user, [int(hit["_id"]) for hit in hits])
+    if kind == "wiki":
+        rows = {
+            pk: row
+            for pk, row in rows.items()
+            if not (_masked_owner(row) and _names_owner(row, keyword))
+        }
     build = RESULT_BUILDERS[kind]
     results = [
         build(rows[int(hit["_id"])], hit.get("highlight", {}))
