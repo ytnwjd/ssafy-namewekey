@@ -1,4 +1,6 @@
 {
+  "schema_version": 1,
+  "simulated_collection": true,
   "dataset_version": "presentation_v001",
   "dataset_purpose": "demo",
   "data_origin": "synthetic",
