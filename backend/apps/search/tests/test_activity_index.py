@@ -69,8 +69,8 @@ def docs():
     return dict(activity_documents())
 
 
-def make_revision(document, editor, **kwargs):
-    section = WikiSection.objects.create(
+def make_revision(document, editor, section=None, **kwargs):
+    section = section or WikiSection.objects.create(
         document=document, heading="면접 후기", body="1차 기술 면접", edit_scope="owner"
     )
     return WikiRevision.objects.create(
@@ -163,6 +163,55 @@ def test_personal_wiki_edit_and_hidden_revision(user):
     assert result[f"wiki-{shown.pk}"]["wiki_type"] == "개인 위키"
     assert "company" not in result[f"wiki-{shown.pk}"]
     assert f"wiki-{hidden.pk}" not in result
+
+
+def test_hidden_company_wiki_edits_are_not_activity(user):
+    shown_company = Company.objects.create(name="토스")
+    hidden_company = Company.objects.create(name="숨긴 기업", is_hidden=True)
+    shown = make_revision(
+        WikiDocument.objects.create(doc_type="company", title="토스", company=shown_company),
+        user,
+    )
+    hidden = make_revision(
+        WikiDocument.objects.create(doc_type="company", title="숨김", company=hidden_company),
+        user,
+    )
+
+    result = docs()
+
+    assert f"wiki-{shown.pk}" in result
+    assert f"wiki-{hidden.pk}" not in result
+
+
+def test_hidden_section_and_its_children_edits_are_not_activity(user):
+    document = WikiDocument.objects.create(
+        doc_type="personal", title="반 친구", owner=user, classroom=user.classroom
+    )
+
+    def section(heading, **kwargs):
+        return WikiSection.objects.create(
+            document=document, heading=heading, edit_scope="owner", **kwargs
+        )
+
+    hidden_parent = section("숨긴 섹션", is_hidden=True)
+    visible_parent = section("보이는 섹션")
+    revisions = {
+        "hidden": make_revision(document, user, section=hidden_parent),
+        "child_of_hidden": make_revision(
+            document, user, section=section("하위", parent=hidden_parent)
+        ),
+        "visible": make_revision(document, user, section=visible_parent),
+        "visible_child": make_revision(
+            document, user, section=section("보이는 하위", parent=visible_parent)
+        ),
+    }
+
+    result = docs()
+
+    assert {name for name, rev in revisions.items() if f"wiki-{rev.pk}" in result} == {
+        "visible",
+        "visible_child",
+    }
 
 
 def test_only_published_posts_with_category_label(user, classroom):
