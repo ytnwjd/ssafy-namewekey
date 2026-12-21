@@ -187,3 +187,7 @@ SPECTACULAR_SETTINGS = {
         "apps.common.schema.wrap_responses",
     ],
 }
+
+# 시연 · 발표 마스킹: 켜면 시연 활용에 동의하지 않은 사용자의 이름 · 사진을 응답에서 가린다
+# (apps/accounts/masking.py). 시연 때만 서버 .env에 DEMO_MASKING=true를 넣고 backend를 다시 띄운다
+DEMO_MASKING = env.bool("DEMO_MASKING", default=False)
