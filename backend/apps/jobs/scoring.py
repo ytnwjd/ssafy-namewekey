@@ -13,5 +13,9 @@ def score_posting(skills, roles, levels, desired):
     role = bool(desired.intersection(roles))
     # Non-negative round-half-up, including exact halves.
     points = (80 * earned + total) // (2 * total) if total else 0
-    return dict(score=points + 20 * role, matched_skill_slugs=matched,
-                missing_skill_slugs=missing, is_role_matched=role)
+    return dict(
+        score=points + 20 * role,
+        matched_skill_slugs=matched,
+        missing_skill_slugs=missing,
+        is_role_matched=role,
+    )

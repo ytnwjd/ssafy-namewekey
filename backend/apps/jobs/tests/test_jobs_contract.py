@@ -584,3 +584,52 @@ def test_refresh_matches_is_scoped_and_repeatable(users, postings):
         assert scores.get(job_posting=postings["D"]).score == 100
         assert scores.get(job_posting=postings["G"]).score == 95
         assert JobMatchScore.objects.get(user=users["b"], job_posting=postings["H"]).score == 99
+
+
+def test_refresh_dry_run_never_locks_user(users, postings, monkeypatch):
+    from django.core.management import call_command
+
+    def unexpected_lock(*args, **kwargs):
+        pytest.fail("dry-run must not acquire a user row lock")
+
+    monkeypatch.setattr(User.objects, "select_for_update", unexpected_lock)
+    call_command("refresh_job_matches", user_id=users["a"].pk)
+
+
+def test_refresh_all_continues_after_database_error(users, monkeypatch):
+    from django.core.management import CommandError, call_command
+    from django.db import DatabaseError
+
+    from apps.jobs.management.commands import refresh_all_job_matches as command
+
+    called = []
+
+    def refresh(name, **kwargs):
+        assert name == "refresh_job_matches"
+        called.append(kwargs["user_id"])
+        if kwargs["user_id"] == users["a"].pk:
+            raise DatabaseError("fixture error")
+
+    monkeypatch.setattr(command, "call_command", refresh)
+    with pytest.raises(CommandError, match="일부 회원"):
+        call_command("refresh_all_job_matches", save=True)
+    assert called == [users["a"].pk, users["b"].pk]
+
+
+def test_match_refresh_rechecks_profile_before_write(users, postings, monkeypatch):
+    from django.core.management import CommandError, call_command
+
+    from apps.jobs.management.commands.refresh_job_matches import Command
+    from apps.profiles.models import UserSkill
+
+    original = Command.save_matches
+    skill = Skill.objects.create(slug="review-new-skill", name="검증", category="tool")
+
+    def change_profile(self, user_id, levels, desired, batch):
+        UserSkill.objects.create(user_id=user_id, skill=skill, level=1)
+        return original(self, user_id, levels, desired, batch)
+
+    monkeypatch.setattr(Command, "save_matches", change_profile)
+    with pytest.raises(CommandError, match="프로필이 변경"):
+        call_command("refresh_job_matches", user_id=users["a"].pk, save=True)
+    assert not JobMatchScore.objects.filter(user=users["a"], job_posting=postings["H"]).exists()

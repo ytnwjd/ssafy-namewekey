@@ -16,9 +16,8 @@ class Command(BaseCommand):
         parser.add_argument("--user-id", type=int, required=True)
         parser.add_argument("--save", action="store_true")
 
-    @transaction.atomic
     def handle(self, *args, **options):
-        user = User.objects.select_for_update().filter(
+        user = User.objects.filter(
             pk=options["user_id"], status=User.Status.APPROVED, is_active=True
         ).first()
         if not user:
@@ -38,16 +37,37 @@ class Command(BaseCommand):
             best = max(best, result["score"])
             if options["save"]:
                 batch.append(JobMatchScore(user=user, job_posting=job, computed_at=now, **result))
-                if len(batch) == 500:
-                    self.persist(batch)
-                    batch.clear()
-        if batch:
-            self.persist(batch)
+        if options["save"]:
+            self.save_matches(user.pk, levels, desired, batch)
         self.stdout.write(f"jobs={count} max_score={best} saved={count if options['save'] else 0}")
+
+    @transaction.atomic
+    def save_matches(self, user_id, levels, desired, batch):
+        # Lock only for final profile validation and atomic upsert, not while scoring.
+        user = (
+            User.objects.select_for_update()
+            .filter(pk=user_id, status=User.Status.APPROVED, is_active=True)
+            .first()
+        )
+        if not user:
+            raise CommandError("활성 승인 회원을 찾지 못했습니다.")
+        current_levels = dict(user.user_skills.values_list("skill__slug", "level"))
+        current_desired = set(user.desired_roles.values_list("job_role__slug", flat=True))
+        if current_levels != levels or current_desired != desired:
+            raise CommandError("계산 중 프로필이 변경되었습니다. 다시 시도해 주세요.")
+        for start in range(0, len(batch), 500):
+            self.persist(batch[start : start + 500])
 
     def persist(self, batch):
         JobMatchScore.objects.bulk_create(
-            batch, update_conflicts=True, unique_fields=["user", "job_posting"],
-            update_fields=["score", "matched_skill_slugs", "missing_skill_slugs",
-                           "is_role_matched", "computed_at"],
+            batch,
+            update_conflicts=True,
+            unique_fields=["user", "job_posting"],
+            update_fields=[
+                "score",
+                "matched_skill_slugs",
+                "missing_skill_slugs",
+                "is_role_matched",
+                "computed_at",
+            ],
         )
