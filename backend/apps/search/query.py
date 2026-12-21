@@ -4,8 +4,12 @@
   루트는 거르지 않는다.
 - ES 결과의 id를 DB에서 다시 읽어 can_view_document · can_view_post로 확인한다.
   색인 반영이 늦어 숨긴 글이 ES에 남아 있어도 결과에서 빠진다 (그래서 count는 조금 클 수 있다).
+- 하이라이트도 ES에 남은 옛 내용일 수 있다 (숨긴 섹션 · 고치기 전 본문).
+  지금 DB 내용에 그대로 들어 있을 때만 쓰고, 아니면 지금 내용으로 미리보기를 만든다.
 - 제목 · 미리보기는 HTML로 준다. 검색어는 <mark>로 감싸고 나머지는 이스케이프한다 (encoder=html).
 """
+
+import html
 
 from django.utils.html import escape
 from rest_framework import serializers
@@ -99,13 +103,22 @@ def build_highlight(kind):
     }
 
 
-def _html(highlight, name, fallback):
-    """하이라이트가 있으면 그것을, 없으면 원문을 이스케이프해 준다."""
+def _squash(text):
+    return " ".join(text.split())
+
+
+def _html(highlight, name, current, fallback):
+    """하이라이트가 지금 내용(current)에 그대로 있으면 그것을, 아니면 fallback을 이스케이프해서."""
     fragments = highlight.get(name)
     if not fragments:
         return escape(fallback)
     # 사전에 없는 외래어는 글자 단위로 잘려 <mark>가 글자마다 붙으므로 이어 붙인다
-    return fragments[0].replace("</mark><mark>", "")
+    fragment = fragments[0].replace("</mark><mark>", "")
+    # encoder=html이라 원문의 <는 &lt;로 와서, 남은 태그는 우리가 붙인 <mark>뿐이다
+    plain = html.unescape(fragment.replace("<mark>", "").replace("</mark>", ""))
+    if _squash(plain) not in _squash(current):
+        return escape(fallback)
+    return fragment
 
 
 def _preview(text):
@@ -127,11 +140,12 @@ def _load_visible(kind, user, ids):
 
 
 def _wiki_result(document, highlight):
+    body = wiki_body(document)  # 지금 보이는 섹션만
     return {
         "id": document.pk,
         "doc_type": document.doc_type,
-        "title_html": _html(highlight, "title", document.title),
-        "snippet_html": _html(highlight, "body", _preview(wiki_body(document))),
+        "title_html": _html(highlight, "title", document.title, document.title),
+        "snippet_html": _html(highlight, "body", body, _preview(body)),
         "owner_id": document.owner_id,
         "company_id": document.company_id,
         "updated_at": _date(document.updated_at),
@@ -142,8 +156,8 @@ def _post_result(post, highlight):
     return {
         "id": post.pk,
         "category": post.category,
-        "title_html": _html(highlight, "title", post.title),
-        "snippet_html": _html(highlight, "body", _preview(post.body)),
+        "title_html": _html(highlight, "title", post.title, post.title),
+        "snippet_html": _html(highlight, "body", post.body, _preview(post.body)),
         "author_name": post.author.name if post.author_id else None,
         "published_at": _date(post.published_at),
     }
@@ -153,8 +167,8 @@ def _job_result(job, highlight):
     return {
         "id": job.pk,
         "company_name": job.company_name_raw,
-        "title_html": _html(highlight, "title", job.title),
-        "snippet_html": _html(highlight, "description", _preview(job.description)),
+        "title_html": _html(highlight, "title", job.title, job.title),
+        "snippet_html": _html(highlight, "description", job.description, _preview(job.description)),
         "location": job.location,
         "deadline_at": _date(job.deadline_at),
         "is_always_open": job.is_always_open,

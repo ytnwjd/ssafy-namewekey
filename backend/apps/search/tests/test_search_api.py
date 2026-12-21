@@ -11,7 +11,7 @@ from apps.companies.models import Company
 from apps.jobs.models import JobPosting
 from apps.posts.models import Post
 from apps.search.models import SearchLog
-from apps.wiki.models import WikiDocument
+from apps.wiki.models import WikiDocument, WikiSection
 
 pytestmark = pytest.mark.django_db
 
@@ -196,6 +196,9 @@ def test_wiki_results(users, es):
         owner=users["stranger"],
         classroom=users["stranger"].classroom,
     )
+    WikiSection.objects.create(
+        document=company_wiki, heading="면접 후기", body="토스 면접은 2번", edit_scope="all"
+    )
     es.hits = [hit(company_wiki, body=["<mark>토스</mark> 면접"]), hit(others)]
 
     data = client_for(users["me"]).get(URL, {"q": "토스", "type": "wiki"}).json()["data"]
@@ -207,6 +210,85 @@ def test_wiki_results(users, es):
         company.pk,
     )
     assert result["snippet_html"] == "<mark>토스</mark> 면접"
+
+
+@pytest.fixture
+def secret_wiki(users):
+    """같은 반 위키. 주인이 '연봉' 섹션을 방금 숨겼고, ES에는 아직 숨기기 전 본문이 남아 있다."""
+    document = WikiDocument.objects.create(
+        doc_type="personal",
+        title="friend",
+        owner=users["friend"],
+        classroom=users["friend"].classroom,
+    )
+    WikiSection.objects.create(
+        document=document,
+        heading="소개",
+        body="토스 지원 준비 중",
+        sort_order=1,
+        edit_scope="owner",
+    )
+    WikiSection.objects.create(
+        document=document,
+        heading="연봉",
+        body="토스 최종 연봉 6000",
+        sort_order=2,
+        is_hidden=True,
+        edit_scope="owner",
+    )
+    return document
+
+
+def test_stale_highlight_of_a_hidden_section_is_not_shown(users, es, secret_wiki):
+    es.hits = [hit(secret_wiki, body=["<mark>토스</mark> 최종 연봉 6000"])]
+
+    [result] = (
+        client_for(users["me"]).get(URL, {"q": "토스", "type": "wiki"}).json()["data"]["results"]
+    )
+
+    assert "6000" not in result["snippet_html"]
+    # 지금 보이는 섹션으로 미리보기를 만든다
+    assert result["snippet_html"] == "소개\n토스 지원 준비 중".replace("\n", " ")
+
+
+def test_highlight_of_a_visible_section_is_kept(users, es, secret_wiki):
+    es.hits = [hit(secret_wiki, body=["소개\n<mark>토스</mark> 지원 준비 중"])]
+
+    [result] = (
+        client_for(users["me"]).get(URL, {"q": "토스", "type": "wiki"}).json()["data"]["results"]
+    )
+
+    assert result["snippet_html"] == "소개\n<mark>토스</mark> 지원 준비 중"
+
+
+@pytest.mark.parametrize(
+    "stale",
+    [
+        {"title": ["<mark>카프카</mark> 옛 제목"]},
+        {"body": ["지운 <mark>카프카</mark> 문단"]},
+    ],
+)
+def test_stale_post_highlight_falls_back_to_current_text(users, es, stale):
+    post = make_post(users["friend"])  # 글을 고친 뒤 ES 반영이 늦은 경우
+    es.hits = [hit(post, **stale)]
+
+    [result] = (
+        client_for(users["me"]).get(URL, {"q": "카프카", "type": "posts"}).json()["data"]["results"]
+    )
+
+    assert result["title_html"] == "카프카 정리"
+    assert result["snippet_html"] == "파티션과 &lt;컨슈머&gt; 그룹"
+
+
+def test_escaped_highlight_matching_current_text_is_kept(users, es):
+    post = make_post(users["friend"])
+    es.hits = [hit(post, body=["파티션과 &lt;<mark>컨슈머</mark>&gt; 그룹"])]
+
+    [result] = (
+        client_for(users["me"]).get(URL, {"q": "컨슈머", "type": "posts"}).json()["data"]["results"]
+    )
+
+    assert result["snippet_html"] == "파티션과 &lt;<mark>컨슈머</mark>&gt; 그룹"
 
 
 def test_job_results(users, es):
