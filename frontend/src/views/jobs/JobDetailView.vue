@@ -13,7 +13,7 @@ import JobMatchReasons from '@/components/jobs/JobMatchReasons.vue'
 
 import { fetchJobPosting, createJobScrap, deleteJobScrap } from '@/api/jobs'
 
-import { careerLabel, deadlineLabel, hasMatchScore } from '@/utils/jobs'
+import { careerLabel, deadlineLabel, hasMatchScore, jobTab } from '@/utils/jobs'
 
 import { formatDate } from '@/utils/date'
 
@@ -128,7 +128,13 @@ onScopeDispose(() => {
 
 <template>
   <main class="job-detail-page">
-    <RouterLink :to="{ name: 'jobs' }" class="back-link">
+    <RouterLink
+      :to="{
+        name: 'jobs',
+        query: jobTab(route.query.tab) === 'all' ? {} : { tab: route.query.tab },
+      }"
+      class="back-link"
+    >
       <ArrowLeft :size="18" aria-hidden="true" />
       채용 공고 목록
     </RouterLink>

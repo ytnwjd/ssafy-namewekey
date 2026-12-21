@@ -239,3 +239,79 @@ def test_invalid_body(user, body):
     user.refresh_from_db()
     assert user.headline == "백엔드를 꿈꿔요"
     assert role_slugs(client_for(user).get(URL).json()["data"]) == ["frontend", "backend"]
+
+
+def test_role_recommendations(user, classroom, monkeypatch, tmp_path):
+    import json
+
+    url = "/api/v1/users/me/recommended-roles/"
+    model = tmp_path / "role_model.json"
+    monkeypatch.setenv("JOB_ROLE_MODEL_FILE", str(model))
+    client = client_for(user)
+    assert APIClient().get(url).status_code == 401
+    skill = Skill.objects.create(slug="sql", name="SQL", category="database", roles=["data"])
+    UserSkill.objects.create(user=make_user("다른회원", classroom), skill=skill, level=2)
+    own = UserSkill.objects.create(user=user, skill=skill, level=0)
+    assert client.get(url).data["roles"] == []
+    own.level = 1
+    own.save()
+    result = client.get(url).data
+    assert result["method"] == "dictionary"
+    assert result["roles"][0]["slug"] == "data"
+    model.write_text(
+        json.dumps(
+            {
+                "roles": ["data", "backend"],
+                "vocabulary": ["sql"],
+                "pi": [-1, -1],
+                "theta": [[-2], [-1]],
+            }
+        )
+    )
+    result = client.get(url).data
+    assert result["method"] == "spark_ml"
+    assert result["roles"][0]["slug"] == "backend"
+
+
+def test_role_recommendation_limits_and_invalid_model(user, monkeypatch, tmp_path):
+    import json
+
+    url = "/api/v1/users/me/recommended-roles/"
+    model = tmp_path / "role_model.json"
+    monkeypatch.setenv("JOB_ROLE_MODEL_FILE", str(model))
+    client = client_for(user)
+    skill = Skill.objects.create(
+        slug="sql", name="SQL", category="database", roles=["data", "backend", "frontend", "ai"]
+    )
+    UserSkill.objects.create(user=user, skill=skill, level=2)
+    assert len(client.get(url).data["roles"]) == 3
+
+    model.write_text(
+        json.dumps(
+            {
+                "roles": ["data", "backend", "frontend", "ai"],
+                "vocabulary": ["sql"],
+                "pi": [-1] * 4,
+                "theta": [[-4], [-1], [-2], [-3]],
+            }
+        )
+    )
+    data = client.get(url).data
+    assert data["method"] == "spark_ml"
+    assert [role["slug"] for role in data["roles"]] == ["backend", "frontend", "ai"]
+
+    for invalid in (
+        "not json",
+        json.dumps(
+            {
+                "roles": ["backend"],
+                "vocabulary": ["sql"],
+                "pi": [-1],
+                "theta": [[]],
+            }
+        ),
+    ):
+        model.write_text(invalid)
+        response = client.get(url)
+        assert response.status_code == 503
+        assert response.json()["code"] == "ROLE_MODEL_UNAVAILABLE"

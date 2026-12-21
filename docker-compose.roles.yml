@@ -1,0 +1,12 @@
+# Use together with docker-compose.yml and any existing deployment overrides.
+services:
+  backend:
+    environment:
+      JOB_ROLE_MODEL_FILE: /app/role_model.json
+    volumes:
+      - type: bind
+        source: ${WEKEY_ROLE_MODEL_PATH:-./backend/role_model.json}
+        target: /app/role_model.json
+        read_only: true
+        bind:
+          create_host_path: false

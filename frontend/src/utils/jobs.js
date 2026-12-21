@@ -74,3 +74,7 @@ export function deadlineLabel(job) {
 export function hasMatchScore(job) {
   return Number.isFinite(job.matchScore)
 }
+
+export function jobTab(tab) {
+  return tab === 'recommended' || tab === 'scraps' ? tab : 'all'
+}

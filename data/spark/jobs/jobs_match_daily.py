@@ -7,7 +7,6 @@ from datetime import datetime, timezone
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 
-from storage.db import get_connection, transaction
 
 
 UPSERT_SCORE = """
@@ -58,6 +57,8 @@ def read_data(spark, cur, query, schema, params=None):
 
 
 def load_inputs(spark, computed_at):
+
+    from storage.db import get_connection, transaction
 
     conn = get_connection()
 
@@ -369,6 +370,8 @@ def calculate_scores(
 
 
 def save_scores(scores, computed_at):
+
+    from storage.db import get_connection, transaction
 
     conn = get_connection()
 
