@@ -1,4 +1,4 @@
-"""Fixture 기반 채용 공고 통합 배치 파이프라인."""
+"""격리된 fixture DB 전용 검증 DAG. 운영 매칭은 wekey_refresh_job_matches에서 저장한다."""
 
 import os
 
@@ -93,6 +93,8 @@ def run_spark_job(filename, arguments=None):
     catchup=False,
 
     max_active_runs=1,
+
+    is_paused_upon_creation=True,
 
     dagrun_timeout=timedelta(hours=3),
 

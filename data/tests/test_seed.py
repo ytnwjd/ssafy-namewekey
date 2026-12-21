@@ -4,6 +4,7 @@ validate_companies / load_companies_yaml은 DB 없이 실행한다.
 DB 테스트는 RUN_DB_TESTS=1일 때만 실행하며, 트랜잭션을 롤백해 흔적을 남기지 않는다.
 """
 
+import logging
 import os
 from uuid import uuid4
 
@@ -89,6 +90,7 @@ def test_seed_companies_with_empty_aliases(cur):
 
 @needs_db
 def test_seed_companies_keeps_company_missing_from_yaml(cur, caplog):
+    caplog.set_level(logging.INFO)  # 사용자가 추가한 기업도 걸려서 info로 남긴다
     kept = f"시드테스트_kept_{uuid4().hex[:8]}"
     seed_companies(cur, [{"name": kept, "aliases": []}])
 

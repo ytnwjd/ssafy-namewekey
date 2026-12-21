@@ -45,7 +45,10 @@ export const URGENT_DAYS = 3
 /** 스크랩 중 아직 안 지난 마감일이 있는 공고를 마감 가까운 순으로 limit개. */
 export function upcomingDeadlines(scraps = [], { now = new Date(), limit = 5 } = {}) {
   return scraps
-    .filter((job) => job.deadlineAt && !job.isClosed && !job.isAlwaysOpen)
+    .filter(
+      (job) =>
+        job.deadlineAt && !job.isClosed && !job.isAlwaysOpen && new Date(job.deadlineAt) >= now,
+    )
     .map((job) => ({ ...job, daysLeft: daysLeft(job.deadlineAt, now) }))
     .filter((job) => job.daysLeft >= 0)
     .sort((a, b) => new Date(a.deadlineAt) - new Date(b.deadlineAt))

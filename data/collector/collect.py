@@ -2,13 +2,16 @@
 
 collect(source_name) -> tuple[list[Article], CollectStats]
   1. 원본 데이터 fetch
-     - naver_news: config/companies.yaml의 기업마다 검색
+     - naver_news: 관심 기업마다 검색
+       관심 기업 = config/companies.yaml (기본). COMPANY_SOURCE=db면 뉴스 DB company 테이블
+       (사용자가 서비스에서 추가한 기업 포함). DB를 못 읽거나 비어 있으면 yaml로 돌아간다
      - rss_*: config/rss_feeds.yaml의 해당 피드를 한 번 받음
   2. clean.py로 정제 (strip_html, normalize_url, parse_datetime)
   3. clean.validate로 검증, 실패 항목은 skipped로 집계하고 계속 진행
   4. company_matcher로 companies 채우기 (정제된 title+summary 기준으로 전체 관심기업과 재매칭)
      - naver_news는 매칭이 없으면 검색어 기업으로 대체
      - rss_*는 검색어가 없으므로 관심 기업이 하나도 언급되지 않은 기사는 저장하지 않음 (irrelevant)
+     - config/categories.yaml의 exclude_categories(스포츠)로 분류되는 기사도 저장하지 않음 (irrelevant)
   5. 정규화 URL 기준으로 중복 제거 — 여러 기업 검색에 같은 기사가 걸리면 1건으로 합치고
      companies는 합집합으로 모은다. valid는 중복 제거 후 건수다
      (fetched = valid + skipped + 중복으로 합쳐진 건수 + irrelevant)
@@ -26,6 +29,7 @@ collect(source_name) -> tuple[list[Article], CollectStats]
 import argparse
 import json
 import logging
+import os
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -33,14 +37,33 @@ from pathlib import Path
 import requests
 
 from collector import clean
-from collector.company_matcher import load_companies, match_companies
+from collector.company_matcher import (
+    load_companies,
+    load_companies_from_db,
+    match_companies,
+)
 from collector.sources import naver_news, rss
 from common.config import load_settings
 from common.logging_setup import setup_logging
 from common.models import Article, CollectStats
 from common.sources import NAVER_NEWS, load_rss_feeds, supported_sources
+from consumer.enrich import enrich, is_excluded
 
 logger = logging.getLogger(__name__)
+
+
+def load_target_companies() -> list[dict]:
+    """검색 · 매칭할 관심 기업 목록. COMPANY_SOURCE=db면 뉴스 DB, 아니면 config/companies.yaml."""
+    if os.getenv("COMPANY_SOURCE", "yaml").strip().lower() == "db":
+        try:
+            companies = load_companies_from_db()
+        except Exception:
+            logger.exception("could not load companies from news DB, falling back to companies.yaml")
+        else:
+            if companies:
+                return companies
+            logger.warning("news DB company table is empty, falling back to companies.yaml")
+    return load_companies()
 
 
 def collect(source_name: str) -> tuple[list[Article], CollectStats]:
@@ -53,7 +76,7 @@ def collect(source_name: str) -> tuple[list[Article], CollectStats]:
     if source_name not in sources:
         raise ValueError(f"unknown source: {source_name!r} (supported: {sources})")
 
-    companies = load_companies()
+    companies = load_target_companies()
     started_at = datetime.now(timezone.utc)
     errors: list[str] = []
 
@@ -126,6 +149,7 @@ def _clean_and_merge(
     """정제·검증·기업 매칭 후 정규화 URL 기준으로 중복을 합친다.
 
     keep_unmatched=False면 관심 기업이 하나도 매칭되지 않은 기사는 버리고 irrelevant로 센다.
+    exclude_categories(스포츠)로 분류되는 기사도 버리고 irrelevant로 센다.
     """
     counts = {"skipped": 0, "duplicates": 0, "irrelevant": 0}
     articles_by_url: dict[str, Article] = {}
@@ -147,6 +171,12 @@ def _clean_and_merge(
                 counts["irrelevant"] += 1
                 continue
             matched_companies = raw.get("companies", [])
+
+        category = enrich(title, summary, matched_companies).category
+        if is_excluded(category):
+            counts["irrelevant"] += 1
+            logger.debug("skip %s article: %r", category, title)
+            continue
 
         existing = articles_by_url.get(url)
         if existing is not None:

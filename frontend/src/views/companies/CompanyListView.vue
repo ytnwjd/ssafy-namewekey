@@ -197,6 +197,10 @@ onBeforeUnmount(() => controller?.abort())
               <span>편집 {{ item.wikiEditCount.toLocaleString() }}</span>
             </template>
             <span v-else>아직 편집 기록이 없어요. 아는 내용을 더해 주세요.</span>
+            <template v-if="item.recentNewsCount">
+              <span aria-hidden="true">·</span>
+              <span>최근 7일 기사 {{ item.recentNewsCount.toLocaleString() }}</span>
+            </template>
           </p>
         </RouterLink>
       </li>

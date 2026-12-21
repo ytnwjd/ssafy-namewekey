@@ -47,6 +47,7 @@ const statusText = computed(
       connecting: '연결하는 중이에요.',
       reconnecting: '연결이 끊겼어요. 다시 연결하는 중이에요.',
       forbidden: '이 채팅방에 참여하고 있지 않아요.',
+      unauthorized: '채팅 연결을 확인하지 못했어요. 다시 로그인해 주세요.',
     })[status.value] ?? '',
 )
 

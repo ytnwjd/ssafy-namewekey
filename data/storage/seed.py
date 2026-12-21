@@ -6,8 +6,8 @@ save()는 news_source / company에 이미 등록된 이름만 저장할 수 있�
 - news_source: common.sources.source_definitions() 기준 (naver_news + config/rss_feeds.yaml).
   없으면 추가, type·base_url이 바뀌었으면 갱신
 - company: config/companies.yaml 기준. 없으면 추가, aliases가 바뀌었으면 갱신
-- yaml에서 빠진 기업은 삭제하지 않는다 (article_company 연결이 함께 지워지므로).
-  대신 경고 로그로 알린다.
+- yaml에 없는 기업은 삭제하지 않는다 (article_company 연결이 함께 지워지므로).
+  서비스에서 사용자가 추가한 기업도 여기에 해당해서, 경고가 아니라 info 로그로 남긴다.
 
 CLI:
   python -m storage.seed
@@ -95,7 +95,8 @@ def seed_companies(cur, companies: list[dict]) -> SeedResult:
 
     cur.execute("SELECT name FROM company WHERE NOT (name = ANY(%s::text[]))", ([c["name"] for c in companies],))
     for (name,) in cur.fetchall():
-        logger.warning("company %r is in DB but not in companies.yaml (kept)", name)
+        # 서비스에서 사용자가 추가한 기업(backend sync_company_news가 넣음)도 여기에 걸린다
+        logger.info("company %r is in DB but not in companies.yaml (kept)", name)
     return result
 
 

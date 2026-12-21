@@ -32,6 +32,15 @@ x-airflow: &airflow
     JOBS_SOURCE: ${JOBS_SOURCE:-fixture}
     WORK24_API_KEY: ${WORK24_API_KEY:-}
 
+    # 기업 뉴스 수집 DAG (news_collect): 수집 -> HDFS /raw/news -> Kafka news.raw
+    # Kafka는 docker-compose-kafka.yml (news-pipeline 네트워크, 내부 주소 kafka:29092)
+    NAVER_CLIENT_ID: ${NAVER_CLIENT_ID:-}
+    NAVER_CLIENT_SECRET: ${NAVER_CLIENT_SECRET:-}
+    KAFKA_BOOTSTRAP_SERVERS: ${NEWS_BATCH_KAFKA_BOOTSTRAP:-kafka:29092}
+    KAFKA_TOPIC_NEWS: ${KAFKA_TOPIC_NEWS:-news.raw}
+    NEWS_COLLECT_SCHEDULE: ${NEWS_COLLECT_SCHEDULE:-*/10 * * * *}
+    RAW_NEWS_ROOT: ${RAW_NEWS_ROOT:-/raw/news}
+
     # Python 모듈 경로
     PYTHONPATH: /opt/news-batch/jobs:/opt/news-batch/data
 
@@ -73,8 +82,15 @@ x-airflow: &airflow
     # 기술 매칭 모듈
     - ./spark/jobs/skill_matcher.py:/opt/news-batch/data/spark/jobs/skill_matcher.py:ro
 
-    # 채용 공고 수집 모듈
+    # 채용 공고 · 기업 뉴스 수집 모듈
     - ./collector:/opt/news-batch/data/collector:ro
+
+    # 기업 뉴스 수집 DAG: Kafka 발행 · 관심 기업 · RSS 피드 · 분류 규칙
+    - ./producer:/opt/news-batch/data/producer:ro
+    - ./config/companies.yaml:/opt/news-batch/data/config/companies.yaml:ro
+    - ./config/rss_feeds.yaml:/opt/news-batch/data/config/rss_feeds.yaml:ro
+    - ./consumer/__init__.py:/opt/news-batch/data/consumer/__init__.py:ro
+    - ./consumer/enrich.py:/opt/news-batch/data/consumer/enrich.py:ro
 
     # 채용 공고 Fixture
     - ./tests/fixtures/jobs:/opt/news-batch/data/tests/fixtures/jobs:ro

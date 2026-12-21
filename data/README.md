@@ -23,6 +23,7 @@
 | `rss_yna_industry` | 연합뉴스 산업 RSS | 최신 기사 120건 중 관심 기업이 언급된 기사 |
 
 - 기본 수집 주기: `COLLECT_INTERVAL_SECONDS` (기본 600초). `python main.py --interval N`으로 덮어쓸 수 있다.
+- Airflow로 돌릴 때는 `news_collect` DAG가 10분마다 수집해 HDFS `/raw/news`에 원본을 남기고 Kafka `news.raw`로 보낸다 ([기업 뉴스 수집 DAG](#기업-뉴스-수집-dag-airflow--hdfs--kafka)).
 - 여러 기업 검색에 같은 기사가 걸리면 URL 기준으로 1건으로 합치고, 매칭 기업은 모두 연결한다.
 
 ### RSS 수집원
@@ -61,6 +62,7 @@ data/
 ├── airflow/                     # 8회차
 │   ├── Dockerfile               # Airflow 2.10.5 + Java 17 + JDBC + fonts-nanum
 │   ├── requirements.txt
+│   ├── dags/news_collect_dag.py # 기업 뉴스 수집 → HDFS /raw/news · Kafka news.raw (10분마다)
 │   └── dags/news_stat_daily.py  # check_input → aggregate_and_save → report
 ├── spark/jobs/                  # 8회차
 │   ├── news_daily.py            # JDBC로 하루치 읽기 → 집계 → news_stat_daily 교체
@@ -655,6 +657,52 @@ Flink 최초 Job 제출은 전용 checkpoint volume의 소유권 문제로 실�
 
 최종 상태: no-GMS override 없이 Compose를 적용했고 Job `88b88fcae0d310c7bcefddcdbb74002f`는 `RUNNING`, 완료 checkpoint 1개 이상이다. 검증용 서비스는 그대로 두었다.
 
+## 기업 뉴스 수집 DAG (Airflow → HDFS · Kafka)
+
+`news_collect` DAG가 주기적으로 기사를 한 번 수집해, 같은 메시지를 두 곳에 쓴다. DB 저장은 Kafka를 읽는 Flink Job이 맡는다.
+
+```txt
+Airflow news_collect (10분마다)
+  └─ producer.news_batch.run_news_batch()
+       ├─ Kafka 연결 · news.raw 토픽 확인   (없으면 수집 전에 실패)
+       ├─ 같은 실행의 HDFS 원본이 이미 있으면 (재시도) 수집하지 않고 그 원본을 그대로 Kafka로 다시 보냄
+       ├─ collector.collect()               수집원마다 한 번 (네이버 뉴스 · RSS)
+       ├─ HDFS /raw/news/dt=YYYY-MM-DD/news_HHMMSS.jsonl   원본 (한 줄에 news.raw 메시지 하나)
+       │    (같은 폴더 임시 파일 .news_HHMMSS.jsonl.tmp-* 에 다 쓴 뒤 rename)
+       └─ Kafka news.raw                     → Flink Job → PostgreSQL
+```
+
+| 항목 | 위치 · 값 |
+| --- | --- |
+| DAG | `airflow/dags/news_collect_dag.py` (`news_collect`, 태스크 `collect_news`) |
+| 실제 처리 | `producer/news_batch.py` (`python -m producer.news_batch`로 단독 실행 가능) |
+| 주기 | `NEWS_COLLECT_SCHEDULE` (기본 `*/10 * * * *`, `none`이면 수동 실행만) |
+| HDFS 경로 | `RAW_NEWS_ROOT` (기본 `/raw/news`) 아래 날짜 폴더, 파일 이름은 실행 구간 끝 시각 (한국 시간) |
+| Kafka | `NEWS_BATCH_KAFKA_BOOTSTRAP` (기본 `kafka:29092`), 토픽 `KAFKA_TOPIC_NEWS` (기본 `news.raw`) |
+| 네이버 키 | `.env`의 `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET` (없으면 RSS만 수집) |
+
+- 수집원 일부만 실패하면 나머지는 저장 · 전송하고, 결과(XCom)에 수집원별 건수와 오류를 남긴다.
+- 모든 수집원 실패, HDFS 저장 실패, Kafka 연결 · 전송 실패는 태스크 실패로 끝나고 2분 뒤 최대 2번 재시도한다.
+- 재시도는 다시 수집하지 않는다. 같은 실행 시각의 HDFS 원본이 있으면 그 파일의 줄을 그대로 다시 보내므로, 한 실행에서 Kafka로 나간 메시지는 항상 HDFS 원본과 같다 (XCom `reused_raw: true`). 원본이 깨져 있으면 덮어쓰지 않고 실패한다.
+- 원본은 같은 폴더의 임시 파일(`.news_HHMMSS.jsonl.tmp-*`)에 다 쓴 뒤 최종 경로로 rename한다. WebHDFS 업로드가 중간에 끊기면 그때까지 받은 내용으로 파일이 닫혀 남을 수 있는데, 이 파일은 임시 경로에만 남는다. 그래서 재시도가 잘린 원본을 완성본으로 알고 재사용하지 않고, 원본이 없으니 새로 수집한다. 실패한 임시 파일은 지우고, 지우지 못해도 점으로 시작해 읽히지 않는다. rename 때 최종 경로에 이미 파일이 있으면 덮어쓰지 않고 실패한다 (다음 재시도가 그 파일을 재사용).
+- 전송은 at-least-once다. 재시도하면 이미 전달된 메시지도 다시 보낸다. 메시지 key가 `article_id`이고 Flink Sink가 URL 기준 upsert · 기업 연결 `ON CONFLICT DO NOTHING`으로 저장해서 DB에 중복이 생기지 않는다 (위 "오류 처리 정책").
+- 운영 서버의 `news-collector`(루트 compose `news` 프로필, DB 직접 저장)와 같은 네이버 키로 함께 켜면 네이버 호출량이 두 배가 된다.
+
+**실행 순서.** 위 [실행 순서](#실행-순서)의 1~4단계(.env · 네트워크 · Airflow 시작)에 더해 HDFS와 Kafka를 띄운다.
+
+```bash
+docker compose -f docker-compose-hdfs.yml up -d
+docker compose -f docker-compose-kafka.yml up -d kafka
+docker compose -f docker-compose-kafka.yml run --rm kafka-init    # news.raw · news.dlq 토픽 생성
+docker compose -f docker-compose-batch.yml up -d --build          # Airflow 이미지에 confluent-kafka · feedparser 추가됨
+
+B="docker compose -f docker-compose-batch.yml exec airflow-scheduler"
+$B airflow dags unpause news_collect                 # 10분마다 실행
+$B airflow dags trigger news_collect                 # 바로 한 번
+$B airflow dags list-runs -d news_collect            # state가 success인지 확인
+docker compose -f docker-compose-hdfs.yml exec namenode hdfs dfs -ls -R /raw/news
+```
+
 ## 8회차 일별 뉴스 배치 (Airflow + Spark)
 
 입출력 형식, 집계 규칙, 재실행 정책은 [`docs/batch-contract.md`](docs/batch-contract.md)를 기준으로 한다. 이 절은 기획, 실행 방법, 검증 결과만 정리한다.
@@ -879,6 +927,18 @@ Spark는 기술별 `aliases` 패턴을 독립적으로 평가하고 기술마다
 
 - 키워드는 날마다 상위 10개만 저장하므로, 순위 밖 건수를 몰라 기간 비교에서는 순위 진입 · 이탈만 보여 준다.
 - 실제 뉴스 DB와 GMS를 함께 쓰는 Airflow 실행(DAG가 만든 PDF에 해설이 들어가는지)은 아직 확인하지 않았다.
+
+## 합성 채용 공고 Raw 파이프라인
+
+CSV 원본 보존 수집, 배치 무결성 검증, 격리 HDFS 적재 및
+공통 날짜·경력·본문 구역·스킬 모듈을 추가했다.
+
+- [Raw 입력·배치·업로드 계약](docs/jobs-raw-contract.md)
+- [검증 결과와 미완료 범위](docs/jobs-raw-verification.md)
+
+기존 Work24·Fixture용 jobs_daily.py 및 jobs_pipeline_daily와는
+입력 구조가 다르며 아직 연결하지 않았다.
+Spark 정제·Parquet·Airflow·서비스 반영까지 완료한 상태는 아니다.
 
 ## Bluesky 트렌드 파이프라인
 

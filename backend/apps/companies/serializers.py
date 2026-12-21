@@ -4,7 +4,7 @@ import re
 
 from rest_framework import serializers
 
-from apps.companies.models import Company, make_name_key
+from apps.companies.models import Company, CompanyNews, make_name_key
 
 # 기업 이름(100자)으로 비슷한 기업을 찾으므로 같은 길이까지 받는다
 Q_MAX = 100
@@ -28,6 +28,7 @@ class CompanyListSerializer(serializers.ModelSerializer):
 
     wiki_edit_count = serializers.IntegerField()
     last_edited_at = serializers.DateTimeField(allow_null=True)
+    recent_news_count = serializers.IntegerField()
 
     class Meta:
         model = Company
@@ -41,6 +42,7 @@ class CompanyListSerializer(serializers.ModelSerializer):
             "is_featured",
             "wiki_edit_count",
             "last_edited_at",
+            "recent_news_count",
         ]
 
 
@@ -124,3 +126,23 @@ class CompanyDetailSerializer(serializers.ModelSerializer):
             "is_featured",
             "wiki_document_id",
         ]
+
+
+# 뉴스 분류(categories.yaml의 name)와 같은 길이까지 받는다
+CATEGORY_MAX = 30
+
+
+class CompanyNewsParamsSerializer(serializers.Serializer):
+    """기업 뉴스 쿼리. category가 없거나 비었으면 전체."""
+
+    category = serializers.CharField(max_length=CATEGORY_MAX, required=False, allow_blank=True)
+    page = serializers.IntegerField(min_value=1, required=False)
+    page_size = serializers.IntegerField(min_value=1, max_value=100, required=False)
+
+
+class CompanyNewsSerializer(serializers.ModelSerializer):
+    """기업 기사 한 건. 누르면 원문(url)으로 간다."""
+
+    class Meta:
+        model = CompanyNews
+        fields = ["id", "title", "summary", "publisher", "url", "category", "published_at"]

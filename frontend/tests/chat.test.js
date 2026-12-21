@@ -119,7 +119,14 @@ describe('WebSocket', () => {
   })
 
   it('다시 연결 간격은 두 배씩 늘고 10초를 넘지 않는다', () => {
-    expect([0, 1, 2, 3, 4, 10].map(reconnectDelay)).toEqual([1000, 2000, 4000, 8000, 10000, 10000])
+    const longest = (attempt) => reconnectDelay(attempt, () => 1)
+    expect([0, 1, 2, 3, 4, 10].map(longest)).toEqual([1000, 2000, 4000, 8000, 10000, 10000])
+  })
+
+  it('다시 연결 간격은 그 단계의 절반~전부 사이로 흩뜨린다', () => {
+    expect(reconnectDelay(2, () => 0)).toBe(2000)
+    expect(reconnectDelay(2, () => 0.5)).toBe(3000)
+    expect(reconnectDelay(10, () => 0)).toBe(5000)
   })
 })
 
