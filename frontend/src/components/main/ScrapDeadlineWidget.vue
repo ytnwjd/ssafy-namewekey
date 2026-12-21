@@ -33,7 +33,9 @@ const jobs = computed(() => data.value ?? [])
     >
       <ul class="list">
         <li v-for="job in jobs" :key="job.id">
-          <RouterLink :to="{ name: 'job-detail', params: { id: String(job.id) }, query: { tab: 'scraps' } }">
+          <RouterLink
+            :to="{ name: 'job-detail', params: { id: String(job.id) }, query: { tab: 'scraps' } }"
+          >
             <span class="badge" :class="{ 'is-urgent': job.daysLeft <= URGENT_DAYS }">
               {{ dDayLabel(job.daysLeft) }}
             </span>

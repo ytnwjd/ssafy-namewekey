@@ -128,7 +128,13 @@ onScopeDispose(() => {
 
 <template>
   <main class="job-detail-page">
-    <RouterLink :to="{ name: 'jobs', query: jobTab(route.query.tab) === 'all' ? {} : { tab: route.query.tab } }" class="back-link">
+    <RouterLink
+      :to="{
+        name: 'jobs',
+        query: jobTab(route.query.tab) === 'all' ? {} : { tab: route.query.tab },
+      }"
+      class="back-link"
+    >
       <ArrowLeft :size="18" aria-hidden="true" />
       채용 공고 목록
     </RouterLink>

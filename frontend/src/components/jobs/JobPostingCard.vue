@@ -55,7 +55,9 @@ defineEmits(['toggle-scrap'])
     </div>
 
     <h2 class="title">
-      <RouterLink :to="{ name: 'job-detail', params: { id: job.id }, query: tab === 'all' ? {} : { tab } }">
+      <RouterLink
+        :to="{ name: 'job-detail', params: { id: job.id }, query: tab === 'all' ? {} : { tab } }"
+      >
         {{ job.title }}
       </RouterLink>
     </h2>
@@ -84,7 +86,10 @@ defineEmits(['toggle-scrap'])
         {{ deadlineLabel(job) }}
       </span>
 
-      <RouterLink class="detail-link" :to="{ name: 'job-detail', params: { id: job.id }, query: tab === 'all' ? {} : { tab } }">
+      <RouterLink
+        class="detail-link"
+        :to="{ name: 'job-detail', params: { id: job.id }, query: tab === 'all' ? {} : { tab } }"
+      >
         상세 보기
         <ChevronRight :size="16" aria-hidden="true" />
       </RouterLink>

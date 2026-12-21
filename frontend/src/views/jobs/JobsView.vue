@@ -102,7 +102,10 @@ function selectTab(tab) {
   router.replace({ query: { ...route.query, tab: tab === 'all' ? undefined : tab } })
 }
 
-watch(() => route.query.tab, (tab) => changeTab(jobTab(tab)))
+watch(
+  () => route.query.tab,
+  (tab) => changeTab(jobTab(tab)),
+)
 
 onMounted(() => {
   activeTab.value = jobTab(route.query.tab)
