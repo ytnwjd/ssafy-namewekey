@@ -3,11 +3,11 @@
 <script setup>
 import Button from 'primevue/button'
 import Paginator from 'primevue/paginator'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
-import { fetchSearch } from '@/api/search'
 import SearchResultItem from '@/components/search/SearchResultItem.vue'
+import { useSearchResults } from '@/composables/useSearchResults'
 import {
   kindLabel,
   PAGE_SIZE,
@@ -24,89 +24,12 @@ const router = useRouter()
 const filters = computed(() => parseSearchQuery(route.query))
 const isOverview = computed(() => filters.value.type === 'all')
 
-// 전체 탭: { wiki: { count, results }, ... } / 종류 탭: 그 종류의 결과와 찾은 수
-const sections = ref({})
-const results = ref([])
-const count = ref(0)
-// 탭 옆 숫자. 전체 탭을 본 검색어에서만 알 수 있어 검색어와 같이 둔다
-const tabCounts = ref({ q: '', counts: {} })
-const isLoading = ref(false)
-const error = ref(null)
-
-let controller = null
-
-async function load() {
-  const { q, type, page } = filters.value
-
-  controller?.abort()
-  sections.value = {}
-  results.value = []
-  count.value = 0
-  error.value = null
-
-  if (!q) {
-    isLoading.value = false
-    return
-  }
-
-  // 검색어 · 탭을 빠르게 바꾸면 이전 요청을 끊어 늦게 온 옛 결과가 덮어쓰지 않게 한다
-  controller = new AbortController()
-  const { signal } = controller
-  isLoading.value = true
-
-  try {
-    const data = await fetchSearch({ q, type, page, pageSize: PAGE_SIZE, signal })
-
-    if (type === 'all') {
-      sections.value = data.sections
-      tabCounts.value = {
-        q,
-        counts: Object.fromEntries(
-          Object.entries(data.sections).map(([kind, section]) => [kind, section.count]),
-        ),
-      }
-    } else {
-      results.value = data.results
-      count.value = data.count
-      // 종류 탭으로 바로 들어왔으면 그 탭 숫자만 안다
-      if (tabCounts.value.q !== q) {
-        tabCounts.value = { q, counts: {} }
-      }
-      tabCounts.value.counts[type] = data.count
-    }
-  } catch (failure) {
-    if (signal.aborted) {
-      return
-    }
-    error.value = failure
-  } finally {
-    if (!signal.aborted) {
-      isLoading.value = false
-    }
-  }
-}
-
-const totalCount = computed(() =>
-  Object.values(sections.value).reduce((sum, section) => sum + section.count, 0),
-)
+const { sections, results, count, totalCount, isLoading, error, load, tabCount } =
+  useSearchResults(filters)
 
 const isEmpty = computed(() =>
   isOverview.value ? totalCount.value === 0 : results.value.length === 0 && count.value === 0,
 )
-
-/** 탭 이름 옆 숫자. 모르면 빈 문자열 */
-function tabCount(type) {
-  const { q, counts } = tabCounts.value
-  if (q !== filters.value.q) {
-    return ''
-  }
-  if (type === 'all') {
-    // 모든 종류의 수를 알 때만 합을 보여 준다
-    const values = SEARCH_KINDS.map((kind) => counts[kind.value])
-    return values.every(Number.isInteger) ? values.reduce((sum, value) => sum + value, 0) : ''
-  }
-  return counts[type] ?? ''
-}
 
 function tabLink(type) {
   return { name: 'search', query: toSearchQuery({ q: filters.value.q, type }) }
@@ -116,10 +39,6 @@ function goToPage(page) {
   router.push({ name: 'search', query: toSearchQuery({ ...filters.value, page }) })
   window.scrollTo({ top: 0 })
 }
-
-watch(() => route.query, load, { immediate: true })
-
-onBeforeUnmount(() => controller?.abort())
 </script>
 
 <template>
