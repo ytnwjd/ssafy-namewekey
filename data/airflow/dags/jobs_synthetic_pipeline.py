@@ -4,15 +4,12 @@ import os
 import subprocess
 import sys
 import tempfile
-
 from datetime import timedelta
 from pathlib import Path
 
 import pendulum
-
 from airflow.decorators import dag, task
 from airflow.operators.python import get_current_context
-
 
 JOBS = "/workspace/data/spark/jobs"
 
@@ -32,12 +29,18 @@ MODEL_VERSION = os.getenv("JOB_ROLE_MODEL_VERSION", "roles_v1")
 def spark_command(filename, *args):
     return [
         "spark-submit",
-        "--master", "local[2]",
-        "--driver-memory", "1g",
-        "--conf", "spark.ui.enabled=false",
-        "--conf", "spark.sql.shuffle.partitions=4",
-        "--conf", "spark.hadoop.dfs.replication=1",
-        "--conf", "spark.sql.session.timeZone=Asia/Seoul",
+        "--master",
+        "local[2]",
+        "--driver-memory",
+        "1g",
+        "--conf",
+        "spark.ui.enabled=false",
+        "--conf",
+        "spark.sql.shuffle.partitions=4",
+        "--conf",
+        "spark.hadoop.dfs.replication=1",
+        "--conf",
+        "spark.sql.session.timeZone=Asia/Seoul",
         filename,
         *args,
     ]
@@ -45,9 +48,7 @@ def spark_command(filename, *args):
 
 @dag(
     dag_id="wekey_synthetic_jobs_pipeline",
-    start_date=pendulum.datetime(
-        2026, 12, 19, tz="Asia/Seoul"
-    ),
+    start_date=pendulum.datetime(2026, 12, 19, tz="Asia/Seoul"),
     schedule=None,
     catchup=False,
     max_active_runs=1,
@@ -70,10 +71,14 @@ def synthetic_jobs_pipeline():
         context = get_current_context()
         conf = context["dag_run"].conf or {}
         expected_sha = conf.get("manifest_sha256") or os.getenv("JOBS_MANIFEST_SHA256")
-        if not isinstance(expected_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_sha):
+        if not isinstance(expected_sha, str) or not re.fullmatch(
+            r"[0-9a-f]{64}", expected_sha
+        ):
             raise ValueError("Set a trusted manifest_sha256 in DAG configuration")
 
-        reference_date = date.fromisoformat(conf.get("reference_date", "2026-12-24")).isoformat()
+        reference_date = date.fromisoformat(
+            conf.get("reference_date", "2026-12-24")
+        ).isoformat()
         manifest_path = DATASET_DIR / "manifest.json"
         csv_path = DATASET_DIR / "synthetic_jobs.csv"
         if not (Path("/workspace/model") / "role_model.json").is_file():
@@ -84,13 +89,24 @@ def synthetic_jobs_pipeline():
         with tempfile.TemporaryDirectory(prefix="wekey-jobs-") as directory:
             subprocess.run(
                 [
-                    sys.executable, "-m", "data.collector.collect_jobs_csv",
-                    "--input", str(csv_path), "--manifest", str(manifest_path),
-                    "--manifest-sha256", expected_sha,
-                    "--dataset-version", "presentation_v001",
-                    "--dataset-purpose", "demo", "--output-root", directory,
+                    sys.executable,
+                    "-m",
+                    "data.collector.collect_jobs_csv",
+                    "--input",
+                    str(csv_path),
+                    "--manifest",
+                    str(manifest_path),
+                    "--manifest-sha256",
+                    expected_sha,
+                    "--dataset-version",
+                    "presentation_v001",
+                    "--dataset-purpose",
+                    "demo",
+                    "--output-root",
+                    directory,
                 ],
-                env=env, check=True,
+                env=env,
+                check=True,
             )
             manifests = list(Path(directory).rglob("collection_manifest.json"))
             if len(manifests) != 1:
@@ -102,12 +118,20 @@ def synthetic_jobs_pipeline():
                 raise RuntimeError("Incomplete collection")
             subprocess.run(
                 [
-                    sys.executable, "-m", "data.collector.upload_jobs_raw",
-                    "--batch-dir", str(batch_manifest.parent),
-                    "--manifest-sha256", hashlib.sha256(manifest_bytes).hexdigest(),
-                    "--namenode-url", NAMENODE_URL, "--hdfs-user", HDFS_USER,
+                    sys.executable,
+                    "-m",
+                    "data.collector.upload_jobs_raw",
+                    "--batch-dir",
+                    str(batch_manifest.parent),
+                    "--manifest-sha256",
+                    hashlib.sha256(manifest_bytes).hexdigest(),
+                    "--namenode-url",
+                    NAMENODE_URL,
+                    "--hdfs-user",
+                    HDFS_USER,
                 ],
-                env=env, check=True,
+                env=env,
+                check=True,
             )
 
         batch_id = collection["batch_id"]
@@ -190,10 +214,14 @@ finally:
         subprocess.run(
             spark_command(
                 f"{JOBS}/jobs_predict.py",
-                "--input", batch["processed"],
-                "--output", batch["predicted"],
-                "--model", MODEL_PATH,
-                "--model-version", MODEL_VERSION,
+                "--input",
+                batch["processed"],
+                "--output",
+                batch["predicted"],
+                "--model",
+                MODEL_PATH,
+                "--model-version",
+                MODEL_VERSION,
             ),
             check=True,
         )
@@ -209,8 +237,10 @@ finally:
             subprocess.run(
                 spark_command(
                     loader,
-                    "--mode", "export",
-                    "--input", batch["predicted"],
+                    "--mode",
+                    "export",
+                    "--input",
+                    batch["predicted"],
                 ),
                 stdout=exported,
                 check=True,
@@ -222,7 +252,8 @@ finally:
                 [
                     sys.executable,
                     loader,
-                    "--mode", "load",
+                    "--mode",
+                    "load",
                 ],
                 stdin=exported,
                 stdout=subprocess.PIPE,
@@ -230,13 +261,10 @@ finally:
                 check=True,
             )
             print(result.stdout, end="")
-            counts = {}
-            for line in result.stdout.splitlines():
-                key, separator, value = line.partition(":")
-                if separator and key in {"INSERTED_JOBS", "SKIPPED_JOBS", "EXISTING_JOBS"}:
-                    counts[key] = int(value.strip())
-            if len(counts) != 3 or sum(counts.values()) != batch["input_count"]:
-                raise RuntimeError("Loaded job count mismatch")
+            sys.path.insert(0, str(WORKSPACE))
+            from data.spark.jobs.jobs_load_counts import parse_load_counts
+
+            counts = parse_load_counts(result.stdout, batch["input_count"])
 
         return {**batch, "load_counts": counts}
 
@@ -246,30 +274,34 @@ finally:
         sys.path.insert(0, str(WORKSPACE))
         from data.spark.jobs.jobs_synthetic_db import connect_demo_db
 
-        with connect_demo_db() as conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT current_database(), current_user")
-                if cur.fetchone() != ("wekey_jobs_demo", "wekey_jobs"):
-                    raise RuntimeError("Unexpected database")
-                cur.execute("""
+        with connect_demo_db() as conn, conn.cursor() as cur:
+            cur.execute("SELECT current_database(), current_user")
+            if cur.fetchone() != ("wekey_jobs_demo", "wekey_jobs"):
+                raise RuntimeError("Unexpected database")
+            cur.execute("""
                     SELECT COUNT(*), COUNT(DISTINCT source_id)
                     FROM job_posting WHERE source = 'synthetic'
                 """)
-                total, unique_jobs = cur.fetchone()
-                cur.execute("""
+            total, unique_jobs = cur.fetchone()
+            cur.execute("""
                     SELECT COUNT(*)
                     FROM job_posting_skill js
                     JOIN job_posting j ON j.id = js.job_posting_id
                     WHERE j.source = 'synthetic'
                 """)
-                relations = cur.fetchone()[0]
+            relations = cur.fetchone()[0]
 
         print("TOTAL_JOBS:", total)
         print("UNIQUE_JOBS:", unique_jobs)
         print("SKILL_RELATIONS:", relations)
         # 로더는 검토 대상과 게시일 미확인 공고를 제외한다.
-        if (total <= 0 or total != unique_jobs
-                or total < batch["load_counts"]["INSERTED_JOBS"] + batch["load_counts"]["EXISTING_JOBS"]):
+        counts = batch["load_counts"]
+        if (
+            total <= 0
+            or total != unique_jobs
+            or total != counts["INSERTED_JOBS"] + counts["EXISTING_JOBS"]
+            or relations != counts["EXPECTED_SKILL_RELATIONS"]
+        ):
             raise RuntimeError("Unexpected demo database result")
 
         print("PREDICTION_PATH:", batch["predicted"])
@@ -284,8 +316,3 @@ finally:
 
 
 pipeline = synthetic_jobs_pipeline()
-
-
-
-
-
