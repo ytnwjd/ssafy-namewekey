@@ -2,6 +2,15 @@
 
 입력은 data/spark/jobs/jobs_synthetic_db.py --mode export 출력이다
 (JOB_RECORD={json} 줄 + EXPORT_COMPLETE=n 줄). JSON만 있는 줄도 받는다.
+경로 대신 - 를 주면 표준 입력에서 읽는다. 서버에서는 파일을 컨테이너에 넣지 않고 이렇게 넘긴다.
+
+    docker compose exec -T backend python manage.py import_job_postings - --save < jobs_export.txt
+
+입력은 로컬 데이터 스택의 wekey_synthetic_jobs_pipeline이 만든 내보내기 결과만 쓴다
+(출처를 모르는 파일은 넣지 않는다). 넣기 전에 기록마다 확인한다.
+- source=synthetic, dataset_purpose=demo인지 (check_record)
+- 필수 키가 있는지, 문자열 길이가 모델 상한 안인지, url이 http(s)인지 (적재 대상만)
+틀린 기록이 하나라도 있으면 파일 이름 · 줄 번호 · source_id와 함께 실패하고 아무것도 넣지 않는다.
 
 적재 규칙 (12/22 합의)
 - posted_at이 없거나 review_required면 넣지 않는다.
@@ -14,8 +23,9 @@
 
 import json
 import sys
-from contextlib import nullcontext
+from contextlib import ExitStack
 from datetime import date, datetime, time
+from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 from django.core.management.base import BaseCommand, CommandError
@@ -29,6 +39,21 @@ SOURCE = "synthetic"
 PURPOSE = "demo"
 RECORD_PREFIX = "JOB_RECORD="
 COMPLETE_PREFIX = "EXPORT_COMPLETE="
+STDIN = "-"
+
+# 적재 대상 기록에 꼭 있어야 하는 키 (posted_at은 비어 있으면 건너뛰므로 여기서는 보지 않는다)
+REQUIRED_KEYS = ("career_type",)
+REQUIRED_PAYLOAD_KEYS = ("url", "company_name_raw", "title")
+# payload 키 → JobPosting 문자열 필드. 상한은 모델의 max_length를 따른다
+TEXT_FIELDS = {
+    "url": "url",
+    "company_name_raw": "company_name_raw",
+    "title": "title",
+    "location": "location",
+    "employment_type": "employment_type",
+    "education": "education",
+    "salary_text": "salary_text",
+}
 
 
 class DryRun(Exception):
@@ -62,11 +87,25 @@ def parse_array(value):
     return [item.strip() for item in str(value).split(",") if item.strip()]
 
 
+def source_label(path):
+    """에러 메시지에 쓸 입력 이름."""
+    return "표준 입력" if path == STDIN else path
+
+
 def read_records(path):
-    """내보내기 파일(- 이면 표준 입력)을 읽는다. EXPORT_COMPLETE가 있으면 건수가 맞아야 한다."""
+    """내보내기 파일(- 이면 표준 입력)을 읽어 (줄 번호, 기록) 목록을 돌려준다.
+
+    EXPORT_COMPLETE가 있으면 건수가 맞아야 한다. 표준 입력은 닫지 않고, 파일은 다 읽으면 닫는다.
+    """
     records, expected = [], None
-    source = nullcontext(sys.stdin) if path == "-" else open(path, encoding="utf-8")
-    with source as file:
+    with ExitStack() as stack:
+        if path == STDIN:
+            file = sys.stdin
+        else:
+            try:
+                file = stack.enter_context(open(path, encoding="utf-8"))
+            except OSError as exc:
+                raise CommandError(f"입력 파일을 열 수 없어요: {path} ({exc.strerror})") from exc
         for number, line in enumerate(file, 1):
             line = line.strip()
             if not line:
@@ -79,9 +118,11 @@ def read_records(path):
             elif not line.startswith("{"):
                 continue  # Spark 로그 등 다른 줄
             try:
-                records.append(json.loads(line))
+                records.append((number, json.loads(line)))
             except ValueError as exc:
-                raise CommandError(f"{number}번째 줄을 JSON으로 읽을 수 없어요.") from exc
+                raise CommandError(
+                    f"{source_label(path)} {number}번째 줄을 JSON으로 읽을 수 없어요."
+                ) from exc
     if not records:
         raise CommandError("공고 기록이 없어요.")
     if expected is not None and expected != len(records):
@@ -91,10 +132,62 @@ def read_records(path):
     return records
 
 
-def check_record(record):
+def _where(path, number, record):
+    """에러 메시지 앞에 붙일 위치: 입력 이름 · 줄 번호 · source_id."""
+    source_id = record.get("source_id") if isinstance(record, dict) else None
+    return f"{source_label(path)} {number}번째 줄 (source_id={source_id})"
+
+
+def check_record(path, number, record):
     """합성 · 시연용 데이터만 받는다."""
+    if not isinstance(record, dict):
+        raise CommandError(f"{_where(path, number, record)}: 기록이 JSON 객체가 아니에요.")
     if record.get("source") != SOURCE or record.get("dataset_purpose") != PURPOSE:
-        raise CommandError(f"합성 시연 데이터가 아니에요: {record.get('source_id')}")
+        raise CommandError(f"{_where(path, number, record)}: 합성 시연 데이터가 아니에요.")
+    if not record.get("source_id"):
+        raise CommandError(f"{_where(path, number, record)}: source_id가 없어요.")
+
+
+def validate_target(path, number, record):
+    """적재할 기록의 필수 키 · 문자열 길이 · 형식을 확인한다.
+
+    posting_fields는 이걸 통과한 기록만 받는다.
+    """
+    where = _where(path, number, record)
+    payload = record.get("payload")
+    if not isinstance(payload, dict):
+        raise CommandError(f"{where}: payload가 없어요.")
+    missing = [key for key in REQUIRED_KEYS if record.get(key) in (None, "")]
+    missing += [f"payload.{key}" for key in REQUIRED_PAYLOAD_KEYS if payload.get(key) in (None, "")]
+    if missing:
+        raise CommandError(f"{where}: 필수 키가 없어요: {', '.join(missing)}")
+
+    limit = JobPosting._meta.get_field("source_id").max_length
+    if len(str(record["source_id"])) > limit:
+        raise CommandError(f"{where}: source_id가 {limit}자를 넘어요.")
+    for key, field in TEXT_FIELDS.items():
+        value = payload.get(key)
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            raise CommandError(f"{where}: payload.{key}가 문자열이 아니에요.")
+        limit = JobPosting._meta.get_field(field).max_length
+        if len(value) > limit:
+            raise CommandError(f"{where}: payload.{key}가 {limit}자를 넘어요 ({len(value)}자).")
+    url = urlparse(payload["url"])
+    if url.scheme not in ("http", "https") or not url.netloc:
+        raise CommandError(f"{where}: payload.url이 http(s) 주소가 아니에요.")
+
+    if record["career_type"] not in JobPosting.CareerType.values:
+        raise CommandError(f"{where}: career_type 값이 이상해요: {record['career_type']}")
+    try:
+        parse_datetime(record["posted_at"])
+        parse_datetime(record.get("deadline_at"), end=True)
+    except (TypeError, ValueError) as exc:
+        raise CommandError(f"{where}: posted_at · deadline_at 날짜 형식이 이상해요.") from exc
+    for key in ("required_skill_candidates", "preferred_skill_candidates"):
+        if not isinstance(record.get(key) or [], list):
+            raise CommandError(f"{where}: {key}가 배열이 아니에요.")
 
 
 def posting_fields(record):
@@ -134,21 +227,31 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument(
-            "path", help="jobs_synthetic_db.py --mode export 출력 파일 (- 이면 표준 입력)"
+            "path",
+            help=(
+                "jobs_synthetic_db.py --mode export 출력 파일. - 이면 표준 입력에서 읽는다 "
+                "(예: ... import_job_postings - < jobs_export.txt). "
+                "wekey_synthetic_jobs_pipeline이 만든 내보내기 결과만 넣는다"
+            ),
         )
         parser.add_argument("--save", action="store_true", help="지정하지 않으면 되돌린다")
         parser.add_argument("--expect-jobs", type=int, help="적재 대상 공고 수가 다르면 실패")
         parser.add_argument("--expect-relations", type=int, help="기술 관계 수가 다르면 실패")
 
     def handle(self, *args, path, save, expect_jobs, expect_relations, **options):
-        records = read_records(path)
+        numbered = read_records(path)
+        for number, record in numbered:
+            check_record(path, number, record)
+        records = [record for _, record in numbered]
         keys = [record.get("source_id") for record in records]
         if len(set(keys)) != len(keys):
             raise CommandError("같은 source_id가 두 번 들어 있어요.")
-        for record in records:
-            check_record(record)
 
-        targets = [r for r in records if r.get("posted_at") and not r.get("review_required")]
+        targets = []
+        for number, record in numbered:
+            if record.get("posted_at") and not record.get("review_required"):
+                validate_target(path, number, record)
+                targets.append(record)
         expected = {r["source_id"]: skill_flags(r) for r in targets}
         slugs = {slug for flags in expected.values() for slug in flags}
         skills = dict(Skill.objects.filter(slug__in=slugs).values_list("slug", "id"))
