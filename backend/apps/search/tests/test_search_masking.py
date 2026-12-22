@@ -3,6 +3,8 @@
 import pytest
 
 from apps.accounts.models import Classroom, User
+from apps.companies.models import Company
+from apps.search.query import _hidden_by_name
 from apps.search.tests.test_search_api import client_for, hit, make_post, make_user
 from apps.wiki.models import WikiDocument
 
@@ -107,6 +109,46 @@ def test_other_masked_wikis_are_not_excluded(people, es, settings):
 
     assert found["count"] == 1
     assert [r["id"] for r in found["results"]] == [kept.pk]
+
+
+def test_consented_owner_wiki_is_not_excluded_by_name(people, es, settings):
+    settings.DEMO_MASKING = True
+    me, _ = people
+    es.hits = [hit(personal_wiki(me))]
+
+    found = search(me, q="나동의", type="wiki")
+
+    # 결과에서 빼던 때와 같이 _masked_owner인 위키만 뺀다
+    assert must_not_ids(es) == []
+    assert found["count"] == 1
+
+
+def test_company_wiki_is_not_excluded_by_name(people, es, settings):
+    settings.DEMO_MASKING = True
+    me, _ = people
+    company = Company.objects.create(name="유수정랩")
+    wiki = WikiDocument.objects.create(doc_type="company", title="유수정랩", company=company)
+    es.hits = [hit(wiki)]
+
+    found = search(me, q="유수정", type="wiki")
+
+    assert must_not_ids(es) == []
+    assert found["count"] == 1
+
+
+def test_hidden_by_name_reads_masked_wikis_in_one_query(
+    people, settings, django_assert_num_queries
+):
+    settings.DEMO_MASKING = True
+    me, friend = people
+    personal_wiki(friend)
+    for number in range(30):
+        personal_wiki(make_user(f"미동의{number}", me.classroom))
+
+    with django_assert_num_queries(1):
+        hidden = _hidden_by_name("유수정")
+
+    assert hidden == [WikiDocument.objects.get(owner=friend).pk]
 
 
 def test_nothing_is_excluded_when_masking_is_off(people, es):
