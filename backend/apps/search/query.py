@@ -10,7 +10,8 @@
 - 시연 마스킹(DEMO_MASKING)이 켜져 있으면 동의하지 않은 사람의
   개인 위키 제목 · 자료 작성자 이름을 가린다. 이름으로 찾으면 가린 결과가
   누구인지 드러나서, 검색어가 그 사람 이름에 걸리는 개인 위키는 빼낸다
-  (위키 멤버 검색과 같은 규칙).
+  (위키 멤버 검색과 같은 규칙). 결과만 빼면 건수로 있다는 게 드러나므로
+  ES 쿼리에서 빼서 count · 페이지에도 같이 반영한다.
 """
 
 import html
@@ -18,7 +19,7 @@ import html
 from django.utils.html import escape
 from rest_framework import serializers
 
-from apps.accounts.masking import is_masked, mask_name
+from apps.accounts.masking import is_masked, mask_name, masking_enabled
 from apps.common.permissions import is_root
 from apps.jobs.models import JobPosting
 from apps.posts.models import Post
@@ -64,13 +65,13 @@ def _filters(kind, user):
     return []
 
 
-def build_query(kind, user, keyword):
-    """ES bool 쿼리. 볼 수 있는 문서가 없으면 None."""
+def build_query(kind, user, keyword, exclude_ids=()):
+    """ES bool 쿼리. 볼 수 있는 문서가 없으면 None. exclude_ids는 결과 · 건수에서 뺄 문서 id."""
     filters = _filters(kind, user)
     if filters is None:
         return None
     spec = SPECS[kind]
-    return {
+    query = {
         "bool": {
             "must": [
                 {
@@ -88,6 +89,9 @@ def build_query(kind, user, keyword):
             "filter": filters,
         }
     }
+    if exclude_ids:
+        query["bool"]["must_not"] = [{"ids": {"values": [str(pk) for pk in exclude_ids]}}]
+    return query
 
 
 def build_highlight(kind):
@@ -160,6 +164,16 @@ def _names_owner(document, keyword):
     return any(word in name for word in keyword.casefold().split())
 
 
+def _hidden_by_name(keyword):
+    """이름으로 찾았을 때 빼야 하는 개인 위키 id (가린 주인의 이름에 검색어가 걸리는 것)."""
+    if not masking_enabled() or not keyword.split():
+        return []
+    documents = WikiDocument.objects.filter(
+        doc_type=WikiDocument.DocType.PERSONAL, owner__is_demo_consented=False
+    ).select_related("owner")
+    return sorted(document.pk for document in documents if _names_owner(document, keyword))
+
+
 def _wiki_result(document, highlight):
     body = wiki_body(document)  # 지금 보이는 섹션만
     if _masked_owner(document):
@@ -213,7 +227,8 @@ def search_kind(user, kind, keyword, page=1, page_size=OVERVIEW_SIZE):
 
     ES가 꺼져 있거나 응답하지 않으면 SearchUnavailable.
     """
-    query = build_query(kind, user, keyword)
+    exclude_ids = _hidden_by_name(keyword) if kind == "wiki" else ()
+    query = build_query(kind, user, keyword, exclude_ids)
     start = (page - 1) * page_size
     if query is None or start + page_size > MAX_WINDOW:
         return {"count": 0, "results": []}
@@ -236,12 +251,6 @@ def search_kind(user, kind, keyword, page=1, page_size=OVERVIEW_SIZE):
 
     hits = response["hits"]["hits"]
     rows = _load_visible(kind, user, [int(hit["_id"]) for hit in hits])
-    if kind == "wiki":
-        rows = {
-            pk: row
-            for pk, row in rows.items()
-            if not (_masked_owner(row) and _names_owner(row, keyword))
-        }
     build = RESULT_BUILDERS[kind]
     results = [
         build(rows[int(hit["_id"])], hit.get("highlight", {}))
