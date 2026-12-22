@@ -67,7 +67,7 @@ export function briefingSummary(briefing) {
   return `이번 주 새 자료 ${newPostCount}개, 오늘 위키 편집 ${wikiEditCount}번이 있었어요.`
 }
 
-/** 스크랩 마감 임박을 찾을 때 한 번에 받는 개수 · 최대 페이지 (서버 page_size 최대 100) */
+/** 마감 임박 공고를 찾을 때 한 번에 받는 개수 · 최대 페이지 (서버 page_size 최대 100) */
 export const SCRAP_PAGE_SIZE = 50
 export const SCRAP_MAX_PAGES = 10
 
