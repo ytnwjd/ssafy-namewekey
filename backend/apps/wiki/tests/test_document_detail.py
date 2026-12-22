@@ -115,6 +115,7 @@ def test_personal_wiki_response(owner, document):
         "is_hidden",
         "can_edit",
         "updated_at",
+        "last_edited_by",
         "can_add_child",
         "children",
     }
@@ -320,6 +321,15 @@ def test_view_count_goes_up_on_every_view(owner, document):
     assert client.get(url(document.pk)).json()["data"]["view_count"] == 2
     document.refresh_from_db()
     assert document.view_count == 2
+
+
+def test_view_count_stays_when_opened_for_edit(owner, document):
+    """섹션 편집 화면이 문서를 불러올 때는 조회 수를 세지 않는다."""
+    client = client_for(owner)
+    data = client.get(url(document.pk), {"purpose": "edit"}).json()["data"]
+    assert data["view_count"] == 0
+    document.refresh_from_db()
+    assert document.view_count == 0
 
 
 def test_view_count_does_not_go_up_on_404(other_classroom, document):
