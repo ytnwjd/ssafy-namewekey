@@ -18,6 +18,7 @@ from apps.accounts.models import User
 from apps.jobs import matching
 from apps.jobs.models import JobMatchScore, JobPosting, JobPostingSkill
 from apps.profiles.models import JobRole, Skill, UserSkill
+from apps.profiles.serializers import MyProfileUpdateSerializer
 from apps.profiles.tests.test_my_profile_api import classroom, client_for, make_user  # noqa: F401
 from apps.profiles.views import MAX_SKILLS
 
@@ -25,6 +26,7 @@ pytestmark = pytest.mark.django_db
 
 SKILLS = "/api/v1/users/me/skills/"
 PROFILE = "/api/v1/users/me/profile/"
+PROFILE_FIELDS = MyProfileUpdateSerializer().fields
 
 
 def skill(slug):
@@ -180,15 +182,25 @@ def test_refresh_query_count_does_not_grow_with_postings(me):
     assert queries(2) == queries(10)
 
 
-# ---- 마이페이지 API에서 다시 계산 ----
+# ---- 마이페이지 API에서 다시 계산 (커밋 뒤에 돈다) ----
 
 
-def test_skill_add_change_delete_refresh_score(me, posting):
+@pytest.fixture
+def api(django_capture_on_commit_callbacks):
+    """요청을 보내고, 커밋 뒤에 예약된 콜백(점수 다시 계산)까지 실행한다."""
+
+    def send(user, method, path, body=None):
+        with django_capture_on_commit_callbacks(execute=True):
+            return getattr(client_for(user), method)(path, body, format="json")
+
+    return send
+
+
+def test_skill_add_change_delete_refresh_score(me, posting, api):
     matching.refresh_user_matches(me)
-    client = client_for(me)
 
     # 필수(가중치 2) 하나를 '미숙'으로 채우면 80 × 2/4 = 40점
-    assert client.post(SKILLS, {"skill_slug": "test-docker", "level": 1}).status_code == 201
+    assert api(me, "post", SKILLS, {"skill_slug": "test-docker", "level": 1}).status_code == 201
     found = match(me, posting)
     assert (found.score, found.matched_skill_slugs, found.missing_skill_slugs) == (
         40,
@@ -196,88 +208,117 @@ def test_skill_add_change_delete_refresh_score(me, posting):
         [],
     )
 
-    assert client.patch(f"{SKILLS}test-docker/", {"level": 2}).status_code == 200
+    assert api(me, "patch", f"{SKILLS}test-docker/", {"level": 2}).status_code == 200
     assert match(me, posting).score == 80
 
-    assert client.delete(f"{SKILLS}test-docker/").status_code == 200
+    assert api(me, "delete", f"{SKILLS}test-docker/").status_code == 200
     assert match(me, posting).score == 0
 
 
-def test_first_skill_creates_scores_for_user_without_any(me, posting):
+def test_refresh_runs_only_after_commit(me, posting, django_capture_on_commit_callbacks):
+    give(me, "test-docker", 1)
+    matching.refresh_user_matches(me)
+    before = match(me, posting).computed_at
+
+    # 실패한 삭제(내 기술이 아님)는 계산을 예약하지 않는다
+    with django_capture_on_commit_callbacks() as callbacks:
+        assert client_for(me).delete(f"{SKILLS}test-aws/").status_code == 404
+    assert callbacks == []
+
+    # 성공한 삭제는 커밋 뒤 계산을 하나 예약하고, 커밋 전에는 점수가 그대로다
+    with django_capture_on_commit_callbacks() as callbacks:
+        assert client_for(me).delete(f"{SKILLS}test-docker/").status_code == 200
+    assert len(callbacks) == 1
+    assert (match(me, posting).score, match(me, posting).computed_at) == (40, before)
+
+    callbacks[0]()
+    found = match(me, posting)
+    assert found.score == 0 and found.computed_at > before
+
+
+def test_first_skill_creates_scores_for_user_without_any(me, posting, api):
     # 한 번도 계산된 적 없는 사용자도 기술을 넣으면 점수가 생긴다
     assert not JobMatchScore.objects.filter(user=me).exists()
 
-    client_for(me).post(SKILLS, {"skill_slug": "test-docker", "level": 2})
+    api(me, "post", SKILLS, {"skill_slug": "test-docker", "level": 2})
 
     assert match(me, posting).score == 80
 
 
-def test_job_detail_and_recommendations_show_new_score(me, posting):
+def test_job_detail_and_recommendations_show_new_score(me, posting, api):
     matching.refresh_user_matches(me)
+
+    api(me, "post", SKILLS, {"skill_slug": "test-docker", "level": 2})
+
     client = client_for(me)
-
-    client.post(SKILLS, {"skill_slug": "test-docker", "level": 2})
-
     detail = client.get(f"/api/v1/jobs/{posting.id}/").json()["data"]
     assert (detail["match_score"], detail["missing_skill_slugs"]) == (80, [])
     recommended = client.get("/api/v1/jobs/recommended/").json()["data"]["results"]
     assert [(job["id"], job["match_score"]) for job in recommended] == [(posting.id, 80)]
 
 
-def test_desired_role_change_refreshes_role_bonus(me, posting):
+def test_desired_role_change_refreshes_role_bonus(me, posting, api):
     # 희망 직군은 비울 수 없어서(최소 1개) 다른 직군으로 바꿔 가산점이 빠지는지 본다
     JobRole.objects.get_or_create(slug="test-devops", defaults={"name": "테스트 데브옵스"})
     JobRole.objects.get_or_create(slug="test-backend", defaults={"name": "테스트 백엔드"})
     matching.refresh_user_matches(me)
-    client = client_for(me)
 
-    response = client.patch(PROFILE, {"desired_roles": ["test-devops"]}, format="json")
-    assert response.status_code == 200
+    assert api(me, "patch", PROFILE, {"desired_roles": ["test-devops"]}).status_code == 200
     assert (match(me, posting).score, match(me, posting).is_role_matched) == (20, True)
 
-    response = client.patch(PROFILE, {"desired_roles": ["test-backend"]}, format="json")
-    assert response.status_code == 200
+    assert api(me, "patch", PROFILE, {"desired_roles": ["test-backend"]}).status_code == 200
     assert (match(me, posting).score, match(me, posting).is_role_matched) == (0, False)
 
 
-def test_profile_change_without_roles_does_not_refresh(me, calls):
-    response = client_for(me).patch(PROFILE, {"headline": "백엔드 지망생"}, format="json")
+@pytest.mark.parametrize(
+    ("body", "refreshed"),
+    [
+        ({"desired_roles": ["test-devops"]}, True),
+        ({"headline": "백엔드 지망생"}, False),
+        ({"github_url": "https://github.com/example"}, False),
+        ({"is_demo_consented": True}, False),
+    ],
+)
+def test_only_match_fields_refresh_on_profile_patch(me, posting, api, body, refreshed):
+    JobRole.objects.get_or_create(slug="test-devops", defaults={"name": "테스트 데브옵스"})
+    matching.refresh_user_matches(me)
+    before = match(me, posting).computed_at
 
-    assert response.status_code == 200
-    assert calls == []
+    assert api(me, "patch", PROFILE, body).status_code == 200
+
+    assert (match(me, posting).computed_at > before) is refreshed
+    assert set(body) <= set(PROFILE_FIELDS)
+    assert (set(body) <= matching.MATCH_PROFILE_FIELDS) is refreshed
 
 
-def test_failed_skill_requests_do_not_refresh(me, posting, calls):
-    client = client_for(me)
-    assert client.post(SKILLS, {"skill_slug": "test-docker", "level": 1}).status_code == 201
+def test_failed_skill_requests_do_not_refresh(me, posting, api, calls):
+    assert api(me, "post", SKILLS, {"skill_slug": "test-docker", "level": 1}).status_code == 201
     calls.clear()
 
-    # 중복 추가 409, 없는 기술 · 잘못된 숙련도 400, 내 기술이 아닌 것 404
-    assert client.post(SKILLS, {"skill_slug": "test-docker", "level": 1}).status_code == 409
-    assert client.post(SKILLS, {"skill_slug": "no-such", "level": 1}).status_code == 400
-    assert client.patch(f"{SKILLS}test-docker/", {"level": 9}).status_code == 400
-    assert client.patch(f"{SKILLS}test-aws/", {"level": 1}).status_code == 404
-    assert client.delete(f"{SKILLS}test-aws/").status_code == 404
-    assert client.patch(
-        PROFILE, {"desired_roles": ["no-such-role"]}, format="json"
-    ).status_code == (400)
+    # 중복 추가 409, 없는 기술 · 잘못된 숙련도 400, 내 기술이 아닌 것 404, 없는 직군 400
+    assert api(me, "post", SKILLS, {"skill_slug": "test-docker", "level": 1}).status_code == 409
+    assert api(me, "post", SKILLS, {"skill_slug": "no-such", "level": 1}).status_code == 400
+    assert api(me, "patch", f"{SKILLS}test-docker/", {"level": 9}).status_code == 400
+    assert api(me, "patch", f"{SKILLS}test-aws/", {"level": 1}).status_code == 404
+    assert api(me, "delete", f"{SKILLS}test-aws/").status_code == 404
+    assert api(me, "patch", PROFILE, {"desired_roles": ["no-such-role"]}).status_code == 400
     assert calls == []
 
 
-def test_skill_limit_does_not_refresh(me, calls):
+def test_skill_limit_does_not_refresh(me, api, calls):
     for index in range(MAX_SKILLS):
         give(me, f"limit-{index}", 1)
 
-    response = client_for(me).post(SKILLS, {"skill_slug": "test-docker", "level": 1})
+    response = api(me, "post", SKILLS, {"skill_slug": "test-docker", "level": 1})
 
     assert response.status_code == 400
     assert calls == []
 
 
-def test_user_without_class_still_refreshes(posting):
+def test_user_without_class_still_refreshes(posting, api):
     root = make_user("관리자", role=User.Role.ROOT)
 
-    response = client_for(root).post(SKILLS, {"skill_slug": "test-docker", "level": 2})
+    response = api(root, "post", SKILLS, {"skill_slug": "test-docker", "level": 2})
 
     assert response.status_code == 201
     assert match(root, posting).score == 80
@@ -292,18 +333,60 @@ def test_user_without_class_still_refreshes(posting):
         ("patch", PROFILE, {"desired_roles": ["test-devops"]}, 200),
     ],
 )
-def test_refresh_failure_keeps_profile_change(me, posting, monkeypatch, method, path, body, status):
+def test_refresh_failure_keeps_profile_change(
+    me, posting, api, monkeypatch, caplog, method, path, body, status
+):
     give(me, "test-old", 1)
     JobRole.objects.get_or_create(slug="test-devops", defaults={"name": "테스트 데브옵스"})
 
-    def broken(user):
+    def broken(*args):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(matching, "refresh_user_matches", broken)
+    # 점수 계산 자체가 실패해도 프로필 변경은 성공하고, 재시도용 로그가 남는다
+    monkeypatch.setattr(matching, "score_posting", broken)
 
-    response = getattr(client_for(me), method)(path, body, format="json")
+    response = api(me, method, path, body)
 
     assert response.status_code == status
+    failed = [r for r in caplog.records if r.getMessage() == f"MATCH_REFRESH_FAILED user={me.pk}"]
+    assert len(failed) == 1 and failed[0].exc_info is not None
+
+
+def test_closed_posting_keeps_last_score_but_is_not_recommended(me, posting, api):
+    # 마감된 공고의 점수는 지우지 않고(명령과 같은 정책) 추천 · 목록에서만 빠진다
+    matching.refresh_user_matches(me)
+    posting.deadline_at = timezone.now() - timedelta(days=1)
+    posting.save(update_fields=["deadline_at"])
+
+    api(me, "post", SKILLS, {"skill_slug": "test-docker", "level": 2})
+
+    assert match(me, posting).score == 0
+    recommended = client_for(me).get("/api/v1/jobs/recommended/").json()["data"]["results"]
+    assert recommended == []
+
+
+def test_refresh_saves_in_batches(me, monkeypatch):
+    now = timezone.now()
+    JobPosting.objects.bulk_create(
+        JobPosting(
+            source_id=f"many-{index}",
+            url="https://example.com/job",
+            company_name_raw="가상기업",
+            title=f"공고 {index}",
+            career_type="new",
+            posted_at=now,
+            deadline_at=now + timedelta(days=30),
+        )
+        for index in range(1001)
+    )
+    sizes = []
+    save = matching._save
+    monkeypatch.setattr(matching, "_save", lambda batch: (sizes.append(len(batch)), save(batch)))
+
+    assert matching.refresh_user_matches(me) == 1001
+
+    assert sizes == [500, 500, 1]
+    assert JobMatchScore.objects.filter(user=me).count() == 1001
 
 
 def test_prep_plan_current_score_matches_stored_score(me, posting, monkeypatch):
@@ -343,3 +426,35 @@ def test_two_skills_added_at_once_both_count(classroom):  # noqa: F811
     assert statuses == [201, 201]
     found = match(user, posting)
     assert (found.score, found.missing_skill_slugs) == (80, [])
+
+
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
+def test_same_user_refreshed_at_once_without_deadlock(classroom):  # noqa: F811
+    user = make_user("동시계산", classroom)
+    posting = make_posting("parallel", [("test-docker", True)])
+    give(user, "test-docker", 2)
+    barrier = Barrier(3)
+
+    def call(_):
+        try:
+            barrier.wait(timeout=10)
+            return matching.refresh_user_matches(User.objects.get(pk=user.pk))
+        finally:
+            connection.close()
+
+    # 사용자 행 잠금으로 하나씩 돌아, 교착 · 시간 초과 없이 모두 끝나고 행은 하나만 남는다
+    with ThreadPoolExecutor(3) as pool:
+        assert list(pool.map(call, range(3), timeout=30)) == [1, 1, 1]
+    assert JobMatchScore.objects.filter(user=user).count() == 1
+    assert match(user, posting).score == 80
+
+
+def test_refresh_reads_latest_profile_not_passed_instance(me, posting):
+    # 넘겨받은 인스턴스에 예전 기술 목록이 캐시돼 있어도, 잠근 뒤 새로 읽은 값으로 계산한다
+    stale = User.objects.prefetch_related("user_skills", "desired_roles").get(pk=me.pk)
+    assert list(stale.user_skills.all()) == []
+    give(me, "test-docker", 2)
+
+    matching.refresh_user_matches(stale)
+
+    assert match(me, posting).score == 80
