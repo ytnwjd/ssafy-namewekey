@@ -8,7 +8,9 @@ import {
   Q_MAX,
   resultLink,
   safeHighlight,
+  searchBoxText,
   searchErrorMessage,
+  searchLocation,
   toSearchQuery,
 } from '@/utils/search'
 
@@ -175,5 +177,33 @@ describe('미리보기 마크다운 기호', () => {
     expect(cleanSnippet('&lt;컨슈머&gt; <mark>그룹</mark>')).toBe(
       '&lt;컨슈머&gt; <mark>그룹</mark>',
     )
+  })
+})
+
+describe('검색창 (SearchBox)', () => {
+  it('검색어를 정리해 검색 결과 전체 탭으로 간다', () => {
+    expect(searchLocation('  Spring   Boot  ')).toEqual({
+      name: 'search',
+      query: { q: 'Spring Boot' },
+    })
+    expect(searchLocation('x'.repeat(Q_MAX + 10)).query.q).toHaveLength(Q_MAX)
+  })
+
+  it('비었거나 공백뿐이면 이동하지 않는다', () => {
+    expect(searchLocation('')).toBeNull()
+    expect(searchLocation('   \t ')).toBeNull()
+  })
+
+  it('결과 화면에서 다시 검색하면 탭 · 페이지를 초기화한다', () => {
+    // 지금 주소가 공고 탭 3페이지여도 새 검색은 전체 탭 1페이지
+    expect(searchLocation('면접 후기').query).toEqual({ q: '면접 후기' })
+  })
+
+  it('검색 결과 화면이면 주소의 검색어로 채우고, 다른 화면이면 비운다', () => {
+    const results = { name: 'search', query: { q: '  코테  ', type: 'job', page: '3' } }
+    expect(searchBoxText(results)).toBe('코테')
+    expect(searchBoxText({ name: 'search', query: { q: ['Docker', 'AWS'] } })).toBe('Docker')
+    expect(searchBoxText({ name: 'search', query: {} })).toBe('')
+    expect(searchBoxText({ name: 'main', query: { q: '코테' } })).toBe('')
   })
 })

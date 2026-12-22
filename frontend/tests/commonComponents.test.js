@@ -91,11 +91,10 @@ describe('BaseTag', () => {
   })
 
   it('to가 있으면 링크로, 없으면 글자로 그린다', async () => {
-    const link = await render(BaseTag, { label: 'Spring', to: '/search?q=Spring', code: true })
+    const link = await render(BaseTag, { label: 'Spring', to: '/search?q=Spring' })
     const text = await render(BaseTag, { label: 'Spring' })
 
     expect(link).toContain('href="/search?q=Spring"')
-    expect(link).toContain('is-code')
     expect(text).not.toContain('href=')
     expect(text).not.toContain('<button')
   })

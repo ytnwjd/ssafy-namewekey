@@ -24,3 +24,10 @@ backups/
 
 # Claude Code 로컬 미리보기 설정
 /.claude/launch.json
+/data/.gh-output/
+/data/.gh-metadata/
+/.gh-verify/
+
+# Claude Code 로컬 스킬 (개인 설치)
+/.claude/skills/
+/skills-lock.json

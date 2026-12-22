@@ -190,7 +190,7 @@ onBeforeUnmount(() => controller?.abort())
           <ul v-if="item.owner.skills.length" class="skills" aria-label="보유 기술">
             <!-- 카드 높이가 들쭉날쭉하지 않게 기술은 3개까지만, 나머지는 +n -->
             <li v-for="skill in memberSkills(item.owner.skills).shown" :key="skill.slug">
-              <BaseTag :label="skill.name" code />
+              <BaseTag :label="skill.name" />
             </li>
             <li v-if="memberSkills(item.owner.skills).rest" class="more">
               +{{ memberSkills(item.owner.skills).rest }}

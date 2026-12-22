@@ -10,8 +10,6 @@ const props = defineProps({
   label: { type: String, required: true },
   /** 앞에 #을 붙인다 (자료 공유 해시태그) */
   hash: { type: Boolean, default: false },
-  /** 코드 글꼴로 쓴다 (기술 이름) */
-  code: { type: Boolean, default: false },
   /** 누르면 갈 곳. 있으면 링크로 그린다 */
   to: { type: [String, Object], default: null },
   /** 지우기 버튼을 붙인다. 누르면 remove 이벤트 */
@@ -24,7 +22,7 @@ const text = computed(() => tagText(props.label, props.hash))
 </script>
 
 <template>
-  <span class="tag" :class="{ 'is-code': code }">
+  <span class="tag">
     <RouterLink v-if="to" :to="to" class="text link">{{ text }}</RouterLink>
     <span v-else class="text">{{ text }}</span>
 
@@ -53,10 +51,6 @@ const text = computed(() => tagText(props.label, props.hash))
   font-size: 12px;
   font-weight: 500;
   line-height: 16px;
-}
-
-.is-code {
-  font-family: var(--font-mono);
 }
 
 .text {

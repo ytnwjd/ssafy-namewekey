@@ -6,14 +6,17 @@
 import { computed } from 'vue'
 
 import { fetchCommunity } from '@/api/main'
+import BlueskyRisingWidget from '@/components/main/BlueskyRisingWidget.vue'
 import ChatEntryWidget from '@/components/main/ChatEntryWidget.vue'
 import ClassmatesWidget from '@/components/main/ClassmatesWidget.vue'
+import GithubActivity from '@/components/trends/GithubActivity.vue'
 import MainBriefing from '@/components/main/MainBriefing.vue'
 import MainNotice from '@/components/main/MainNotice.vue'
 import RecentPostsWidget from '@/components/main/RecentPostsWidget.vue'
 import RecentWikiEditsWidget from '@/components/main/RecentWikiEditsWidget.vue'
 import RecommendedJobsWidget from '@/components/main/RecommendedJobsWidget.vue'
 import ScrapDeadlineWidget from '@/components/main/ScrapDeadlineWidget.vue'
+import SearchBox from '@/components/search/SearchBox.vue'
 import { useWidgetData } from '@/composables/useWidgetData'
 import { useAuthStore } from '@/stores/auth'
 
@@ -31,10 +34,15 @@ const state = computed(() => ({
   <div class="main">
     <MainNotice />
     <MainBriefing :name="auth.user?.name ?? ''" :briefing="data?.briefing" />
+    <SearchBox class="search" />
 
     <div class="columns">
       <div class="primary">
         <RecommendedJobsWidget />
+        <div class="trends">
+          <BlueskyRisingWidget />
+          <GithubActivity compact />
+        </div>
         <ClassmatesWidget
           :classmates="data?.classmates ?? []"
           v-bind="state"
@@ -74,6 +82,10 @@ const state = computed(() => ({
   gap: 24px;
 }
 
+.search {
+  max-width: 720px;
+}
+
 .primary,
 .side {
   display: flex;
@@ -82,8 +94,16 @@ const state = computed(() => ({
   min-width: 0;
 }
 
+/* 가로로 놓인 위젯은 높이를 맞춘다 (grid 기본값 stretch) */
+.trends {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+
 @media (max-width: 960px) {
-  .columns {
+  .columns,
+  .trends {
     grid-template-columns: minmax(0, 1fr);
   }
 }
