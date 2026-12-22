@@ -244,14 +244,14 @@ onScopeDispose(() => {
       <BaseCard title="요구 기술">
         <div v-if="job.requiredSkills?.length" class="skills">
           <div v-for="skill in job.requiredSkills" :key="skill.slug" class="skill-item">
-            <BaseTag :label="skill.name || skill.slug" code />
+            <BaseTag :label="skill.name || skill.slug" />
 
             <BaseBadge v-if="skill.isRequired" variant="green"> 필수 </BaseBadge>
           </div>
         </div>
 
         <div v-else-if="job.keywords?.length" class="skills">
-          <BaseTag v-for="keyword in job.keywords" :key="keyword" :label="keyword" code />
+          <BaseTag v-for="keyword in job.keywords" :key="keyword" :label="keyword" />
         </div>
 
         <p v-else class="empty-text">등록된 기술 정보가 없습니다.</p>

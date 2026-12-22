@@ -141,7 +141,7 @@ onUnmounted(() => controller?.abort())
 
     <ul v-if="skills.length" class="list">
       <li v-for="skill in skills" :key="skill.slug">
-        <BaseTag :label="skill.name" code />
+        <BaseTag :label="skill.name" />
         <Select
           :model-value="skill.level"
           :options="SKILL_LEVELS"

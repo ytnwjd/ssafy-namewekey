@@ -41,7 +41,6 @@ const hasSkills = computed(() => props.owner.skills.length > 0)
         <li v-for="skill in owner.skills" :key="skill.slug">
           <BaseTag
             :label="skill.name"
-            code
             :title="`${skill.name} · ${SKILL_LEVEL_LABEL[skill.level] ?? ''}`"
           />
         </li>

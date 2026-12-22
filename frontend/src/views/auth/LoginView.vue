@@ -11,7 +11,13 @@ import { formatRemaining } from '@/utils/duration'
 import { toLoginFailure, validateLogin } from '@/utils/loginError'
 import { toSafePath } from '@/utils/redirect'
 
-const TAGS = ['#코테 복기', '#면접 후기', '#Spring', '#Kafka']
+// 로그인 화면 오른쪽 기능 목록. 서비스가 무엇을 담고 있는지 목차처럼 보여 준다.
+const CONTENTS = [
+  { title: '반 친구 위키', body: '이력 · 회고 · 면접 후기를 서로 고쳐 쓰며 키워요.' },
+  { title: '실시간 채팅', body: '반 채팅방에서 공고와 코테 문제를 바로 나눠요.' },
+  { title: '맞춤 채용 공고', body: '내 기술 스택에 맞는 공고와 마감일을 모아 봐요.' },
+  { title: '개발자 트렌드', body: '요즘 많이 쓰이는 기술과 기업 소식을 따라가요.' },
+]
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -103,24 +109,18 @@ onUnmounted(stopTimer)
 
 <template>
   <div class="login">
-    <section class="intro">
+    <header class="top">
       <p class="brand">
         <!-- 바로 옆에 서비스 이름이 있어 대체 텍스트는 비운다. -->
-        <span class="brand-logo"><img :src="logoUrl" alt="" width="68" height="32" /></span>
+        <img :src="logoUrl" alt="" width="68" height="32" />
         <span>남의 WeKey</span>
       </p>
-      <p class="slogan">우리 반 친구들과<br />취준 정보를 함께 키워요</p>
-      <p class="description">
-        반 친구 위키 · 실시간 채팅 · 맞춤 채용 정보 · 개발자 트렌드를 한 곳에서
-      </p>
-      <ul class="tags">
-        <li v-for="tag in TAGS" :key="tag">{{ tag }}</li>
-      </ul>
-    </section>
+      <RouterLink :to="{ name: 'signup' }" class="top-link">회원가입</RouterLink>
+    </header>
 
-    <section class="panel">
+    <div class="body">
       <form class="form" novalidate @submit.prevent="handleSubmit">
-        <h1>로그인</h1>
+        <h1>남의 WeKey에<br />로그인</h1>
         <p class="guide">가입 승인을 받은 계정으로 로그인하세요.</p>
 
         <p v-if="auth.isExpired" class="notice" role="status">
@@ -174,98 +174,83 @@ onUnmounted(stopTimer)
           </div>
         </div>
 
-        <Button type="submit" label="로그인" fluid :loading="isSubmitting" :disabled="isLocked" />
+        <Button type="submit" label="로그인" :loading="isSubmitting" :disabled="isLocked" />
 
         <p class="signup">
           아직 계정이 없나요?
-          <RouterLink :to="{ name: 'signup' }">회원가입</RouterLink>
+          <RouterLink :to="{ name: 'signup' }">회원가입 신청</RouterLink>
         </p>
       </form>
-    </section>
+
+      <section class="contents" aria-label="WeKey에서 할 수 있는 것">
+        <ol>
+          <li v-for="(item, index) in CONTENTS" :key="item.title">
+            <span class="index num" aria-hidden="true">{{
+              String(index + 1).padStart(2, '0')
+            }}</span>
+            <div>
+              <p class="item-title">{{ item.title }}</p>
+              <p class="item-body">{{ item.body }}</p>
+            </div>
+          </li>
+        </ol>
+      </section>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .login {
   display: flex;
-  min-height: 100vh;
-}
-
-.intro,
-.panel {
-  flex: 1 1 0;
-  display: flex;
-  justify-content: center;
-}
-
-.intro {
   flex-direction: column;
-  gap: 20px;
-  padding: 80px 72px;
-  background: var(--color-primary-strong);
-  color: var(--color-card);
+  min-height: 100vh;
+  border-top: 4px solid var(--color-primary-strong);
 }
 
-.intro p {
-  margin: 0;
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 16px 24px;
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 12px;
-  font-size: 20px;
-  line-height: 28px;
-  font-weight: 700;
-}
-
-.brand-logo {
-  display: flex;
-  padding: 6px 8px;
-  border-radius: var(--radius-control);
-  background: var(--color-card);
-}
-
-.slogan {
-  font-size: 32px;
-  line-height: 44px;
-  font-weight: 700;
-}
-
-.description {
-  color: var(--color-surface-green);
-  font-size: 15px;
-  line-height: 24px;
-}
-
-.tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
   margin: 0;
-  padding: 0;
-  list-style: none;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 700;
 }
 
-.tags li {
-  padding: 4px 12px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--color-card) 15%, transparent);
-  font-size: 12px;
-  line-height: 16px;
+.top-link {
+  color: var(--color-primary-strong);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
 }
 
-.panel {
-  align-items: center;
-  padding: 64px 40px;
+.body {
+  display: grid;
+  grid-template-columns: minmax(0, 380px) minmax(0, 1fr);
+  /* 두 열의 맨 아래(회원가입 안내 줄 · 마지막 구분선)를 맞춘다 */
+  align-items: end;
+  gap: 96px;
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 72px 24px 48px;
 }
 
 .form {
   display: flex;
   flex-direction: column;
-  gap: 18px;
-  width: 100%;
-  max-width: 400px;
+  align-items: flex-start;
+  gap: 16px;
   font-size: 14px;
   line-height: 20px;
 }
@@ -276,8 +261,8 @@ onUnmounted(stopTimer)
 
 h1 {
   margin: 0;
-  font-size: 24px;
-  line-height: 32px;
+  font-size: 28px;
+  line-height: 36px;
   font-weight: 700;
 }
 
@@ -286,10 +271,15 @@ h1 {
   color: var(--color-text-sub);
 }
 
+.form .guide {
+  margin-bottom: 8px;
+}
+
 .field {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  width: 100%;
   font-weight: 500;
 }
 
@@ -301,20 +291,23 @@ h1 {
 
 .notice,
 .failure {
+  width: 100%;
   padding: 10px 12px;
-  border-radius: var(--radius-control);
+  border-left: 3px solid;
   font-size: 12px;
   line-height: 16px;
   font-weight: 500;
 }
 
 .notice {
+  border-color: var(--color-primary);
   background: var(--color-surface-green);
 }
 
 .failure {
   display: flex;
   gap: 8px;
+  border-color: var(--color-danger);
   background: var(--color-surface-peach);
   color: var(--color-danger);
 }
@@ -328,8 +321,9 @@ h1 {
   flex-direction: column;
 }
 
-.signup {
-  text-align: center;
+.form :deep(.p-button) {
+  min-width: 120px;
+  margin-top: 4px;
 }
 
 .signup a {
@@ -337,29 +331,63 @@ h1 {
   font-weight: 500;
 }
 
-@media (max-width: 900px) {
-  .login {
-    flex-direction: column;
-  }
+ol {
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--color-text);
+  list-style: none;
+}
 
-  .intro {
-    flex: none;
-    gap: 12px;
+li {
+  display: flex;
+  gap: 20px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+li p {
+  margin: 0;
+}
+
+.index {
+  flex: none;
+  width: 24px;
+  color: var(--color-primary-strong);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 24px;
+}
+
+.item-title {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+.item-body {
+  color: var(--color-text-sub);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+@media (max-width: 860px) {
+  .body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 48px;
     padding: 32px 16px;
   }
 
-  .slogan {
+  .top {
+    padding: 12px 16px;
+  }
+
+  h1 {
     font-size: 24px;
     line-height: 32px;
   }
 
-  .tags {
-    display: none;
-  }
-
-  .panel {
-    align-items: flex-start;
-    padding: 32px 16px;
+  .form :deep(.p-button) {
+    width: 100%;
   }
 }
 </style>

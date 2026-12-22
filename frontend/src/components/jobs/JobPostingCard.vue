@@ -76,7 +76,7 @@ defineEmits(['toggle-scrap'])
     </div>
 
     <div v-if="job.keywords?.length" class="skills">
-      <BaseTag v-for="keyword in job.keywords" :key="keyword" :label="keyword" code />
+      <BaseTag v-for="keyword in job.keywords" :key="keyword" :label="keyword" />
     </div>
 
     <slot />
