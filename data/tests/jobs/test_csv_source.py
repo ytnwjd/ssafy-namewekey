@@ -32,8 +32,8 @@ class CsvSourceTests(unittest.TestCase):
         }
 
         self.payload.update({
-            "source": "synthetic",
-            "source_id": "SYN-TEST-001",
+            "source": "wanted",
+            "source_id": "WANTED-TEST-001",
             "title": "백엔드 개발자",
             "raw_text": "Python, Kafka\nSpark 활용",
         })

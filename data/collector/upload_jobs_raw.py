@@ -64,7 +64,7 @@ class VerifiedRawBatch:
         )
 
         return (
-            f"{prefix}/source=synthetic/"
+            f"{prefix}/source=wanted/"
             f"collected_date={self.collected_date}"
         )
 
@@ -183,7 +183,7 @@ def verify_local_batch(
     )
 
     require(
-        manifest.get("data_origin") == "synthetic",
+        manifest.get("data_origin") == "real",
         "Unsupported data origin",
     )
 
@@ -200,8 +200,7 @@ def verify_local_batch(
     )
 
     require(
-        type(manifest.get("is_simulated_collection"))
-        is bool,
+        manifest.get("is_simulated_collection") is False,
         "Invalid simulation flag",
     )
 
@@ -385,7 +384,7 @@ def verify_local_batch(
         validate_raw_payload(payload)
 
         require(
-            record["source"] == "synthetic"
+            record["source"] == "wanted"
             and record["source"] == payload["source"],
             f"Invalid source: row {row_number}",
         )

@@ -13,11 +13,10 @@ RAW_SCHEMA_VERSION = 1
 
 # 2. 지원 데이터 출처
 SUPPORTED_SOURCES = frozenset({
-    "synthetic",
+    "wanted",
 })
 
 DATA_ORIGINS = frozenset({
-    "synthetic",
     "real",
 })
 

@@ -51,15 +51,21 @@ class JobPosting(TimeStampedModel):
         blank=True,
     )
 
-    location = models.CharField("근무 지역", max_length=30, default="", blank=True)
-    career_type = models.CharField("경력 구분", max_length=20, choices=CareerType.choices)
+    location = models.CharField("근무 지역", max_length=100, default="", blank=True)
+    career_type = models.CharField(
+        "경력 구분",
+        max_length=20,
+        choices=CareerType.choices,
+        null=True,
+        blank=True,
+    )
     career_min = models.SmallIntegerField("최소 경력", null=True, blank=True)
     career_max = models.SmallIntegerField("최대 경력", null=True, blank=True)
     employment_type = models.CharField("고용 형태", max_length=30, default="", blank=True)
-    education = models.CharField("학력 조건", max_length=30, default="", blank=True)
+    education = models.CharField("학력 조건", max_length=200, default="", blank=True)
     salary_text = models.CharField("급여 정보", max_length=100, default="", blank=True)
 
-    posted_at = models.DateTimeField("공고 등록 시각")
+    posted_at = models.DateTimeField("공고 등록 시각", null=True, blank=True)
     deadline_at = models.DateTimeField("공고 마감 시각", null=True, blank=True)
     is_always_open = models.BooleanField("상시 채용", default=False)
 

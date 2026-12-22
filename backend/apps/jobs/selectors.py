@@ -56,7 +56,7 @@ def get_job_postings(user, *, active_only=True):
 
     if active_only:
         queryset = queryset.filter(
-            posted_at__lte=now,
+            Q(posted_at__lte=now) | Q(posted_at__isnull=True),
             is_closed=False,
         )
 
@@ -111,7 +111,7 @@ def order_job_postings(queryset, ordering="latest"):
     if ordering == "match":
         return queryset.order_by(
             F("match_score").desc(nulls_last=True),
-            "-posted_at",
+            F("posted_at").desc(nulls_last=True),
             "-id",
         )
 
@@ -119,11 +119,11 @@ def order_job_postings(queryset, ordering="latest"):
         return queryset.order_by(
             "is_always_open",
             F("deadline_at").asc(nulls_last=True),
-            "-posted_at",
+            F("posted_at").desc(nulls_last=True),
             "-id",
         )
 
-    return queryset.order_by("-posted_at", "-id")
+    return queryset.order_by(F("posted_at").desc(nulls_last=True), "-id")
 
 
 def get_scrapped_job_postings(user, ordering="-created_at"):
