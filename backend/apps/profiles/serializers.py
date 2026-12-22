@@ -10,6 +10,7 @@ from rest_framework import serializers
 from apps.accounts.models import User
 from apps.accounts.serializers import ClassBriefSerializer
 from apps.companies.models import Company
+from apps.jobs.matching import MATCH_PROFILE_FIELDS, refresh_after_commit
 from apps.profiles.images import ProfileImageField, make_profile_image
 from apps.profiles.models import (
     JobRole,
@@ -212,6 +213,8 @@ class MyProfileUpdateSerializer(serializers.Serializer):
         사용자 행을 먼저 잠가서, 같은 사람의 수정 요청이 동시에 와도 하나씩 처리한다.
         잠그지 않으면 두 요청이 모두 희망 직군을 지운 뒤 다시 넣다가 유니크에 걸려 500이 난다.
         """
+        # 매칭 점수에 쓰이는 필드가 바뀌면 커밋 뒤 점수를 다시 계산한다
+        affects_match = bool(MATCH_PROFILE_FIELDS & validated_data.keys())
         roles = validated_data.pop("desired_roles", None)
         with transaction.atomic():
             User.objects.select_for_update().filter(pk=user.pk).exists()
@@ -226,6 +229,8 @@ class MyProfileUpdateSerializer(serializers.Serializer):
                     UserDesiredRole(user=user, job_role=role, priority=priority)
                     for priority, role in enumerate(roles, start=1)
                 )
+            if affects_match:
+                refresh_after_commit(user)
         return user
 
 
