@@ -6,6 +6,16 @@
 # 인증서: CERT_DIR(기본 /etc/wekey/certs)에 origin.pem · origin.key (Cloudflare Origin 인증서)
 
 services:
+  backend:
+    # 집계 파일이 없어도 서비스는 정상 기동한다.
+    volumes:
+      - type: bind
+        source: ./data/.gh-output
+        target: /opt/gh-output
+        read_only: true
+        bind:
+          create_host_path: true
+
   web:
     ports:
       # 기본 설정의 80에 443을 더한다 (compose는 ports를 합친다)
