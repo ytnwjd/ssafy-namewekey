@@ -35,6 +35,10 @@ const state = computed(() => ({
     <MainNotice />
     <MainBriefing :name="auth.user?.name ?? ''" :briefing="data?.briefing" />
 
+    <!--
+      데이터 흐름: 한 번에 받는 커뮤니티 데이터(친구 · 최근 자료 · 위키 편집)는 여기서 props로 넘기고,
+      따로 API가 있는 위젯(공고 · 준비 플랜 · 마감 임박 · 채팅 · 트렌드)은 스스로 불러온다.
+    -->
     <div class="columns">
       <div class="primary">
         <RecommendedJobsWidget />

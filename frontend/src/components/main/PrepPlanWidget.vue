@@ -25,13 +25,13 @@ const { data, isLoading, error, reload } = useWidgetData(async (signal) => {
 })
 
 const jobs = computed(() => data.value?.jobs ?? [])
-const usage = ref(null)
+// 오늘 사용량은 data.usage 하나만 본다. 플랜을 만들면 응답의 usage로 그 값을 바꾼다
+const usage = computed(() => data.value?.usage ?? null)
 const selectedId = ref(null)
 // 공고 id → { plan, isGenerating, error, isAdding, addError, wiki }
 const states = reactive({})
 
-watch(data, (value) => {
-  usage.value = value?.usage ?? null
+watch(data, () => {
   if (!jobs.value.some((job) => job.id === selectedId.value)) {
     selectedId.value = jobs.value[0]?.id ?? null
   }
@@ -58,7 +58,7 @@ async function generate() {
     state.plan = result
     state.wiki = null
     state.addError = ''
-    usage.value = result.usage
+    data.value = { ...data.value, usage: result.usage }
   } catch (failure) {
     state.error = planFailureMessage(failure)
   } finally {
