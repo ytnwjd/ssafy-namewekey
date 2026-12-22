@@ -6,7 +6,7 @@ import InputText from 'primevue/inputtext'
 import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import { normalizeKeyword, parseSearchQuery, Q_MAX, toSearchQuery } from '@/utils/search'
+import { Q_MAX, searchBoxText, searchLocation } from '@/utils/search'
 
 const route = useRoute()
 const router = useRouter()
@@ -14,7 +14,7 @@ const router = useRouter()
 const searchText = ref('')
 
 watch(
-  () => (route.name === 'search' ? parseSearchQuery(route.query).q : ''),
+  () => searchBoxText(route),
   (q) => {
     searchText.value = q
   },
@@ -23,11 +23,10 @@ watch(
 
 /** 검색 결과 화면(전체 탭)으로 간다. 빈 검색어는 무시한다. */
 function search() {
-  const q = normalizeKeyword(searchText.value)
-  if (!q) {
-    return
+  const location = searchLocation(searchText.value)
+  if (location) {
+    router.push(location)
   }
-  router.push({ name: 'search', query: toSearchQuery({ q }) })
 }
 </script>
 

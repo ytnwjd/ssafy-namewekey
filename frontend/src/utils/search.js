@@ -56,6 +56,20 @@ export function toSearchQuery({ q = '', type = DEFAULT_TYPE, page = 1 } = {}) {
   return query
 }
 
+/** 검색창에 채울 검색어: 검색 결과 화면이면 주소의 검색어, 다른 화면이면 빈 값. */
+export function searchBoxText(route) {
+  return route?.name === 'search' ? parseSearchQuery(route.query).q : ''
+}
+
+/**
+ * 검색창에서 검색했을 때 갈 곳. 검색 결과 전체 탭 1페이지로 간다 (다시 검색하면 탭 · 페이지 초기화).
+ * 정리한 검색어가 비면 null (이동하지 않는다).
+ */
+export function searchLocation(text) {
+  const q = normalizeKeyword(text)
+  return q ? { name: 'search', query: toSearchQuery({ q }) } : null
+}
+
 /**
  * 서버가 준 하이라이트 HTML을 화면에 넣을 수 있게 다시 막는다.
  * 서버는 본문을 이스케이프하고 검색어만 <mark>로 감싸 주지만, 혹시 다른 태그가 섞여 와도
