@@ -5,6 +5,7 @@ import re
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from apps.accounts.masking import MaskedUserMixin
 from apps.accounts.models import User
 from apps.companies.models import Company
 from apps.posts.models import Post, PostLike
@@ -72,8 +73,8 @@ def clean_tags(tags):
     return cleaned
 
 
-class PostAuthorSerializer(serializers.ModelSerializer):
-    """작성자. 탈퇴했으면 null."""
+class PostAuthorSerializer(MaskedUserMixin, serializers.ModelSerializer):
+    """작성자. 탈퇴했으면 null. 시연 마스킹이면 미동의 사용자를 가린다."""
 
     profile_image = ProfileImageField()
 

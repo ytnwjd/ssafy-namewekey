@@ -7,6 +7,12 @@
 - 하이라이트도 ES에 남은 옛 내용일 수 있다 (숨긴 섹션 · 고치기 전 본문).
   지금 DB 내용에 그대로 들어 있을 때만 쓰고, 아니면 지금 내용으로 미리보기를 만든다.
 - 제목 · 미리보기는 HTML로 준다. 검색어는 <mark>로 감싸고 나머지는 이스케이프한다 (encoder=html).
+- 시연 마스킹(DEMO_MASKING)이 켜져 있으면 동의하지 않은 사람의
+  개인 위키 제목 · 자료 작성자 이름을 가린다. 이름으로 찾으면 가린 결과가
+  누구인지 드러나서, 검색어가 그 사람 이름에 걸리는 개인 위키는 빼낸다
+  (위키 멤버 검색과 같은 규칙). 결과만 빼면 건수로 있다는 게 드러나므로
+  ES 쿼리에서 빼서 count · 페이지에도 같이 반영한다. 그래서 마스킹이 켜지면 원래 보이던
+  문서도 count와 총 페이지 수에서 빠질 수 있는데, 시연 마스킹의 의도된 동작이다.
 """
 
 import html
@@ -14,6 +20,7 @@ import html
 from django.utils.html import escape
 from rest_framework import serializers
 
+from apps.accounts.masking import is_masked, mask_name, masking_enabled
 from apps.common.permissions import is_root
 from apps.jobs.models import JobPosting
 from apps.posts.models import Post
@@ -59,13 +66,18 @@ def _filters(kind, user):
     return []
 
 
-def build_query(kind, user, keyword):
-    """ES bool 쿼리. 볼 수 있는 문서가 없으면 None."""
+def build_query(kind, user, keyword, exclude_ids=()):
+    """ES bool 쿼리. 볼 수 있는 문서가 없으면 None.
+
+    exclude_ids는 결과 · 건수에서 뺄 문서 id (must_not). 원래 볼 수 있던 문서여도 빠지므로
+    count와 총 페이지 수가 줄어든다. 시연 마스킹에서 이름 검색으로 가린 사람이 드러나지 않게 하려는
+    의도된 동작이다.
+    """
     filters = _filters(kind, user)
     if filters is None:
         return None
     spec = SPECS[kind]
-    return {
+    query = {
         "bool": {
             "must": [
                 {
@@ -83,6 +95,9 @@ def build_query(kind, user, keyword):
             "filter": filters,
         }
     }
+    if exclude_ids:
+        query["bool"]["must_not"] = [{"ids": {"values": [str(pk) for pk in exclude_ids]}}]
+    return query
 
 
 def build_highlight(kind):
@@ -130,7 +145,9 @@ def _load_visible(kind, user, ids):
     """DB에서 다시 읽어 볼 수 있는 것만 {pk: 행}."""
     if kind == "wiki":
         rows = (
-            WikiDocument.objects.select_related("company").prefetch_related("sections").in_bulk(ids)
+            WikiDocument.objects.select_related("company", "owner")
+            .prefetch_related("sections")
+            .in_bulk(ids)
         )
         return {pk: row for pk, row in rows.items() if can_view_document(user, row)}
     if kind == "posts":
@@ -139,17 +156,66 @@ def _load_visible(kind, user, ids):
     return JobPosting.objects.in_bulk(ids)
 
 
+def _masked_owner(document):
+    """시연 마스킹으로 주인을 가려야 하는 개인 위키인지."""
+    return document.owner_id is not None and is_masked(document.owner)
+
+
+def _names_owner(document, keyword):
+    """검색어 중 한 단어라도 가린 주인의 이름에 들어 있는지 (이름으로 찾은 결과인지).
+
+    ES는 대소문자를 가리지 않고 찾으므로 여기서도 casefold로 맞춰 비교한다.
+    """
+    name = (document.owner.name or "").casefold()
+    return any(word in name for word in keyword.casefold().split())
+
+
+def _hidden_by_name(keyword):
+    """이름으로 찾았을 때 빼야 하는 개인 위키 id (가린 주인의 이름에 검색어가 걸리는 것).
+
+    대상은 _masked_owner와 같은 기준(주인이 있고 시연에 동의하지 않음)이고, 이름 비교도
+    결과에서 빼던 때와 같은 _names_owner(단어별 부분 문자열, casefold)를 쓴다.
+
+    성능: 검색마다 미동의 주인의 위키를 쿼리 1번으로 읽어 파이썬에서 이름을 비교한다.
+    위키 주인은 사용자당 하나(uq_wiki_document_owner)라 많아야 미동의 사용자 수만큼이고
+    (지금은 반 인원 규모로 수십 건), 주인 이름 · 동의 여부만 읽는다.
+    사용자가 크게 늘면 색인할 때 주인 이름 · 마스킹 여부를 필드로 넣어
+    ES 쿼리에서 거르는 쪽으로 바꾼다.
+    """
+    if not masking_enabled() or not keyword.split():
+        return []
+    documents = (
+        WikiDocument.objects.filter(owner__is_demo_consented=False)
+        .select_related("owner")
+        .only("owner__name", "owner__is_demo_consented")
+    )
+    return sorted(
+        document.pk
+        for document in documents
+        if _masked_owner(document) and _names_owner(document, keyword)
+    )
+
+
 def _wiki_result(document, highlight):
     body = wiki_body(document)  # 지금 보이는 섹션만
+    if _masked_owner(document):
+        # 제목이 곧 주인 이름이라 하이라이트도 쓰지 않는다
+        title_html = escape(mask_name(document.title))
+    else:
+        title_html = _html(highlight, "title", document.title, document.title)
     return {
         "id": document.pk,
         "doc_type": document.doc_type,
-        "title_html": _html(highlight, "title", document.title, document.title),
+        "title_html": title_html,
         "snippet_html": _html(highlight, "body", body, _preview(body)),
         "owner_id": document.owner_id,
         "company_id": document.company_id,
         "updated_at": _date(document.updated_at),
     }
+
+
+def _author_name(author):
+    return mask_name(author.name) if is_masked(author) else author.name
 
 
 def _post_result(post, highlight):
@@ -158,7 +224,7 @@ def _post_result(post, highlight):
         "category": post.category,
         "title_html": _html(highlight, "title", post.title, post.title),
         "snippet_html": _html(highlight, "body", post.body, _preview(post.body)),
-        "author_name": post.author.name if post.author_id else None,
+        "author_name": _author_name(post.author) if post.author_id else None,
         "published_at": _date(post.published_at),
     }
 
@@ -183,7 +249,12 @@ def search_kind(user, kind, keyword, page=1, page_size=OVERVIEW_SIZE):
 
     ES가 꺼져 있거나 응답하지 않으면 SearchUnavailable.
     """
-    query = build_query(kind, user, keyword)
+    # 이름으로 숨길 대상은 위키에만 있다. 개인 위키 제목이 곧 주인 이름이라 이름 검색에 걸리지만,
+    # 자료 · 공고 색인(SPECS의 fields)에는 작성자 · 주인 이름 필드가 없어 이름으로 찾아지지 않는다
+    # (자료 작성자 이름은 결과에서 가리기만 한다).
+    # 다른 종류에 사람 이름 필드를 색인하면 여기도 같이 본다.
+    exclude_ids = _hidden_by_name(keyword) if kind == "wiki" else ()
+    query = build_query(kind, user, keyword, exclude_ids)
     start = (page - 1) * page_size
     if query is None or start + page_size > MAX_WINDOW:
         return {"count": 0, "results": []}
