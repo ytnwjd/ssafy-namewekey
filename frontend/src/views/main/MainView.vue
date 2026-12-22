@@ -6,8 +6,10 @@
 import { computed } from 'vue'
 
 import { fetchCommunity } from '@/api/main'
+import BlueskyRisingWidget from '@/components/main/BlueskyRisingWidget.vue'
 import ChatEntryWidget from '@/components/main/ChatEntryWidget.vue'
 import ClassmatesWidget from '@/components/main/ClassmatesWidget.vue'
+import GithubActivity from '@/components/trends/GithubActivity.vue'
 import MainBriefing from '@/components/main/MainBriefing.vue'
 import MainNotice from '@/components/main/MainNotice.vue'
 import RecentPostsWidget from '@/components/main/RecentPostsWidget.vue'
@@ -47,6 +49,8 @@ const state = computed(() => ({
       <aside class="side" aria-label="우리 반 소식">
         <ChatEntryWidget />
         <ScrapDeadlineWidget />
+        <GithubActivity compact />
+        <BlueskyRisingWidget />
         <RecentPostsWidget
           :posts="data?.recentPosts ?? []"
           v-bind="state"

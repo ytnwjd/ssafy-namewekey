@@ -1,0 +1,10 @@
+services:
+  airflow-scheduler:
+    environment:
+      HADOOP_USER_NAME: hadoop
+      HDFS_USER: hadoop
+      GHARCHIVE_GITHUB_TOKEN: ${GHARCHIVE_GITHUB_TOKEN:-}
+      GH_METADATA_CACHE: /opt/gh-metadata/cache.sqlite3
+    volumes:
+      - ./.gh-output:/opt/gh-output
+      - ./.gh-metadata:/opt/gh-metadata

@@ -46,6 +46,11 @@ def cutoff():
     return timezone.now().replace(second=0, microsecond=0) - timedelta(minutes=5)
 
 
+def bluesky_table_exists(cursor):
+    cursor.execute("SELECT to_regclass('bluesky_skill_mention')")
+    return cursor.fetchone()[0] is not None
+
+
 @extend_schema(
     tags=["trends"],
     responses=BlueskyRisingResponseSerializer,
@@ -57,6 +62,9 @@ def bluesky_rising(request):
     start = middle - timedelta(hours=1)
 
     with connection.cursor() as cur:
+        if not bluesky_table_exists(cur):
+            return Response({"as_of": end, "results": []})
+
         cur.execute(
             """
             SELECT s.id, s.name,
@@ -144,6 +152,9 @@ def bluesky_mentions(request):
     unit = "minute" if period == "1h" else "hour"
 
     with connection.cursor() as cur:
+        if not bluesky_table_exists(cur):
+            return Response({"period": period, "as_of": end, "results": []})
+
         cur.execute(
             """
             SELECT date_trunc(%s, m.window_start AT TIME ZONE 'UTC')
