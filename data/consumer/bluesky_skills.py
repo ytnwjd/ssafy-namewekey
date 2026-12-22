@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 from typing import Mapping
 
 from common.extract_skills import extract_skills
@@ -10,10 +11,50 @@ from common.extract_skills import extract_skills
 logger = logging.getLogger(__name__)
 
 
+# URLs can contain aliases in hostnames, paths and file extensions.
+_URL_PATTERN = re.compile(r"(?:https?://|www\.)[^\s]+", re.IGNORECASE)
+
+# Bare C and Go are ambiguous in general social-media text.
+_C_CONTEXT = re.compile(
+    r"(?<!\w)(?:"
+    r"C\s*언어"
+    r"|C\s+(?i:language|programming|compiler|developer|code)\b"
+    r"|(?i:written in|programming in|language)\s+C(?![\w+#])"
+    r"|C\s*/\s*C\+\+"
+    r")"
+)
+
+_GO_CONTEXT = re.compile(
+    r"(?<!\w)(?:"
+    r"Golang(?!\w)"
+    r"|Go\s*언어"
+    r"|고랭"
+    r"|Go\s+(?i:language|programming|compiler|developer|module|code)\b"
+    r"|(?i:written in|programming in|language)\s+Go(?!\w)"
+    r"|Go\s+1\.\d+(?:\.\d+)?\b"
+    r")"
+)
+
+
+def extract_bluesky_skills(text: str) -> list[str]:
+    """Apply social-media-specific precision rules."""
+    cleaned = _URL_PATTERN.sub(" ", text)
+    slugs = extract_skills(cleaned)
+
+    return [
+        slug for slug in slugs
+        if not (
+            (slug == "c" and not _C_CONTEXT.search(cleaned))
+            or
+            (slug == "go" and not _GO_CONTEXT.search(cleaned))
+        )
+    ]
+
+
 def make_skill_id_extractor(slug_to_id: Mapping[str, str]):
     """기술 slug를 실제 skill_id 문자열로 변환하는 함수를 만든다."""
     def extract_ids(text: str) -> list[str]:
-        slugs = extract_skills(text)
+        slugs = extract_bluesky_skills(text)
         missing = [slug for slug in slugs if slug not in slug_to_id]
 
         if missing:

@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from common.bluesky_message import to_message
 from producer.bluesky_producer import (
@@ -43,6 +44,26 @@ class FakeProducer:
 
 
 class BlueskyProducerTests(unittest.TestCase):
+    def test_invalid_jetstream_post_is_skipped_without_publish(self):
+        fake = FakeProducer([])
+        producer = BlueskyProducer(fake)
+
+        with patch(
+            "producer.bluesky_producer.convert_event",
+            return_value={"uri": "not-a-did-post"},
+        ):
+            import asyncio
+
+            asyncio.run(producer.handle_event({"event": "malformed"}))
+
+        self.assertEqual(fake.calls, [])
+
+    def test_configured_topic_is_used(self):
+        fake = FakeProducer([None])
+        BlueskyProducer(fake, topic="bluesky.raw.v2").publish(sample_message())
+
+        self.assertEqual(fake.calls[0][0], "bluesky.raw.v2")
+
     def test_ack_success(self):
         fake = FakeProducer([None])
         BlueskyProducer(fake).publish(sample_message())

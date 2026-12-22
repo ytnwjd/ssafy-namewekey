@@ -2,7 +2,7 @@
 
 import json
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 
@@ -136,7 +136,36 @@ def validate_message(message: dict) -> None:
             _validate_uri(payload[field])
 
 
-def to_message(payload: dict) -> dict:
+def jetstream_timestamp(time_us: int) -> str:
+    """Convert the Jetstream cursor timestamp to UTC milliseconds."""
+    if type(time_us) is not int or time_us <= 0:
+        raise BlueskyMessageError("invalid Jetstream time_us")
+
+    try:
+        timestamp = (
+            datetime(1970, 1, 1, tzinfo=timezone.utc)
+            + timedelta(microseconds=time_us)
+        )
+    except (OverflowError, ValueError) as exc:
+        raise BlueskyMessageError(
+            "invalid Jetstream timestamp"
+        ) from exc
+
+    if timestamp > datetime.now(timezone.utc) + timedelta(seconds=60):
+        raise BlueskyMessageError(
+            "Jetstream timestamp exceeds future tolerance"
+        )
+
+    return timestamp.isoformat(
+        timespec="milliseconds"
+    ).replace("+00:00", "Z")
+
+
+def to_message(
+    payload: dict,
+    *,
+    occurred_at: str | None = None,
+) -> dict:
     """정규화된 게시글을 최초 발행 Envelope로 감싼다."""
     if not isinstance(payload, dict):
         raise BlueskyMessageError("payload must be an object")
@@ -150,7 +179,11 @@ def to_message(payload: dict) -> dict:
         "event_type": EVENT_TYPE,
         "schema_version": SCHEMA_VERSION,
         "source": SOURCE,
-        "occurred_at": _now(),
+        "occurred_at": (
+            utc_milliseconds(occurred_at)
+            if occurred_at is not None
+            else _now()
+        ),
         "produced_at": _now(),
         "payload": normalized,
     }

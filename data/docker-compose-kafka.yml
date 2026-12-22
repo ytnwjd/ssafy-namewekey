@@ -74,10 +74,44 @@ services:
     networks:
       - news-pipeline
 
+  # 실제 Jetstream 수집 경로. 테스트 fixture와 별도 프로세스·cursor를 사용한다.
+  bluesky-collector:
+    profiles: [bluesky]
+    build:
+      context: .
+      dockerfile: collector/Dockerfile.bluesky
+    image: wekey-bluesky-collector
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      KAFKA_TOPIC_BLUESKY: ${KAFKA_TOPIC_BLUESKY:-bluesky.raw}
+      BLUESKY_JETSTREAM_ENDPOINT: ${BLUESKY_JETSTREAM_ENDPOINT:-wss://jetstream2.us-east.bsky.network/subscribe}
+      BLUESKY_CURSOR_FILE: /var/lib/bluesky/cursor.txt
+    volumes:
+      - bluesky-cursor:/var/lib/bluesky
+    command:
+      - python
+      - -m
+      - collector.run_bluesky
+      - --bootstrap-servers
+      - kafka:29092
+      - --cursor-file
+      - /var/lib/bluesky/cursor.txt
+      - --endpoint
+      - ${BLUESKY_JETSTREAM_ENDPOINT:-wss://jetstream2.us-east.bsky.network/subscribe}
+      - --topic
+      - ${KAFKA_TOPIC_BLUESKY:-bluesky.raw}
+    restart: unless-stopped
+    networks:
+      - news-pipeline
+
 volumes:
   zookeeper-data:
   zookeeper-log:
   kafka-data:
+  bluesky-cursor:
 
 networks:
   news-pipeline:

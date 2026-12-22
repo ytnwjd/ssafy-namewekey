@@ -1,6 +1,10 @@
 """Bluesky 기술별 이벤트 시간 윈도우 집계."""
 
 import json
+import logging
+from datetime import datetime, timedelta, timezone
+
+logger = logging.getLogger(__name__)
 
 from consumer.bluesky_trends import (
     event_time_ms,
@@ -11,7 +15,7 @@ from consumer.bluesky_trends import (
 def contribution_rows(raw, extract_skill_ids):
     message = json.loads(raw)
     timestamp = event_time_ms(
-        message["payload"]["created_at"]
+        message["occurred_at"]
     )
 
     for row in post_contributions(message, extract_skill_ids):
@@ -43,7 +47,47 @@ def sum_rows(left, right):
     )
 
 
-def attach_windows(unique_posts):
+def has_safe_event_time(raw):
+    """Prevent future Kafka timestamps from advancing watermarks."""
+    message = json.loads(raw)
+    timestamp = event_time_ms(message["occurred_at"])
+    produced = event_time_ms(message["produced_at"])
+
+    now = datetime.now(timezone.utc)
+    upper = event_time_ms(
+        (now + timedelta(seconds=60)).isoformat()
+    )
+
+    if timestamp > upper or timestamp > produced + 60_000:
+        logger.warning("Rejected future Bluesky event timestamp")
+        return False
+
+    return True
+
+
+def attach_event_time(validated_posts):
+    """Assign event time before skill filtering and deduplication."""
+    from pyflink.common import Duration, WatermarkStrategy
+    from pyflink.common.watermark_strategy import TimestampAssigner
+
+    class MessageTimestampAssigner(TimestampAssigner):
+        def extract_timestamp(self, value, record_timestamp):
+            message = json.loads(value)
+            return event_time_ms(message["occurred_at"])
+
+    return validated_posts.filter(
+        has_safe_event_time
+    ).name(
+        "bluesky-event-time-validation"
+    ).assign_timestamps_and_watermarks(
+        WatermarkStrategy
+        .for_bounded_out_of_orderness(Duration.of_seconds(30))
+        .with_idleness(Duration.of_seconds(60))
+        .with_timestamp_assigner(MessageTimestampAssigner())
+    )
+
+
+def attach_windows(unique_posts, *, timestamps_assigned=False):
     from pyflink.common import Duration, Time, Types, WatermarkStrategy
     from pyflink.common.watermark_strategy import TimestampAssigner
     from pyflink.datastream import OutputTag
@@ -69,10 +113,15 @@ def attach_windows(unique_posts):
         output_type=row_type,
     )
 
-    timed = rows.assign_timestamps_and_watermarks(
-        WatermarkStrategy
-        .for_bounded_out_of_orderness(Duration.of_minutes(5))
-        .with_timestamp_assigner(PostTimestampAssigner())
+    # Restore event timestamps at the window boundary.
+    # PyFlink 1.19.3: configure idleness before the Python assigner.
+    timed = (
+        rows.assign_timestamps_and_watermarks(
+            WatermarkStrategy
+            .for_bounded_out_of_orderness(Duration.of_seconds(30))
+            .with_idleness(Duration.of_seconds(60))
+            .with_timestamp_assigner(PostTimestampAssigner())
+        )
     )
 
     results = {}

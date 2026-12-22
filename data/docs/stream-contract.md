@@ -185,3 +185,26 @@ except EmbeddingError:
 ```bash
 docker compose -f docker-compose.yml -f docker-compose-kafka.yml -f docker-compose-flink.yml up -d
 ```
+
+### 실제 Bluesky 통합 실행
+
+서비스 PostgreSQL과 Django를 같은 DB로 사용하려면 repository root에서
+`docker-compose.yml`과 `docker-compose.bluesky.yml`을 함께 사용한다. 이 overlay는
+격리 검증용 기본 네트워크에 `10.200.0.0/24`를 지정하고, 기존 Docker 네트워크나
+볼륨을 삭제하지 않는다. 호스트/VPN과 겹치는 경우 `BLUESKY_VERIFY_SUBNET`과
+`BLUESKY_VERIFY_NETWORK`만 바꾼다.
+
+```bash
+docker compose --profile bluesky -p wekey-bluesky-e2e \
+  -f docker-compose.yml -f docker-compose.bluesky.yml up -d --build
+docker compose --profile bluesky -p wekey-bluesky-e2e \
+  -f docker-compose.yml -f docker-compose.bluesky.yml run --rm bluesky-job-submit
+```
+
+`bluesky-kafka-init`은 `bluesky.raw`와 `bluesky.dlq`를 만들고, collector는
+`wss://jetstream2.us-east.bsky.network/subscribe`에 접속해 cursor를
+`bluesky-cursor` 볼륨에 유지한다. Flink의 `KAFKA_TOPIC_BLUESKY`와
+`KAFKA_CONSUMER_GROUP`은 collector와 submitter에서 동일해야 한다. 이 overlay는
+`ELASTICSEARCH_URL`을 비워 PostgreSQL sink만 사용하며, checkpoint는
+`bluesky-checkpoints`에 저장한다. ES를 사용하는 기존 경로는
+`data/docker-compose-elasticsearch.yml`을 별도로 합성한다.

@@ -957,6 +957,28 @@ data 디렉터리에서 Kafka 토픽 초기화를 실행한다.
 
 기존 토픽은 유지한다. 기존 파티션 수는 초기화 명령으로 변경되지 않는다.
 
+### 실제 Jetstream 실행
+
+`data/docker-compose-kafka.yml`의 `bluesky-collector`와
+`data/docker-compose-flink.yml`의 `bluesky-job-submit`가 실제 경로를 구성한다.
+JobManager만 띄우는 것으로는 Flink 작업이 실행되지 않으므로 submitter가 반드시
+성공했는지 확인해야 한다. collector는 테스트 fixture를 읽지 않고 Jetstream과
+전용 cursor volume만 사용한다.
+
+서비스 DB와 Django API를 같은 PostgreSQL로 연결하려면 루트 Compose와 통합 overlay를
+사용한다.
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.bluesky.yml --profile bluesky up -d --build
+docker compose -f docker-compose.yml -f docker-compose.bluesky.yml --profile bluesky ps
+docker compose -f docker-compose.yml -f docker-compose.bluesky.yml --profile bluesky logs --since 5m bluesky-job-submit bluesky-collector
+```
+
+이 overlay는 `postgres` 서비스의 Django DB를 사용하므로 `backend-init`의
+`sync_skills`가 먼저 완료되어 130개 사전이 DB에 있어야 한다. `KAFKA_TOPIC_BLUESKY`,
+`KAFKA_TOPIC_BLUESKY_DLQ`, `KAFKA_CONSUMER_GROUP`은 producer, consumer, topic-init가
+공유한다. `ELASTICSEARCH_URL`이 비어 있어도 PostgreSQL sink와 API 경로는 실행된다.
+
 ### PostgreSQL 실행 대상
 
 Bluesky Job의 POSTGRES_* 환경변수는 서비스 DB를 가리켜야 한다.
@@ -993,3 +1015,22 @@ Flink PG 연산자는 첫 쓰기 때 연결하고 이후 연결을 재사용한�
 정상 종료 시 close()에서 연결을 정리한다.
 쓰기 실패 시 연결을 닫고 예외를 전파한다.
 프로세스 강제 종료 시 close() 호출은 보장되지 않는다.
+
+## Bluesky 실시간 집계 복구 정책
+
+- 서비스 DB 연동은 루트의 docker-compose.bluesky.yml과 bluesky 프로파일을 사용한다.
+- Jetstream cursor, Kafka 데이터 및 Flink checkpoint는 전용 볼륨에 보존한다.
+- 집계 이벤트 시각은 Jetstream의 occurred_at을 기준으로 한다.
+- 게시글 created_at은 원본 메타데이터로 유지한다.
+- Bluesky 기술 추출에는 SNS 전용 문맥 및 URL 제외 규칙을 적용한다.
+- 채용공고와 공통 기술 사전의 기존 기술 추출 정책은 유지한다.
+- Flink checkpoint 주기는 30초다.
+- 자동 재시작은 최대 12회, 재시도 간격은 15초다.
+- 종료 후에도 외부화 checkpoint를 보존한다.
+- Job 실패 후 보존된 checkpoint에서 동일한 Job 정의로 복구한다.
+- checkpoint가 없다면 consumer offset만으로 집계 상태가 복원되지 않는다.
+- 전체 재처리는 신규 consumer group과 격리된 집계 저장소에서 검증한다.
+- 기존 집계와 변경된 기술 추출 정책의 집계를 무조건 혼합하지 않는다.
+- PostgreSQL 적재는 윈도우별 절대 집계 건수를 upsert한다.
+- 관측 범위가 부족하거나 오래된 데이터는 실시간 전체 기간 집계로 간주하지 않는다.
+- 복구 검증 후 불필요해진 checkpoint는 운영자가 별도로 정리한다.
