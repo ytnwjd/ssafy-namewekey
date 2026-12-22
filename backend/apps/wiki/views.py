@@ -9,6 +9,7 @@ from rest_framework.generics import ListAPIView
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.accounts.masking import masking_enabled
 from apps.accounts.models import User
 from apps.common.exceptions import BusinessError
 from apps.common.pagination import CursorPagination
@@ -82,6 +83,8 @@ def member_documents():
         .annotate(
             last_editor_id=Subquery(latest.values("editor_id")[:1]),
             last_editor_name=Subquery(latest.values("editor__name")[:1]),
+            # 시연 마스킹 때 고친 사람 이름을 가릴지 정한다
+            last_editor_consented=Subquery(latest.values("editor__is_demo_consented")[:1]),
         )
     )
 
@@ -120,6 +123,9 @@ class WikiMemberListView(ClassScopedMixin, ListAPIView):
         q = getattr(self, "params", {}).get("q", "").strip()
         if q:
             documents = documents.filter(owner__name__icontains=q)
+            # 시연 마스킹 때 이름으로 찾으면 가린 카드가 누구인지 드러나서, 동의한 사람만 찾는다
+            if masking_enabled():
+                documents = documents.filter(owner__is_demo_consented=True)
 
         # 이름순 (12/13 결정: 편집할 때마다 카드 순서가 바뀌지 않게). 이름이 같으면 먼저 만든 문서가
         # 위로 (페이지가 넘어가도 순서가 흔들리지 않게)

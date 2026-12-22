@@ -216,6 +216,48 @@ docker compose logs --tail=5 news-sync          # "최근 30일 기사 N건 → 
 - 사용자가 기업을 추가하면 다음 `news-sync` 때 뉴스 DB에 들어가고, 그다음 수집부터 기사가 잡힌다 (최대 20분쯤). 기업이 늘면 네이버 API 호출도 늘어난다 (기업 수 × 하루 144회).
 - 이 경로는 Flink를 거치지 않아 기사 분류(`category`)가 모두 '기타'로 들어간다.
 
+## 채용 공고 적재 (합성 시연 데이터)
+
+운영 서버에는 Spark가 없다. 로컬 데이터 스택에서 `wekey_synthetic_jobs_pipeline`이 만든 결과(정제 + 직군 예측)를 파일로 내보내고, 서버에서는 그 파일만 `import_job_postings`로 넣는다.
+
+1. 로컬에서 내보내기. `data/docs/jobs-synthetic-pipeline.md`대로 DAG를 돌리고, 로그의 `PREDICTION_PATH:` 경로를 넣는다. DAG의 `load_jobs`와 같은 `spark-submit` 설정(Airflow 컨테이너 안)으로 돌린다
+
+   ```bash
+   spark-submit data/spark/jobs/jobs_synthetic_db.py --mode export --input <예측 결과 경로> > jobs_export.txt
+   ```
+
+   마지막 줄이 `EXPORT_COMPLETE=1003`인지 확인한다.
+
+2. 서버에서 먼저 저장 없이 돌려 건수를 확인하고, 맞으면 `--save`로 저장한다. 한 트랜잭션이라 중간에 실패하면 아무것도 남지 않는다.
+
+   ```bash
+   docker compose exec -T backend python manage.py import_job_postings - --expect-jobs 991 --expect-relations 2272 < jobs_export.txt
+   docker compose exec -T backend python manage.py import_job_postings - --expect-jobs 991 --expect-relations 2272 --save < jobs_export.txt
+   ```
+
+   `input=1003 inserted=991 existing=0 skipped=12 ... relations_total=2272 saved=True`가 나오면 된다.
+
+3. 매칭 점수 다시 계산
+
+   ```bash
+   docker compose exec backend python manage.py refresh_all_job_matches --save
+   ```
+
+적재 규칙 (12/22 합의):
+
+| 항목 | 기준 |
+| --- | --- |
+| 제외 | `posted_at`이 없거나 `review_required=True` |
+| 공고 중복 | `(source, source_id)`. 이미 있으면 새로 넣지 않고, 직군이 비어 있을 때만 채운다 |
+| 스킬 | 서비스 DB `skill.slug`로 찾는다. 없는 slug가 하나라도 있으면 전체 실패 |
+| 필수 · 우대 | 둘 다 있으면 필수 |
+| 직군 | `predicted_role` 하나를 `job_roles`에 저장, 없으면 `[]` |
+| 검증 | 저장 뒤 DB의 합성 공고 · 기술 관계가 입력과 정확히 같아야 한다 (다르면 되돌림) |
+
+다시 돌려도 공고 · 기술 관계는 늘지 않는다. 모델이나 스킬 사전이 바뀌어 기술 관계가 달라지면 검증에서 실패하므로, 그때는 따로 정리 방법을 정한다.
+
+마이페이지 추천 직군(`method: spark_ml`)은 공고와 별개로 모델 파일이 필요하다. `role_model.json`을 서버에 두고(커밋하지 않는다) `docker-compose.roles.yml`을 같이 써서 읽기 전용으로 마운트한다. 보유 기술이 있는 계정으로 `GET /api/v1/users/me/recommended-roles/`를 불러 `method`가 `spark_ml`인지 확인한다.
+
 ## 자주 쓰는 명령
 
 ```bash
