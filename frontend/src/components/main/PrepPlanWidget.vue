@@ -14,14 +14,14 @@ import BaseBadge from '@/components/common/BaseBadge.vue'
 import BaseCard from '@/components/common/BaseCard.vue'
 import WidgetState from '@/components/main/WidgetState.vue'
 import { useWidgetData } from '@/composables/useWidgetData'
-import { planFailureMessage, planJobs, totalWeeks, wikiSteps } from '@/utils/prepPlan'
+import { loadPlanJobs, planFailureMessage, totalWeeks, wikiSteps } from '@/utils/prepPlan'
 
 const { data, isLoading, error, reload } = useWidgetData(async (signal) => {
-  const [scraps, usage] = await Promise.all([
-    fetchJobScraps({ page: 1, page_size: 10 }, { signal }),
+  const [jobs, usage] = await Promise.all([
+    loadPlanJobs((page, pageSize) => fetchJobScraps({ page, page_size: pageSize }, { signal })),
     fetchPrepPlanUsage({ signal }),
   ])
-  return { jobs: planJobs(scraps?.results), usage }
+  return { jobs, usage }
 })
 
 const jobs = computed(() => data.value?.jobs ?? [])

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { planFailureMessage, planJobs, totalWeeks, wikiSteps } from '@/utils/prepPlan'
+import { loadPlanJobs, planFailureMessage, planJobs, totalWeeks, wikiSteps } from '@/utils/prepPlan'
 
 const steps = [
   { skill: { slug: 'docker', name: 'Docker', required: true }, tasks: 'Compose', weeks: 1 },
@@ -24,6 +24,52 @@ describe('planJobs', () => {
 
   it('목록이 없으면 빈 배열', () => {
     expect(planJobs(undefined)).toEqual([])
+  })
+})
+
+describe('loadPlanJobs', () => {
+  const closed = (id) => ({ id, title: `공고 ${id}`, companyName: 'A사', isClosed: true })
+  const open = (id) => ({ ...closed(id), isClosed: false })
+
+  function pager(pages) {
+    const calls = []
+    const fetchPage = async (page) => {
+      calls.push(page)
+      return { results: pages[page - 1] ?? [], next: page < pages.length ? 'next' : null }
+    }
+    return { calls, fetchPage }
+  }
+  const ids = (jobs) => jobs.map((job) => job.id)
+
+  it('첫 페이지가 모두 마감이어도 다음 페이지의 모집 중 공고를 찾는다', async () => {
+    const firstPage = Array.from({ length: 10 }, (_, index) => closed(index + 1))
+    const { calls, fetchPage } = pager([firstPage, [open(11), closed(12), open(13)]])
+
+    expect(ids(await loadPlanJobs(fetchPage))).toEqual([11, 13])
+    expect(calls).toEqual([1, 2])
+  })
+
+  it('정해진 수를 찾으면 더 받지 않는다', async () => {
+    const { calls, fetchPage } = pager([[open(1), open(2), open(3), open(4)], [open(5)]])
+
+    expect(ids(await loadPlanJobs(fetchPage))).toEqual([1, 2, 3])
+    expect(calls).toEqual([1])
+  })
+
+  it('다음 페이지에 같은 공고가 또 와도 한 번만 담는다', async () => {
+    const { fetchPage } = pager([
+      [open(1), open(2)],
+      [open(2), open(3)],
+    ])
+
+    expect(ids(await loadPlanJobs(fetchPage))).toEqual([1, 2, 3])
+  })
+
+  it('모두 마감이면 최대 페이지까지만 받고 빈 배열', async () => {
+    const { calls, fetchPage } = pager([[closed(1)], [closed(2)], [closed(3)]])
+
+    expect(await loadPlanJobs(fetchPage, { maxPages: 2 })).toEqual([])
+    expect(calls).toEqual([1, 2])
   })
 })
 
