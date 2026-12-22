@@ -152,9 +152,12 @@ def _masked_owner(document):
 
 
 def _names_owner(document, keyword):
-    """검색어 중 한 단어라도 가린 주인의 이름에 들어 있는지 (이름으로 찾은 결과인지)."""
-    name = document.owner.name or ""
-    return any(word in name for word in keyword.split())
+    """검색어 중 한 단어라도 가린 주인의 이름에 들어 있는지 (이름으로 찾은 결과인지).
+
+    ES는 대소문자를 가리지 않고 찾으므로 여기서도 casefold로 맞춰 비교한다.
+    """
+    name = (document.owner.name or "").casefold()
+    return any(word in name for word in keyword.casefold().split())
 
 
 def _wiki_result(document, highlight):
