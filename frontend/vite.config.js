@@ -19,7 +19,25 @@ export default defineConfig({
     },
   },
   test: {
-    environment: 'node',
-    include: ['tests/**/*.test.js'],
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'unit',
+          environment: 'node',
+          include: ['tests/**/*.test.js'],
+          exclude: ['tests/pages/**'],
+        },
+      },
+      {
+        // 화면을 마운트해 라우터 이동 · 이벤트까지 확인하는 테스트
+        extends: true,
+        test: {
+          name: 'pages',
+          environment: './tests/helpers/clientEnvironment.js',
+          include: ['tests/pages/**/*.test.js'],
+        },
+      },
+    ],
   },
 })

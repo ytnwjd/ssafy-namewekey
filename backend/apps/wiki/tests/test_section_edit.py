@@ -374,6 +374,8 @@ def test_stale_version_gets_409_with_latest_section(owner, classmate, document):
     assert body["code"] == "WIKI_EDIT_CONFLICT"
     latest = body["details"]["section"]
     assert (latest["id"], latest["version"], latest["body"]) == (quotes.pk, 2, "친구가 먼저")
+    # 충돌 안내에 누가 먼저 저장했는지 보여 준다
+    assert latest["last_edited_by"]["name"] == "친구"
     quotes.refresh_from_db()
     assert quotes.body == "친구가 먼저"
 

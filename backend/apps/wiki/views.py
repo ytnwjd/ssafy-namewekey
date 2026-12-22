@@ -145,7 +145,7 @@ class WikiMemberListView(ClassScopedMixin, ListAPIView):
 
 @extend_schema(tags=["wiki"])
 class WikiDocumentDetailView(APIView):
-    """위키 문서 조회. 볼 때마다 조회 수가 1 오른다."""
+    """위키 문서 조회. 볼 때마다 조회 수가 1 오른다 (편집 화면이 부를 때는 빼고)."""
 
     @extend_schema(responses=WikiDocumentSerializer)
     def get(self, request, pk):
@@ -155,12 +155,15 @@ class WikiDocumentDetailView(APIView):
         )
         document = get_visible_document(request.user, pk, queryset)
 
-        # 동시에 여러 명이 봐도 빠지지 않게 DB에서 더한다
-        WikiDocument.objects.filter(pk=document.pk).update(view_count=F("view_count") + 1)
-        document.view_count += 1
+        # 동시에 여러 명이 봐도 빠지지 않게 DB에서 더한다.
+        # 섹션 편집 화면이 문서를 불러올 때(?purpose=edit)는 보는 게 아니라서 세지 않는다
+        if request.query_params.get("purpose") != "edit":
+            WikiDocument.objects.filter(pk=document.pk).update(view_count=F("view_count") + 1)
+            document.view_count += 1
 
         top_sections, children = [], {}
-        for section in document.sections.order_by("sort_order", "id"):
+        sections = document.sections.select_related("last_edited_by")
+        for section in sections.order_by("sort_order", "id"):
             if section.parent_id is None:
                 top_sections.append(section)
             else:
