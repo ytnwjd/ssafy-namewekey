@@ -39,15 +39,15 @@ const state = computed(() => ({
     <div class="columns">
       <div class="primary">
         <RecommendedJobsWidget />
+        <div class="trends">
+          <BlueskyRisingWidget />
+          <GithubActivity compact />
+        </div>
         <ClassmatesWidget
           :classmates="data?.classmates ?? []"
           v-bind="state"
           @retry="community.reload"
         />
-        <div class="trends">
-          <BlueskyRisingWidget />
-          <GithubActivity compact />
-        </div>
       </div>
 
       <aside class="side" aria-label="우리 반 소식">
