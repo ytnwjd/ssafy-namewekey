@@ -16,7 +16,7 @@ from apps.main.serializers import CommunitySerializer, NoticeSerializer
 from apps.posts.models import Post
 from apps.wiki.models import WikiDocument, WikiRevision
 from apps.wiki.services import CREATED_SUMMARY
-from apps.wiki.views import member_documents
+from apps.wiki.views import member_documents, mine_first_by_name
 
 # 위젯마다 보여 줄 개수
 RECENT_POST_LIMIT = 5
@@ -109,7 +109,7 @@ class CommunityView(APIView):
     - briefing: 최근 7일 새 자료 수 · 오늘 위키 편집 수 · 우리 반 구성원 수
     - recent_posts: 최근 게시된 자료 5개 (숨긴 글 제외)
     - recent_wiki_edits: 최근 위키 편집 5개
-    - classmates: 우리 반 개인 위키 카드 (최근 편집순, 반 전체).
+    - classmates: 우리 반 개인 위키 카드 (내 위키가 맨 앞, 나머지는 가나다순, 반 전체).
       화면이 직군으로 거르므로 자르지 않는다 (자르면 잘린 뒤의 친구가 필터에서 빠진다).
       한 반 인원이라 크기가 정해져 있다.
     반이 없는 루트는 모두 비어 있다.
@@ -139,8 +139,8 @@ class CommunityView(APIView):
             deleted_at__isnull=True,
         )
         documents = visible_class_documents(user)
-        classmates = (
-            member_documents().filter(pk__in=documents.values("pk")).order_by("-updated_at", "-id")
+        classmates = mine_first_by_name(
+            member_documents().filter(pk__in=documents.values("pk")), user
         )
 
         data = {
