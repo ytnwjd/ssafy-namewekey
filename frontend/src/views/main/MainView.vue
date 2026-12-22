@@ -12,6 +12,7 @@ import ClassmatesWidget from '@/components/main/ClassmatesWidget.vue'
 import GithubActivity from '@/components/trends/GithubActivity.vue'
 import MainBriefing from '@/components/main/MainBriefing.vue'
 import MainNotice from '@/components/main/MainNotice.vue'
+import PrepPlanWidget from '@/components/main/PrepPlanWidget.vue'
 import RecentPostsWidget from '@/components/main/RecentPostsWidget.vue'
 import RecentWikiEditsWidget from '@/components/main/RecentWikiEditsWidget.vue'
 import RecommendedJobsWidget from '@/components/main/RecommendedJobsWidget.vue'
@@ -36,9 +37,14 @@ const state = computed(() => ({
     <MainBriefing :name="auth.user?.name ?? ''" :briefing="data?.briefing" />
     <SearchBox class="search" />
 
+    <!--
+      데이터 흐름: 한 번에 받는 커뮤니티 데이터(친구 · 최근 자료 · 위키 편집)는 여기서 props로 넘기고,
+      따로 API가 있는 위젯(공고 · 준비 플랜 · 마감 임박 · 채팅 · 트렌드)은 스스로 불러온다.
+    -->
     <div class="columns">
       <div class="primary">
         <RecommendedJobsWidget />
+        <PrepPlanWidget />
         <div class="trends">
           <BlueskyRisingWidget />
           <GithubActivity compact />
