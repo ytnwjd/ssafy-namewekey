@@ -91,6 +91,11 @@ def recent_wiki_edits(user, documents):
             "section_id": revision.section_id,
             "heading": revision.heading,
             "summary": revision.summary,
+            # 섹션 첫 버전이면 '추가', 아니면 '수정'
+            "is_new": revision.version == 1,
+            # 개인 위키 주인이 자기 위키를 고쳤는지 (기업 위키는 주인이 없어 False)
+            "by_owner": revision.editor_id is not None
+            and revision.editor_id == revision.document.owner_id,
             "editor": (
                 {"id": revision.editor_id, "name": editor_name(revision.editor)}
                 if revision.editor_id

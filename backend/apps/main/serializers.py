@@ -52,6 +52,8 @@ class CommunityWikiEditSerializer(serializers.Serializer):
     section_id = serializers.IntegerField()
     heading = serializers.CharField()
     summary = serializers.CharField()
+    is_new = serializers.BooleanField()
+    by_owner = serializers.BooleanField()
     editor = CommunityWikiEditorSerializer(allow_null=True)
     created_at = serializers.DateTimeField()
 
