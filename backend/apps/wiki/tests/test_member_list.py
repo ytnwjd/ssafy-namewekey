@@ -75,10 +75,11 @@ def test_lists_my_class_by_name(classroom, other_classroom):
     friend = make_member("친구", classroom)
     make_member("가나", classroom)
     make_member("남", other_classroom)
-    # 편집해도 순서는 이름순 그대로다
+    # 내 위키가 맨 앞, 나머지는 이름순이고 편집해도 순서는 그대로다
     edit_tmi(me, friend, "친구 위키를 고쳤어요")
 
-    assert names(client_for(me).get(URL)) == ["가나", "나", "친구"]
+    assert names(client_for(me).get(URL)) == ["나", "가나", "친구"]
+    assert names(client_for(friend).get(URL)) == ["친구", "가나", "나"]
 
 
 def test_same_name_keeps_created_order(classroom):
@@ -89,7 +90,7 @@ def test_same_name_keeps_created_order(classroom):
 
     ids = [row["owner"]["id"] for row in client_for(me).get(URL).json()["data"]["results"]]
 
-    assert ids == [first.pk, second.pk, me.pk]
+    assert ids == [me.pk, first.pk, second.pk]
 
 
 def test_card_fields(classroom):
@@ -187,3 +188,24 @@ def test_needs_approval(classroom):
     )
 
     assert client_for(pending).get(URL).status_code == 403
+
+
+def test_my_wiki_first_on_first_page_even_late_in_name_order(classroom):
+    # 이름이 가장 늦어도 내 위키는 첫 페이지 맨 앞에 있고, 다음 페이지에 다시 나오지 않는다
+    for index in range(25):
+        make_member(f"가{index:02d}", classroom)
+    me = make_member("힣", classroom)
+    client = client_for(me)
+
+    first = names(client.get(URL))
+    second = names(client.get(URL, {"page": 2}))
+
+    assert first[:2] == ["힣", "가00"]
+    assert "힣" not in second and len(first) + len(second) == 26
+
+
+def test_root_without_wiki_sees_name_order(classroom):
+    make_member("나", classroom)
+    make_member("가나", classroom)
+
+    assert names(client_for(make_root()).get(URL)) == ["가나", "나"]

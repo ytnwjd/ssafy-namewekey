@@ -129,6 +129,18 @@ def test_hidden_wiki_is_seen_only_by_owner(rooms):
     assert len(friend_view["recent_wiki_edits"]) == 1
 
 
+def test_classmates_mine_first_then_name_order(rooms):
+    mine, _ = rooms
+    me = member("하늘", mine)
+    friend = member("나리", mine)
+    member("가람", mine)
+    # 편집해도 순서는 그대로, 나는 이름이 늦어도 맨 앞이다
+    edit(friend, friend, "방금 고침")
+
+    assert [card["owner"]["name"] for card in get(me)["classmates"]] == ["하늘", "가람", "나리"]
+    assert [card["owner"]["name"] for card in get(friend)["classmates"]] == ["나리", "가람", "하늘"]
+
+
 def test_classmates_skip_inactive_and_other_class(rooms):
     mine, other = rooms
     me = member("나", mine)
