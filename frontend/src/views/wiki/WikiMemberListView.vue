@@ -1,4 +1,7 @@
-<!-- 위키 첫 화면. 같은 반 구성원의 개인 위키를 이름순 카드로 보여 준다. 루트는 반을 고른다. -->
+<!--
+  위키 첫 화면. 같은 반 구성원의 개인 위키를 카드로 보여 준다. 내 위키가 맨 앞(녹색 테두리로 강조),
+  나머지는 이름순이다. 루트는 반을 고른다.
+-->
 <script setup>
 import { EyeOff, Search } from '@lucide/vue'
 import Button from 'primevue/button'
@@ -43,10 +46,14 @@ const myWiki = computed(() => myWikiLocation(auth.user))
 const intro = computed(() => {
   const scope = auth.isRoot ? '반 구성원' : `${auth.user?.class?.name ?? '우리 반'} 구성원`
 
-  return `${scope}의 개인 위키예요. 이름순으로 보여 줘요.`
+  return `${scope}의 개인 위키예요. 내 위키를 맨 앞에, 나머지는 이름순으로 보여 줘요.`
 })
 
 let controller = null
+
+function isMine(item) {
+  return item.owner.id === auth.user?.id
+}
 
 async function load() {
   // 빠르게 검색을 바꾸면 이전 요청을 끊어 늦게 온 옛 결과가 덮어쓰지 않게 한다
@@ -157,7 +164,8 @@ onBeforeUnmount(() => controller?.abort())
         <RouterLink
           :to="{ name: 'wiki-document', params: { id: String(item.id) } }"
           class="card"
-          :aria-label="`${item.owner.name}의 위키`"
+          :class="{ 'is-mine': isMine(item) }"
+          :aria-label="isMine(item) ? '내 위키' : `${item.owner.name}의 위키`"
         >
           <div class="card-top">
             <div class="avatar" aria-hidden="true">
@@ -167,7 +175,7 @@ onBeforeUnmount(() => controller?.abort())
             <div class="who">
               <p class="name">
                 {{ item.owner.name }}
-                <BaseBadge v-if="item.owner.id === auth.user?.id" variant="green">나</BaseBadge>
+                <BaseBadge v-if="isMine(item)" variant="owned">내 위키</BaseBadge>
                 <span v-if="item.isHidden" class="hidden" title="숨긴 위키는 나와 루트만 봐요">
                   <EyeOff :size="14" aria-hidden="true" />
                   숨김
@@ -339,6 +347,17 @@ h1 {
   box-shadow: var(--shadow-pop);
 }
 
+.card.is-mine {
+  /* 테두리를 2px로 두껍게 하고, 늘어난 1px만큼 안쪽 여백을 줄여 다른 카드와 크기를 맞춘다 */
+  padding: 15px;
+  border-width: 2px;
+  border-color: var(--color-primary-light);
+}
+
+.card.is-mine:hover {
+  border-color: var(--color-primary);
+}
+
 .card:focus-visible {
   outline: 2px solid var(--color-primary-strong);
   outline-offset: 2px;
@@ -363,6 +382,11 @@ h1 {
   color: var(--color-primary-strong);
   font-size: 18px;
   font-weight: 700;
+}
+
+.is-mine .avatar {
+  background: var(--color-primary-strong);
+  color: var(--color-card);
 }
 
 .avatar img {
