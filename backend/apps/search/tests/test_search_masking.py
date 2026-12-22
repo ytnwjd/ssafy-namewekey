@@ -56,6 +56,16 @@ def test_searching_masked_owner_by_name_finds_nothing(people, es, settings):
     assert search(me, q="유수정 위키", type="wiki")["results"] == []
 
 
+@pytest.mark.parametrize("keyword", ["alex", "ALEX KIM", "aLeX"])
+def test_searching_masked_owner_by_name_ignores_case(people, es, settings, keyword):
+    settings.DEMO_MASKING = True
+    me, _ = people
+    alex = make_user("Alex Kim", me.classroom)
+    es.hits = [hit(personal_wiki(alex), title=["<mark>Alex</mark> Kim"])]
+
+    assert search(me, q=keyword, type="wiki")["results"] == []
+
+
 def test_consented_owner_wiki_is_not_masked(people, es, settings):
     settings.DEMO_MASKING = True
     me, _ = people
