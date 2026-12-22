@@ -70,6 +70,9 @@ const state = computed(() => ({
 
 <style scoped>
 .main {
+  --side-width: 340px;
+  --column-gap: 24px;
+
   display: flex;
   flex-direction: column;
   gap: 24px;
@@ -77,13 +80,14 @@ const state = computed(() => ({
 
 .columns {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
+  grid-template-columns: minmax(0, 1fr) var(--side-width);
   align-items: start;
-  gap: 24px;
+  gap: var(--column-gap);
 }
 
+/* 검색창은 왼쪽 열(나에게 맞는 공고 카드)과 같은 너비 */
 .search {
-  max-width: 720px;
+  width: calc(100% - var(--side-width) - var(--column-gap));
 }
 
 .primary,
@@ -105,6 +109,10 @@ const state = computed(() => ({
   .columns,
   .trends {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .search {
+    width: auto;
   }
 }
 </style>
