@@ -1,0 +1,9 @@
+services:
+  backend:
+    volumes:
+      - type: bind
+        source: ./data/.gh-output
+        target: /opt/gh-output
+        read_only: true
+        bind:
+          create_host_path: false
