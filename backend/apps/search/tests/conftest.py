@@ -50,6 +50,12 @@ class FakeIndices:
                 self.existing.discard(body["index"])
 
 
+def must_not_ids(query):
+    """bool 쿼리의 must_not에 든 ids 값 (정렬). 쿼리 구조는 여기서만 읽는다."""
+    clauses = query.get("bool", {}).get("must_not", [])
+    return sorted(value for clause in clauses for value in clause.get("ids", {}).get("values", []))
+
+
 class FakeES:
     """search는 hits를 돌려주고, fail에 예외를 넣으면 search · index · bulk가 그 예외를 낸다."""
 
@@ -80,16 +86,22 @@ class FakeES:
         return {"errors": False, "items": []}
 
     def search(self, **kwargs):
+        """hits를 돌려준다. 진짜 ES처럼 must_not ids로 뺀 문서는 hits와 건수에서 모두 빠진다.
+
+        total을 정해 두면 (hits보다 많이 찾은 것처럼) 그 값에서 뺀 hits 수만큼 줄인다.
+        흉내는 must_not ids 하나만 낸다. 쿼리를 더 해석해야 하면 FakeES를 키우지 말고
+        로컬 ES 응답을 스냅샷으로 떠서 fixture로 비교하는 쪽으로 바꾼다.
+        """
         self._call("search", kwargs)
-        # 진짜 ES처럼 must_not ids로 뺀 문서는 hits와 건수에서 모두 빠진다
-        excluded = {
-            value
-            for clause in kwargs.get("query", {}).get("bool", {}).get("must_not", [])
-            for value in clause.get("ids", {}).get("values", [])
-        }
+        excluded = set(must_not_ids(kwargs.get("query", {})))
         hits = [hit for hit in self.hits if hit["_id"] not in excluded]
-        total = len(hits) if self.total is None else self.total
+        found = len(self.hits) if self.total is None else self.total
+        total = found - (len(self.hits) - len(hits))
         return {"hits": {"total": {"value": total}, "hits": hits}}
+
+    def last_excluded_ids(self):
+        """마지막 search에서 must_not ids로 뺀 문서 id (정렬)."""
+        return must_not_ids(self.named("search")[-1]["query"])
 
     def named(self, name):
         """name으로 부른 호출의 인자들."""
