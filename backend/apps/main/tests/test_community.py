@@ -109,6 +109,8 @@ def test_recent_wiki_edits(rooms):
     assert edits[0]["heading"] == "TMI"
     assert edits[0]["summary"] == "TMI 추가"
     assert edits[0]["editor"]["name"] == "친구"
+    # 기본 섹션을 친구가 고친 것: 추가가 아니라 수정, 주인이 아님
+    assert (edits[0]["is_new"], edits[0]["by_owner"]) == (False, False)
     assert data["briefing"]["wiki_edit_count"] == 1
 
 
@@ -230,6 +232,29 @@ def test_visible_child_section_edit_is_shown(rooms):
 
     assert [item["id"] for item in data["recent_wiki_edits"]] == [child_edit.pk]
     assert data["briefing"]["wiki_edit_count"] == 1
+    # 주인이 자기 하위 섹션을 고친 것 (2번째 버전): 수정, 주인
+    assert data["recent_wiki_edits"][0]["is_new"] is False
+    assert data["recent_wiki_edits"][0]["by_owner"] is True
+
+
+def test_first_version_of_section_is_new(rooms):
+    mine, _ = rooms
+    me = member("나", mine)
+    friend = member("친구", mine)
+    section = add_child(me, "Java")
+    WikiRevision.objects.create(
+        section=section,
+        document=section.document,
+        version=1,
+        heading=section.heading,
+        body="",
+        editor=friend,
+        summary="하위 섹션 추가",
+    )
+
+    item = get(me)["recent_wiki_edits"][0]
+
+    assert (item["heading"], item["is_new"], item["by_owner"]) == ("Java", True, False)
 
 
 def test_classmates_are_not_cut_before_role_filter(rooms):
