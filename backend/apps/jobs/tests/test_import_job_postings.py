@@ -236,3 +236,102 @@ def test_reads_standard_input_with_dash(tmp_path, skills, monkeypatch):
 
     assert "inserted=1" in out
     assert JobPosting.objects.filter(source_id="SYN-1").exists()
+
+
+# ── 입력 검증 (줄 번호 · 필수 키 · 길이 · 형식) ──
+
+
+def with_payload(source_id, **payload):
+    base = record(source_id)
+    return {**base, "payload": {**base["payload"], **payload}}
+
+
+def test_missing_file_fails_with_message(tmp_path, skills):
+    with pytest.raises(CommandError, match="입력 파일을 열 수 없어요"):
+        run(str(tmp_path / "missing.txt"), "--save")
+
+
+def test_file_is_closed_even_when_reading_fails(tmp_path, skills, monkeypatch):
+    path = tmp_path / "broken.txt"
+    path.write_text("JOB_RECORD={not json\n", encoding="utf-8")
+    opened = []
+
+    def tracking_open(*args, **kwargs):
+        opened.append(open(*args, **kwargs))
+        return opened[-1]
+
+    monkeypatch.setattr(
+        "apps.jobs.management.commands.import_job_postings.open", tracking_open, raising=False
+    )
+
+    with pytest.raises(CommandError, match="broken.txt 1번째 줄"):
+        run(str(path), "--save")
+
+    assert opened and opened[0].closed
+
+
+def test_invalid_record_reports_line_and_source_id(tmp_path, skills):
+    # 1번째 줄은 Spark 로그, 기록은 2번째 줄부터
+    path = write_export(tmp_path, [record("SYN-1"), record("SYN-2", dataset_purpose="real")])
+
+    with pytest.raises(CommandError, match=r"export.txt 3번째 줄 \(source_id=SYN-2\)"):
+        run(path, "--save")
+
+    assert not JobPosting.objects.exists()
+
+
+@pytest.mark.parametrize(
+    ("broken", "missing"),
+    [
+        (lambda r: {k: v for k, v in r.items() if k != "career_type"}, "career_type"),
+        (
+            lambda r: {**r, "payload": {k: v for k, v in r["payload"].items() if k != "url"}},
+            "payload.url",
+        ),
+    ],
+)
+def test_missing_required_key_is_named(tmp_path, skills, broken, missing):
+    path = write_export(tmp_path, [record("SYN-1"), broken(record("SYN-2"))])
+
+    with pytest.raises(CommandError, match=rf"3번째 줄 \(source_id=SYN-2\).*{missing}"):
+        run(path, "--save")
+
+    assert not JobPosting.objects.exists()
+
+
+@pytest.mark.parametrize(
+    ("payload", "message"),
+    [
+        ({"title": "가" * 201}, "payload.title가 200자를 넘어요"),
+        ({"location": "가" * 31}, "payload.location가 30자를 넘어요"),
+        ({"url": "javascript:alert(1)"}, "http\\(s\\) 주소가 아니에요"),
+        ({"url": "ftp://jobs.example.invalid/1"}, "http\\(s\\) 주소가 아니에요"),
+    ],
+)
+def test_out_of_range_payload_fails_without_storing(tmp_path, skills, payload, message):
+    path = write_export(tmp_path, [record("SYN-1"), with_payload("SYN-2", **payload)])
+
+    with pytest.raises(CommandError, match=message):
+        run(path, "--save")
+
+    assert not JobPosting.objects.exists()
+
+
+def test_skipped_records_are_not_field_checked(tmp_path, skills):
+    skipped = with_payload("SYN-2", url="not a url")
+    path = write_export(tmp_path, [record("SYN-1"), {**skipped, "review_required": True}])
+
+    out = run(path, "--save")
+
+    assert "inserted=1" in out
+    assert "skipped=1" in out
+
+
+@pytest.mark.parametrize("expect_jobs", ["1", "3"])
+def test_expect_jobs_mismatch_fails(tmp_path, skills, expect_jobs):
+    path = write_export(tmp_path, [record("SYN-1"), record("SYN-2")])
+
+    with pytest.raises(CommandError, match=f"기대 {expect_jobs}건"):
+        run(path, "--save", "--expect-jobs", expect_jobs)
+
+    assert not JobPosting.objects.exists()
