@@ -97,7 +97,7 @@ def _weeks(value):
         return None
     try:
         weeks = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # OverflowError: Infinity
         return None
     return min(max(weeks, 1), WEEKS_MAX)
 
@@ -105,7 +105,7 @@ def _weeks(value):
 def parse_plan(content, missing):
     """모델 응답을 정리한다. 쓸 수 있는 단계가 하나도 없으면 None.
 
-    부족 기술 목록에 없는 skill · 중복 skill · 할 일이 빈 단계는 버린다.
+    skill이 문자열이 아니거나 부족 기술 목록에 없는 단계, 중복 skill, 할 일이 빈 단계는 버린다.
     """
     steps_in = content.get("steps")
     if not isinstance(steps_in, list):
@@ -116,8 +116,11 @@ def parse_plan(content, missing):
         if not isinstance(item, dict):
             continue
         slug, tasks = item.get("skill"), item.get("tasks")
+        # 배열 · 객체는 해시할 수 없어 집합 조회에서 TypeError가 나므로 타입을 먼저 본다
+        if not isinstance(slug, str) or not isinstance(tasks, str):
+            continue
         weeks = _weeks(item.get("weeks"))
-        if slug not in allowed or slug in seen or not isinstance(tasks, str) or weeks is None:
+        if slug not in allowed or slug in seen or weeks is None:
             continue
         tasks = " ".join(tasks.split())[:TASKS_CHARS]
         if not tasks:

@@ -122,6 +122,20 @@ def test_parse_plan_keeps_only_missing_skills():
     }
 
 
+@pytest.mark.parametrize("skill", [["docker"], {"slug": "docker"}, None, 1])
+def test_parse_plan_skips_steps_whose_skill_is_not_a_string(skill):
+    content = {
+        "steps": [
+            {"skill": skill, "tasks": "기술이 문자열이 아님", "weeks": 1},
+            {"skill": "aws", "tasks": "EC2에 배포해 보기", "weeks": 1},
+        ]
+    }
+
+    parsed = prep_plan.parse_plan(content, ["docker", "aws"])
+
+    assert [step["skill"] for step in parsed["steps"]] == ["aws"]
+
+
 @pytest.mark.parametrize(
     "content", [{}, {"steps": "docker"}, {"steps": [{"skill": "terraform", "tasks": "a"}]}]
 )
@@ -201,6 +215,28 @@ def test_plan_with_only_unknown_skills_is_502(monkeypatch, user, posting):
     assert response.status_code == 502
     log = LlmUsageLog.objects.get(feature=FEATURE)
     assert (log.status, log.error_code) == ("failed", "LLM_BAD_RESPONSE")
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"skill": ["docker"], "tasks": "a", "weeks": 1},
+        {"skill": {"slug": "docker"}, "tasks": "a", "weeks": 1},
+        # json.loads는 Infinity를 float으로 읽는다
+        {"skill": "docker", "tasks": "a", "weeks": float("inf")},
+    ],
+)
+def test_plan_with_malformed_step_is_502_and_not_counted(monkeypatch, user, posting, step):
+    fake_llm(monkeypatch, content={"steps": [step]})
+    client = client_for(user)
+
+    response = client.post(plan_url(posting))
+
+    assert response.status_code == 502
+    assert response.json()["code"] == "LLM_UNAVAILABLE"
+    log = LlmUsageLog.objects.get(feature=FEATURE)
+    assert (log.status, log.error_code) == ("failed", "LLM_BAD_RESPONSE")
+    assert client.get(USAGE).json()["data"]["used"] == 0
 
 
 def test_plan_daily_limit(monkeypatch, user, posting):
