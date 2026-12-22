@@ -335,3 +335,23 @@ def test_expect_jobs_mismatch_fails(tmp_path, skills, expect_jobs):
         run(path, "--save", "--expect-jobs", expect_jobs)
 
     assert not JobPosting.objects.exists()
+
+
+def test_missing_completion_marker_fails_without_storing(tmp_path, skills):
+    # 내보내기가 중간에 끊기면 EXPORT_COMPLETE 줄이 없다. 일부만 넣지 않고 실패한다
+    path = write_export(tmp_path, [record("SYN-1"), record("SYN-2")], complete=False)
+
+    with pytest.raises(CommandError, match="완료 표시\\(EXPORT_COMPLETE\\)가 없어요"):
+        run(path, "--save")
+
+    assert not JobPosting.objects.exists()
+
+
+def test_missing_completion_marker_on_standard_input_fails(tmp_path, skills, monkeypatch):
+    text = open(write_export(tmp_path, [record("SYN-1")], complete=False), encoding="utf-8").read()
+    monkeypatch.setattr("sys.stdin", StringIO(text))
+
+    with pytest.raises(CommandError, match="표준 입력에 완료 표시"):
+        run("-", "--save")
+
+    assert not JobPosting.objects.exists()
