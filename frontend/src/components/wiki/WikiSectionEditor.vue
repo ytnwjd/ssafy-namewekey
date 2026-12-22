@@ -86,7 +86,12 @@ function sanitize(html) {
 watch(isDirty, (dirty) => emit('dirty', dirty), { immediate: true })
 watch(isSaving, (saving) => emit('saving', saving))
 watch(conflict, (latest) => emit('blocked', Boolean(latest)))
-onBeforeUnmount(() => emit('dirty', false))
+// 섹션을 옮기면 편집기가 새로 만들어진다. 이 편집기의 상태가 다음 섹션의 버튼을 잠그지 않게 되돌린다
+onBeforeUnmount(() => {
+  emit('dirty', false)
+  emit('saving', false)
+  emit('blocked', false)
+})
 
 // 강조할 단어가 바뀌면 미리보기를 다시 그린다
 watch(bannedWord, () => nextTick(() => editorRef.value?.rerender?.()))

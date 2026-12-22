@@ -107,10 +107,28 @@ function handleRefreshed(latest) {
   load()
 }
 
+/**
+ * 다른 곳으로 옮겨도 되는지. 저장 응답을 기다리는 동안에는 옮기지 않는다
+ * (충돌 · 금칙어로 저장이 실패하면 쓰던 내용을 잃는다). 로그인이 풀렸으면 막지 않는다.
+ */
+function confirmLeave() {
+  if (isSaving.value && auth.isLoggedIn) {
+    toast.add({
+      severity: 'info',
+      summary: '저장하는 중이에요.',
+      detail: '저장이 끝나면 옮길 수 있어요.',
+      life: 3000,
+    })
+    return false
+  }
+
+  return !isDirty.value || window.confirm(LEAVE_MESSAGE)
+}
+
 // 다른 화면으로 가거나 새로고침 · 탭 닫기 때 쓰던 내용을 잃지 않게 묻는다
-onBeforeRouteLeave(() => isLeavingAfterSave || !isDirty.value || window.confirm(LEAVE_MESSAGE))
+onBeforeRouteLeave(() => isLeavingAfterSave || confirmLeave())
 // 왼쪽 목록에서 다른 섹션으로 옮길 때도 (같은 화면을 다시 쓰므로 Leave가 불리지 않는다)
-onBeforeRouteUpdate(() => !isDirty.value || window.confirm(LEAVE_MESSAGE))
+onBeforeRouteUpdate(confirmLeave)
 
 function warnBeforeUnload(event) {
   if (isDirty.value) {

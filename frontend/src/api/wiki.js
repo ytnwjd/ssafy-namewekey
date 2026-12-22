@@ -8,9 +8,14 @@ export async function fetchWikiDocument(id, { signal, purpose } = {}) {
   return client.get(`/wiki-documents/${id}/`, { signal, params: purpose ? { purpose } : undefined })
 }
 
+// 저장 중에는 편집 화면을 떠날 수 없으므로 응답을 끝없이 기다리지 않는다
+export const SECTION_SAVE_TIMEOUT_MS = 30_000
+
 /** 섹션 편집. version이 서버와 다르면 409 WIKI_EDIT_CONFLICT (details.section에 최신 섹션). */
 export async function updateWikiSection(documentId, sectionId, payload) {
-  return client.patch(`/wiki-documents/${documentId}/sections/${sectionId}/`, payload)
+  return client.patch(`/wiki-documents/${documentId}/sections/${sectionId}/`, payload, {
+    timeout: SECTION_SAVE_TIMEOUT_MS,
+  })
 }
 
 /** 반 구성원의 개인 위키 목록 (이름순, page 20개씩). 루트만 classId로 반을 고른다. */
