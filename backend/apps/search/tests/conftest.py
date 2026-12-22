@@ -81,8 +81,15 @@ class FakeES:
 
     def search(self, **kwargs):
         self._call("search", kwargs)
-        total = len(self.hits) if self.total is None else self.total
-        return {"hits": {"total": {"value": total}, "hits": self.hits}}
+        # 진짜 ES처럼 must_not ids로 뺀 문서는 hits와 건수에서 모두 빠진다
+        excluded = {
+            value
+            for clause in kwargs.get("query", {}).get("bool", {}).get("must_not", [])
+            for value in clause.get("ids", {}).get("values", [])
+        }
+        hits = [hit for hit in self.hits if hit["_id"] not in excluded]
+        total = len(hits) if self.total is None else self.total
+        return {"hits": {"total": {"value": total}, "hits": hits}}
 
     def named(self, name):
         """name으로 부른 호출의 인자들."""

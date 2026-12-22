@@ -66,6 +66,59 @@ def test_searching_masked_owner_by_name_ignores_case(people, es, settings, keywo
     assert search(me, q=keyword, type="wiki")["results"] == []
 
 
+def must_not_ids(es):
+    clauses = es.named("search")[-1]["query"]["bool"].get("must_not", [])
+    return [value for clause in clauses for value in clause["ids"]["values"]]
+
+
+def test_name_search_excludes_masked_wiki_from_count_and_pages(people, es, settings):
+    settings.DEMO_MASKING = True
+    me, friend = people
+    hidden = personal_wiki(friend)
+    es.hits = [hit(hidden, title=["<mark>유수정</mark>"])]
+
+    found = search(me, q="유수정", type="wiki")
+
+    # 결과만 빼면 count로 있다는 게 드러나므로 ES 쿼리에서 빼서 건수 · 페이지에도 반영한다
+    assert must_not_ids(es) == [str(hidden.pk)]
+    assert found["count"] == 0
+    assert found["results"] == []
+
+
+def test_name_search_excludes_masked_wiki_from_overview_count(people, es, settings):
+    settings.DEMO_MASKING = True
+    me, friend = people
+    es.hits = [hit(personal_wiki(friend), title=["<mark>유수정</mark>"])]
+
+    sections = search(me, q="유수정", type="all")["sections"]
+
+    assert sections["wiki"]["count"] == 0
+
+
+def test_other_masked_wikis_are_not_excluded(people, es, settings):
+    settings.DEMO_MASKING = True
+    me, friend = people
+    other = make_user("임승화", me.classroom)
+    personal_wiki(friend)
+    kept = personal_wiki(other)
+    es.hits = [hit(kept)]
+
+    found = search(me, q="유수정", type="wiki")
+
+    assert found["count"] == 1
+    assert [r["id"] for r in found["results"]] == [kept.pk]
+
+
+def test_nothing_is_excluded_when_masking_is_off(people, es):
+    me, friend = people
+    es.hits = [hit(personal_wiki(friend))]
+
+    found = search(me, q="유수정", type="wiki")
+
+    assert must_not_ids(es) == []
+    assert found["count"] == 1
+
+
 def test_consented_owner_wiki_is_not_masked(people, es, settings):
     settings.DEMO_MASKING = True
     me, _ = people
