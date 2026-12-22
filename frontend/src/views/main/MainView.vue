@@ -12,6 +12,7 @@ import ClassmatesWidget from '@/components/main/ClassmatesWidget.vue'
 import GithubActivity from '@/components/trends/GithubActivity.vue'
 import MainBriefing from '@/components/main/MainBriefing.vue'
 import MainNotice from '@/components/main/MainNotice.vue'
+import PrepPlanWidget from '@/components/main/PrepPlanWidget.vue'
 import RecentPostsWidget from '@/components/main/RecentPostsWidget.vue'
 import RecentWikiEditsWidget from '@/components/main/RecentWikiEditsWidget.vue'
 import RecommendedJobsWidget from '@/components/main/RecommendedJobsWidget.vue'
@@ -37,6 +38,7 @@ const state = computed(() => ({
     <div class="columns">
       <div class="primary">
         <RecommendedJobsWidget />
+        <PrepPlanWidget />
         <ClassmatesWidget
           :classmates="data?.classmates ?? []"
           v-bind="state"
