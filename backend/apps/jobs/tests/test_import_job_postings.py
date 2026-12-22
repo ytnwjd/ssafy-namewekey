@@ -9,8 +9,10 @@ from zoneinfo import ZoneInfo
 import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.utils import timezone
 
-from apps.jobs.models import JobPosting, JobPostingSkill
+from apps.accounts.models import Classroom, User
+from apps.jobs.models import JobMatchScore, JobPosting, JobPostingSkill, JobScrap
 from apps.profiles.models import Skill
 
 pytestmark = pytest.mark.django_db
@@ -360,3 +362,158 @@ def test_missing_completion_marker_on_standard_input_fails(skills, monkeypatch):
         run("-", "--save")
 
     assert not JobPosting.objects.exists()
+
+
+# 원티드 (--source wanted): 12/22 시연용 실제 공고
+
+
+def wanted(source_id, *, experience="신입", **overrides):
+    """원티드 내보내기 기록 하나. 모두 review_required이고 등록일 · 경력 구분이 빌 수 있다."""
+    base = record(
+        source_id,
+        source="wanted",
+        posted_at=None,
+        deadline_at=None,
+        is_always_open=True,
+        career_type=None,
+        career_min=None,
+        career_max=None,
+        review_required=True,
+        posting_import_allowed=True,
+        posting_review_required=False,
+    )
+    base["payload"] = {**base["payload"], "experience": experience}
+    return {**base, **overrides}
+
+
+def run_wanted(tmp_path, records, *args):
+    return run(write_export(tmp_path, records), "--source", "wanted", *args)
+
+
+def test_wanted_imports_review_required_postings_with_load_time(tmp_path, skills):
+    before = timezone.now()
+    out = run_wanted(tmp_path, [wanted("400069")], "--save")
+
+    posting = JobPosting.objects.get()
+    assert "inserted=1" in out
+    assert (posting.source, posting.source_id) == ("wanted", "400069")
+    assert before <= posting.posted_at <= timezone.now()
+    assert relations() == {("400069", "python", True)}
+
+
+def test_wanted_reimport_keeps_first_posted_at(tmp_path, skills):
+    run_wanted(tmp_path, [wanted("1")], "--save")
+    first = JobPosting.objects.get().posted_at
+
+    out = run_wanted(tmp_path, [wanted("1")], "--save")
+
+    assert "existing=1" in out
+    assert JobPosting.objects.get().posted_at == first
+
+
+@pytest.mark.parametrize(
+    ("experience", "expected"),
+    [
+        ("경력 3년 이상", ("experienced", 3, None)),
+        ("신입-경력 5년", ("any", 0, 5)),
+        ("경력 1년", ("experienced", 1, 1)),
+        ("신입 이상", ("any", 0, None)),
+        ("", ("any", None, None)),
+    ],
+)
+def test_wanted_career_comes_from_experience_text(tmp_path, skills, experience, expected):
+    run_wanted(tmp_path, [wanted("1", experience=experience)], "--save")
+
+    posting = JobPosting.objects.get()
+    assert (posting.career_type, posting.career_min, posting.career_max) == expected
+
+
+def test_wanted_keeps_given_career_type(tmp_path, skills):
+    run_wanted(
+        tmp_path,
+        [wanted("1", career_type="experienced", career_min=3, career_max=8)],
+        "--save",
+    )
+
+    posting = JobPosting.objects.get()
+    assert (posting.career_type, posting.career_min, posting.career_max) == ("experienced", 3, 8)
+
+
+def test_wanted_shortens_long_text_to_model_limits(tmp_path, skills):
+    long_address = "서울특별시 강남구 역삼1동 테헤란로 124 삼원타워 19층, 아정네트웍스"
+    item = wanted("1")
+    item["payload"] = {**item["payload"], "location": long_address, "education": "학" * 50}
+
+    run_wanted(tmp_path, [item], "--save")
+
+    posting = JobPosting.objects.get()
+    assert posting.location == "서울특별시 강남구"
+    assert len(posting.education) == 30
+    assert posting.education.endswith("…")
+
+
+def test_wanted_skips_closed_and_not_allowed_postings(tmp_path, skills):
+    records = [
+        wanted("open"),
+        wanted("closed", is_always_open=False, deadline_at="2026-12-01"),
+        wanted("later", is_always_open=False, deadline_at="2099-01-01"),
+        wanted("blocked", posting_import_allowed=False),
+        wanted("review", posting_review_required=True),
+    ]
+
+    out = run_wanted(tmp_path, records, "--save")
+
+    assert "skipped=3" in out
+    assert set(JobPosting.objects.values_list("source_id", flat=True)) == {"open", "later"}
+
+
+def test_source_must_match_every_record(tmp_path, skills):
+    with pytest.raises(CommandError, match="wanted 시연 데이터가 아니에요"):
+        run_wanted(tmp_path, [wanted("1"), record("SYN-1")])
+    with pytest.raises(CommandError, match="합성 시연 데이터가 아니에요"):
+        run(write_export(tmp_path, [wanted("1")], name="wanted.txt"))
+
+
+@pytest.fixture
+def scrapper():
+    classroom, _ = Classroom.objects.get_or_create(
+        cohort=99, region="대전", class_number=1, defaults={"name": "적재 테스트반"}
+    )
+    return User.objects.create_user(
+        email="import-scrap@example.com",
+        password="wekey-test-1234",
+        name="스크랩",
+        status=User.Status.APPROVED,
+        classroom=classroom,
+        terms_agreed_at=timezone.now(),
+    )
+
+
+def test_replace_synthetic_removes_synthetic_postings_with_scraps(tmp_path, skills, scrapper):
+    run(write_export(tmp_path, [record("SYN-1"), record("SYN-2")], name="syn.txt"), "--save")
+    synthetic = JobPosting.objects.get(source_id="SYN-1")
+    JobScrap.objects.create(user=scrapper, job_posting=synthetic)
+    JobMatchScore.objects.create(
+        user=scrapper, job_posting=synthetic, score=80, computed_at=timezone.now()
+    )
+
+    out = run_wanted(tmp_path, [wanted("1")], "--replace-synthetic", "--save")
+
+    assert "synthetic_removed=2 scraps_removed=1 match_scores_removed=1" in out
+    assert list(JobPosting.objects.values_list("source", "source_id")) == [("wanted", "1")]
+    assert not JobScrap.objects.exists()
+    assert not JobMatchScore.objects.exists()
+
+
+def test_replace_synthetic_without_save_keeps_everything(tmp_path, skills):
+    run(write_export(tmp_path, [record("SYN-1")], name="syn.txt"), "--save")
+
+    out = run_wanted(tmp_path, [wanted("1")], "--replace-synthetic")
+
+    assert "synthetic_removed=1" in out
+    assert list(JobPosting.objects.values_list("source_id", flat=True)) == ["SYN-1"]
+
+
+def test_replace_synthetic_needs_wanted_source(tmp_path, skills):
+    with pytest.raises(CommandError, match="--source wanted"):
+        run(write_export(tmp_path, [record("SYN-1")]), "--replace-synthetic")

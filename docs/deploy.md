@@ -256,6 +256,26 @@ docker compose logs --tail=5 news-sync          # "최근 30일 기사 N건 → 
 
 다시 돌려도 공고 · 기술 관계는 늘지 않는다. 모델이나 스킬 사전이 바뀌어 기술 관계가 달라지면 검증에서 실패하므로, 그때는 따로 정리 방법을 정한다.
 
+### 원티드 실제 공고로 바꾸기 (12/22)
+
+시연에는 원티드에서 수집한 실제 공고를 보여 준다. 내보내기 형식은 같고 `--source wanted`로 넣는다. `--replace-synthetic`을 주면 같은 트랜잭션에서 합성 공고를 지운다 (그 공고의 스크랩 · 매칭 점수도 같이 지워진다).
+
+```bash
+docker compose exec -T backend python manage.py import_job_postings - --source wanted --replace-synthetic < jobs_export.txt
+docker compose exec -T backend python manage.py import_job_postings - --source wanted --replace-synthetic --save < jobs_export.txt
+docker compose exec backend python manage.py refresh_all_job_matches --save
+```
+
+12/22 파일(160건) 기준 `inserted=153 skipped=7 relations_total=145`가 나오면 된다. 저장 없이 돌린 첫 줄의 `synthetic_removed · scraps_removed`로 지워질 합성 공고와 스크랩 수를 먼저 확인한다.
+
+| 항목 | 원티드 기준 |
+| --- | --- |
+| 대상 | `posting_import_allowed`이고 `posting_review_required`가 아닌 것. 모두 `review_required`(수집 시간대 모름 등)라 이 값은 보지 않는다 |
+| 제외 | 상시 채용이 아니고 마감일이 지난 것 |
+| 등록일 | 파일에 없어 적재한 시각. 다시 돌려도 바뀌지 않는다 |
+| 경력 | `career_type`이 비면 원문(`경력 3년 이상` → 경력 3년~, `신입-경력 5년` → 무관 0~5년), 못 뽑으면 무관 |
+| 문자열 | 근무지가 30자를 넘으면 앞의 시 · 구만, 나머지는 모델 상한에서 줄임표 |
+
 마이페이지 추천 직군(`method: spark_ml`)은 공고와 별개로 모델 파일이 필요하다. `role_model.json`을 서버에 두고(커밋하지 않는다) `docker-compose.roles.yml`을 같이 써서 읽기 전용으로 마운트한다. 보유 기술이 있는 계정으로 `GET /api/v1/users/me/recommended-roles/`를 불러 `method`가 `spark_ml`인지 확인한다.
 
 ## 자주 쓰는 명령

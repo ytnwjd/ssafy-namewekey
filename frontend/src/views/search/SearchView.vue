@@ -6,6 +6,7 @@ import Paginator from 'primevue/paginator'
 import { computed } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
+import SearchBox from '@/components/search/SearchBox.vue'
 import SearchResultItem from '@/components/search/SearchResultItem.vue'
 import { useSearchResults } from '@/composables/useSearchResults'
 import {
@@ -51,6 +52,8 @@ function goToPage(page) {
       <h1 v-else>통합 검색</h1>
       <p>위키 · 자료 · 공고를 한 번에 찾아요. 내 반 자료와 개인 위키, 전체 기업 위키에서 찾아요.</p>
     </div>
+
+    <SearchBox class="search-box" />
 
     <template v-if="filters.q">
       <nav class="tabs" aria-label="검색 결과 종류">
@@ -143,6 +146,10 @@ function goToPage(page) {
   gap: 16px;
   font-size: 14px;
   line-height: 20px;
+}
+
+.search-box {
+  max-width: 560px;
 }
 
 .page p {
