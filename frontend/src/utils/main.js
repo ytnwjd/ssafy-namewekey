@@ -97,3 +97,15 @@ export async function loadUpcomingScraps(
 
   return upcomingDeadlines(scraps, { now, limit })
 }
+
+/**
+ * 최근 위키 소식 한 줄. 예: 이유진 님이 유수정 위키에 "어록" 섹션을 추가했어요
+ * 주인이 자기 위키를 고치면 '자기 위키', 탈퇴한 사람이면 '탈퇴한 사용자가'.
+ */
+export function wikiEditMessage(edit) {
+  const who = edit.editor?.name ? `${edit.editor.name} 님이` : '탈퇴한 사용자가'
+  const where = edit.byOwner ? '자기 위키' : `${edit.document.title} 위키`
+  return edit.isNew
+    ? `${who} ${where}에 "${edit.heading}" 섹션을 추가했어요`
+    : `${who} ${where}의 "${edit.heading}" 섹션을 수정했어요`
+}
