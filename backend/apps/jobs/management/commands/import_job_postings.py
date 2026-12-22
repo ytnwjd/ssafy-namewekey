@@ -2,6 +2,7 @@
 
 입력은 data/spark/jobs/jobs_synthetic_db.py --mode export 출력이다
 (JOB_RECORD={json} 줄 + EXPORT_COMPLETE=n 줄). JSON만 있는 줄도 받는다.
+중간에 끊긴 내보내기를 일부만 넣지 않도록 EXPORT_COMPLETE 줄이 꼭 있어야 하고 건수도 맞아야 한다.
 경로 대신 - 를 주면 표준 입력에서 읽는다. 서버에서는 파일을 컨테이너에 넣지 않고 이렇게 넘긴다.
 
     docker compose exec -T backend python manage.py import_job_postings - --save < jobs_export.txt
@@ -95,7 +96,8 @@ def source_label(path):
 def read_records(path):
     """내보내기 파일(- 이면 표준 입력)을 읽어 (줄 번호, 기록) 목록을 돌려준다.
 
-    EXPORT_COMPLETE가 있으면 건수가 맞아야 한다. 표준 입력은 닫지 않고, 파일은 다 읽으면 닫는다.
+    EXPORT_COMPLETE 줄이 없거나 건수가 다르면 실패한다 (끊긴 내보내기의 부분 적재 방지).
+    표준 입력은 닫지 않고, 파일은 다 읽으면 닫는다.
     """
     records, expected = [], None
     with ExitStack() as stack:
@@ -125,7 +127,12 @@ def read_records(path):
                 ) from exc
     if not records:
         raise CommandError("공고 기록이 없어요.")
-    if expected is not None and expected != len(records):
+    if expected is None:
+        raise CommandError(
+            f"{source_label(path)}에 완료 표시(EXPORT_COMPLETE)가 없어요. "
+            "내보내기가 중간에 끊겼을 수 있어요."
+        )
+    if expected != len(records):
         raise CommandError(
             f"내보내기가 덜 끝났어요 (기록 {len(records)}건, 완료 표시 {expected}건)."
         )
