@@ -1,6 +1,7 @@
 """import_job_postings: Spark 내보내기 결과를 12/22 적재 규칙대로 서비스 DB에 넣는다."""
 
 import json
+import sys
 from datetime import datetime
 from io import StringIO
 from zoneinfo import ZoneInfo
@@ -58,14 +59,19 @@ def record(source_id, *, required=("python",), preferred=(), role="backend", **o
     return {**base, **overrides}
 
 
-def write_export(tmp_path, records, *, complete=True, name="export.txt"):
-    """jobs_synthetic_db.py --mode export와 같은 형식의 파일을 만든다."""
+def export_text(records, *, complete=True):
+    """jobs_synthetic_db.py --mode export와 같은 형식의 텍스트."""
     lines = ["WARN spark log line"]
     lines += ["JOB_RECORD=" + json.dumps(r, ensure_ascii=False) for r in records]
     if complete:
         lines.append(f"EXPORT_COMPLETE={len(records)}")
+    return "\n".join(lines) + "\n"
+
+
+def write_export(tmp_path, records, *, complete=True, name="export.txt"):
+    """export_text를 파일로 만든다."""
     path = tmp_path / name
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    path.write_text(export_text(records, complete=complete), encoding="utf-8")
     return str(path)
 
 
@@ -341,17 +347,16 @@ def test_missing_completion_marker_fails_without_storing(tmp_path, skills):
     # 내보내기가 중간에 끊기면 EXPORT_COMPLETE 줄이 없다. 일부만 넣지 않고 실패한다
     path = write_export(tmp_path, [record("SYN-1"), record("SYN-2")], complete=False)
 
-    with pytest.raises(CommandError, match="완료 표시\\(EXPORT_COMPLETE\\)가 없어요"):
+    with pytest.raises(CommandError, match="EXPORT_COMPLETE"):
         run(path, "--save")
 
     assert not JobPosting.objects.exists()
 
 
-def test_missing_completion_marker_on_standard_input_fails(tmp_path, skills, monkeypatch):
-    text = open(write_export(tmp_path, [record("SYN-1")], complete=False), encoding="utf-8").read()
-    monkeypatch.setattr("sys.stdin", StringIO(text))
+def test_missing_completion_marker_on_standard_input_fails(skills, monkeypatch):
+    monkeypatch.setattr(sys, "stdin", StringIO(export_text([record("SYN-1")], complete=False)))
 
-    with pytest.raises(CommandError, match="표준 입력에 완료 표시"):
+    with pytest.raises(CommandError, match="표준 입력.*EXPORT_COMPLETE"):
         run("-", "--save")
 
     assert not JobPosting.objects.exists()
