@@ -7,6 +7,7 @@ from drf_spectacular.views import SpectacularJSONAPIView, SpectacularSwaggerView
 from apps.common.exceptions import api_not_found
 
 urlpatterns = [
+    path("api/v1/trends/", include("apps.trends.urls")),
     # /admin은 FE 관리자 화면이 쓸 수 있어 겹치지 않게 둔다
     path("django-admin/", admin.site.urls),
     path("api/schema/", SpectacularJSONAPIView.as_view(), name="schema"),
@@ -28,9 +29,3 @@ urlpatterns = [
 ]
 
 handler500 = "apps.common.exceptions.server_error"
-
-from django.urls import include as trend_include, path as trend_path
-
-urlpatterns.insert(
-    0, trend_path("api/trends/", trend_include("apps.trends.urls"))
-)
