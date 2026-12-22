@@ -2,14 +2,50 @@ from datetime import timedelta
 
 from django.db import connection
 from django.utils import timezone
+from drf_spectacular.utils import extend_schema
+from rest_framework import serializers
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
+
+
+class BlueskyRisingItemSerializer(serializers.Serializer):
+    rank = serializers.IntegerField()
+    skill_id = serializers.CharField()
+    name = serializers.CharField()
+    mention_count = serializers.IntegerField()
+    previous_count = serializers.IntegerField()
+    change_count = serializers.IntegerField()
+    growth_rate = serializers.FloatField(allow_null=True)
+    is_new = serializers.BooleanField()
+
+
+class BlueskyRisingResponseSerializer(serializers.Serializer):
+    as_of = serializers.DateTimeField()
+    results = BlueskyRisingItemSerializer(many=True)
+
+
+class BlueskyMentionItemSerializer(serializers.Serializer):
+    time = serializers.DateTimeField()
+    skill_id = serializers.CharField()
+    name = serializers.CharField()
+    mention_count = serializers.IntegerField()
+
+
+class BlueskyMentionsResponseSerializer(serializers.Serializer):
+    period = serializers.ChoiceField(choices=["1h", "24h", "7d"])
+    as_of = serializers.DateTimeField()
+    results = BlueskyMentionItemSerializer(many=True)
+
+
+class BlueskyMentionsErrorSerializer(serializers.Serializer):
+    error = serializers.CharField()
 
 
 def cutoff():
     return timezone.now().replace(second=0, microsecond=0) - timedelta(minutes=5)
 
 
+@extend_schema(responses=BlueskyRisingResponseSerializer)
 @api_view(["GET"])
 def bluesky_rising(request):
     end = cutoff()
@@ -62,6 +98,12 @@ def bluesky_rising(request):
     })
 
 
+@extend_schema(
+    responses={
+        200: BlueskyMentionsResponseSerializer,
+        400: BlueskyMentionsErrorSerializer,
+    }
+)
 @api_view(["GET"])
 def bluesky_mentions(request):
     period = request.query_params.get("period", "24h")
