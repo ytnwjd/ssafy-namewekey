@@ -11,7 +11,8 @@
   개인 위키 제목 · 자료 작성자 이름을 가린다. 이름으로 찾으면 가린 결과가
   누구인지 드러나서, 검색어가 그 사람 이름에 걸리는 개인 위키는 빼낸다
   (위키 멤버 검색과 같은 규칙). 결과만 빼면 건수로 있다는 게 드러나므로
-  ES 쿼리에서 빼서 count · 페이지에도 같이 반영한다.
+  ES 쿼리에서 빼서 count · 페이지에도 같이 반영한다. 그래서 마스킹이 켜지면 원래 보이던
+  문서도 count와 총 페이지 수에서 빠질 수 있는데, 시연 마스킹의 의도된 동작이다.
 """
 
 import html
@@ -66,7 +67,12 @@ def _filters(kind, user):
 
 
 def build_query(kind, user, keyword, exclude_ids=()):
-    """ES bool 쿼리. 볼 수 있는 문서가 없으면 None. exclude_ids는 결과 · 건수에서 뺄 문서 id."""
+    """ES bool 쿼리. 볼 수 있는 문서가 없으면 None.
+
+    exclude_ids는 결과 · 건수에서 뺄 문서 id (must_not). 원래 볼 수 있던 문서여도 빠지므로
+    count와 총 페이지 수가 줄어든다. 시연 마스킹에서 이름 검색으로 가린 사람이 드러나지 않게 하려는
+    의도된 동작이다.
+    """
     filters = _filters(kind, user)
     if filters is None:
         return None
@@ -165,13 +171,29 @@ def _names_owner(document, keyword):
 
 
 def _hidden_by_name(keyword):
-    """이름으로 찾았을 때 빼야 하는 개인 위키 id (가린 주인의 이름에 검색어가 걸리는 것)."""
+    """이름으로 찾았을 때 빼야 하는 개인 위키 id (가린 주인의 이름에 검색어가 걸리는 것).
+
+    대상은 _masked_owner와 같은 기준(주인이 있고 시연에 동의하지 않음)이고, 이름 비교도
+    결과에서 빼던 때와 같은 _names_owner(단어별 부분 문자열, casefold)를 쓴다.
+
+    성능: 검색마다 미동의 주인의 위키를 쿼리 1번으로 읽어 파이썬에서 이름을 비교한다.
+    위키 주인은 사용자당 하나(uq_wiki_document_owner)라 많아야 미동의 사용자 수만큼이고
+    (지금은 반 인원 규모로 수십 건), 주인 이름 · 동의 여부만 읽는다.
+    사용자가 크게 늘면 색인할 때 주인 이름 · 마스킹 여부를 필드로 넣어
+    ES 쿼리에서 거르는 쪽으로 바꾼다.
+    """
     if not masking_enabled() or not keyword.split():
         return []
-    documents = WikiDocument.objects.filter(
-        doc_type=WikiDocument.DocType.PERSONAL, owner__is_demo_consented=False
-    ).select_related("owner")
-    return sorted(document.pk for document in documents if _names_owner(document, keyword))
+    documents = (
+        WikiDocument.objects.filter(owner__is_demo_consented=False)
+        .select_related("owner")
+        .only("owner__name", "owner__is_demo_consented")
+    )
+    return sorted(
+        document.pk
+        for document in documents
+        if _masked_owner(document) and _names_owner(document, keyword)
+    )
 
 
 def _wiki_result(document, highlight):
@@ -227,6 +249,10 @@ def search_kind(user, kind, keyword, page=1, page_size=OVERVIEW_SIZE):
 
     ES가 꺼져 있거나 응답하지 않으면 SearchUnavailable.
     """
+    # 이름으로 숨길 대상은 위키에만 있다. 개인 위키 제목이 곧 주인 이름이라 이름 검색에 걸리지만,
+    # 자료 · 공고 색인(SPECS의 fields)에는 작성자 · 주인 이름 필드가 없어 이름으로 찾아지지 않는다
+    # (자료 작성자 이름은 결과에서 가리기만 한다).
+    # 다른 종류에 사람 이름 필드를 색인하면 여기도 같이 본다.
     exclude_ids = _hidden_by_name(keyword) if kind == "wiki" else ()
     query = build_query(kind, user, keyword, exclude_ids)
     start = (page - 1) * page_size
