@@ -202,14 +202,23 @@ describe('저장 응답이 늦을 때 섹션 편집 화면 이동', () => {
     expect(button('저장').props.disabled).toBe(false)
   })
 
-  it('저장 중에 로그인이 풀리면 로그인 화면으로 갈 수 있다', async () => {
+  it.each([
+    ['저장 중에', true],
+    ['쓰던 중에', false],
+  ])('%s 로그인이 풀리면 묻지 않고 로그인 화면으로 보낸다', async (_, isSaving) => {
     updateWikiSection.mockReturnValue(deferred().promise)
     await write('고친 본문')
-    await save()
+    if (isSaving) {
+      await save()
+    }
 
+    // 확인창이 뜨면 취소한 것으로 본다
+    confirm.mockReturnValue(false)
     mocks.auth.isLoggedIn = false
     await router.push({ name: 'login' })
 
     expect(path()).toBe('/login')
+    expect(confirm).not.toHaveBeenCalled()
+    expect(mocks.toast).not.toHaveBeenCalled()
   })
 })

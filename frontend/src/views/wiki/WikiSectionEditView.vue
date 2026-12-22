@@ -109,10 +109,14 @@ function handleRefreshed(latest) {
 
 /**
  * 다른 곳으로 옮겨도 되는지. 저장 응답을 기다리는 동안에는 옮기지 않는다
- * (충돌 · 금칙어로 저장이 실패하면 쓰던 내용을 잃는다). 로그인이 풀렸으면 막지 않는다.
+ * (충돌 · 금칙어로 저장이 실패하면 쓰던 내용을 잃는다). 로그인이 풀렸으면 더 저장할 수 없으니 묻지 않는다.
  */
 function confirmLeave() {
-  if (isSaving.value && auth.isLoggedIn) {
+  if (!auth.isLoggedIn) {
+    return true
+  }
+
+  if (isSaving.value) {
     toast.add({
       severity: 'info',
       summary: '저장하는 중이에요.',
