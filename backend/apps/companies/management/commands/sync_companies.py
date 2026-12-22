@@ -4,7 +4,7 @@
   같은 기업은 name_key(공백 제거 · 소문자)로 찾는다.
 - 별칭은 yaml 별칭 뒤에 DB에만 있던 별칭을 이어 붙인다.
   관리자가 합치기로 더한 별칭을 지우지 않기 위해서다.
-- 업종(industry) · 홈페이지(homepage_url)는 DB 값이 비어 있을 때만 채운다.
+- 업종(industry) · 홈페이지(homepage_url) · 로고(logo_image)는 DB 값이 비어 있을 때만 채운다.
 - yaml에서 빠진 시드 기업은 지우지 않고 MISSING으로만 알린다.
 - 같은 폴더의 company_wiki.yaml이 있으면 기업 위키 기본 내용(면접 후기를 뺀 섹션)을 넣는다.
   위키가 없으면 내용을 넣어 만들고, 있으면 아무도 고치지 않은 빈 섹션만 채운다.
@@ -14,6 +14,7 @@ CLI:
   python manage.py sync_companies [--path PATH] [--wiki-path PATH] [--dry-run]
 """
 
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -34,6 +35,8 @@ WIKI_FILE = "company_wiki.yaml"
 # Company 모델 · 위키 섹션 API와 같은 길이 제한
 INDUSTRY_MAX = 30
 HOMEPAGE_MAX = 200
+# 로고는 FE 정적 파일(frontend/public/company-logos/)만 쓴다 (외부 주소 · 경로 조작 막기)
+LOGO_PATTERN = re.compile(r"/company-logos/[a-z0-9-]+\.(?:png|svg)")
 WIKI_BODY_MAX = 20000
 WIKI_KEYS = {key for key, _ in COMPANY_SECTIONS}
 
@@ -91,6 +94,7 @@ def load_companies(path):
                 "aliases": _unique(aliases),
                 "industry": _industry(item, index, name),
                 "homepage_url": _homepage(item, index, name),
+                "logo_image": _logo(item, index, name),
             }
         )
 
@@ -107,6 +111,18 @@ def _industry(item, index, name):
         )
 
     return industry.strip()
+
+
+def _logo(item, index, name):
+    """로고 주소. 없으면 빈 문자열. /company-logos/파일 이름 꼴이 아니면 CommandError."""
+    logo = item.get("logo_image") or ""
+
+    if not isinstance(logo, str) or (logo and not LOGO_PATTERN.fullmatch(logo.strip())):
+        raise CommandError(
+            f"ERROR: companies[{index}] ({name}): logo_image는 /company-logos/이름.png(svg)입니다."
+        )
+
+    return logo.strip()
 
 
 def _homepage(item, index, name):
@@ -240,6 +256,7 @@ class Command(BaseCommand):
                         aliases=entry["aliases"],
                         industry=entry["industry"],
                         homepage_url=entry["homepage_url"],
+                        logo_image=entry["logo_image"],
                         is_featured=True,
                     )
 
@@ -256,7 +273,7 @@ class Command(BaseCommand):
                 changes["is_featured"] = True
 
             # 사용자 · 관리자가 이미 넣은 값은 덮어쓰지 않는다
-            for field in ("industry", "homepage_url"):
+            for field in ("industry", "homepage_url", "logo_image"):
                 if entry[field] and not getattr(company, field):
                     changes[field] = entry[field]
 

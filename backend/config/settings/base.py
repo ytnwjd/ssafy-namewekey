@@ -94,6 +94,9 @@ NEWS_POSTGRES = {
 
 REDIS_URL = env("REDIS_URL", default="redis://localhost:6379/0")
 
+# 채팅 이벤트(chat_outbox)를 보낼 Kafka. 비어 있으면 publish_chat_events가 돌지 않는다
+KAFKA_BOOTSTRAP_SERVERS = env("KAFKA_BOOTSTRAP_SERVERS", default="")
+
 # LLM (SSAFY GMS, OpenAI 호환). 키가 없으면 AI 기능은 502 LLM_UNAVAILABLE
 GMS_API_KEY = env("GMS_API_KEY", default="")
 # 빈 값으로 남겨 둔 .env 줄도 기본값을 쓰게 or로 받는다
@@ -102,10 +105,26 @@ GMS_CHAT_MODEL = env("GMS_CHAT_MODEL", default="") or "gpt-6-luna"
 # nginx가 API 응답을 60초까지 기다리므로 그보다 짧게
 GMS_TIMEOUT = int(env("GMS_TIMEOUT", default="") or 50)
 
+# 통합 검색 (Elasticsearch).
+# 주소가 비어 있으면 검색 API는 503 SEARCH_UNAVAILABLE, 색인 동기화는 건너뛴다
+ELASTICSEARCH_URL = env("ELASTICSEARCH_URL", default="")
+# 인덱스 별칭 앞에 붙인다 ({prefix}-wiki · {prefix}-posts · {prefix}-jobs)
+SEARCH_INDEX_PREFIX = env("SEARCH_INDEX_PREFIX", default="") or "wekey"
+# 검색 요청이 nginx 60초에 걸리지 않게 짧게
+ELASTICSEARCH_TIMEOUT = int(env("ELASTICSEARCH_TIMEOUT", default="") or 5)
+
+# 채널 레이어는 Redis에 메시지를 최대 5초(BZPOPMIN, brpop_timeout) 기다려 달라고 한다.
+# redis-py 8부터 읽기 시간 제한 기본값이 5초라,
+# 메시지 없는 채팅 연결이 5초마다 TimeoutError로 죽었다.
+# 기다리는 시간보다 넉넉하게 준다 (Redis가 정말 멈추면 10초 뒤 오류)
+CHANNEL_LAYER_SOCKET_TIMEOUT = 10
+
 CHANNEL_LAYERS = {
     "default": {
         "BACKEND": "channels_redis.core.RedisChannelLayer",
-        "CONFIG": {"hosts": [REDIS_URL]},
+        "CONFIG": {
+            "hosts": [{"address": REDIS_URL, "socket_timeout": CHANNEL_LAYER_SOCKET_TIMEOUT}]
+        },
     }
 }
 

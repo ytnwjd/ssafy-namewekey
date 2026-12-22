@@ -6,6 +6,7 @@
 import { computed } from 'vue'
 
 import { fetchCommunity } from '@/api/main'
+import BlueskyRisingWidget from '@/components/main/BlueskyRisingWidget.vue'
 import ChatEntryWidget from '@/components/main/ChatEntryWidget.vue'
 import ClassmatesWidget from '@/components/main/ClassmatesWidget.vue'
 import GithubActivity from '@/components/main/GithubActivity.vue'
@@ -47,6 +48,7 @@ const state = computed(() => ({
         <ChatEntryWidget />
         <ScrapDeadlineWidget />
         <GithubActivity compact />
+        <BlueskyRisingWidget />
         <RecentPostsWidget
           :posts="data?.recentPosts ?? []"
           v-bind="state"

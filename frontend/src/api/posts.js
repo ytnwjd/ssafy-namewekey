@@ -34,3 +34,18 @@ export function likePost(id) {
 export function unlikePost(id) {
   return client.delete(`/posts/${id}/like/`)
 }
+
+/** 자료 AI 오늘 사용량. data: draft · tags 각각 { used, limit } */
+export function fetchPostAiUsage({ signal } = {}) {
+  return client.get('/posts/ai/usage/', { signal })
+}
+
+/** AI 초안. 메모로 제목 · 본문 · 태그를 만든다 (저장하지 않음). data: title · body · tags · usage */
+export function createPostAiDraft(payload) {
+  return client.post('/posts/ai/draft/', payload)
+}
+
+/** 태그 추천. 지금 제목 · 본문으로 태그 3~5개. data: tags · usage */
+export function suggestPostTags(payload) {
+  return client.post('/posts/ai/tags/', payload)
+}

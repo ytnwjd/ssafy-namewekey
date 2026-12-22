@@ -9,9 +9,19 @@ import { useToast } from 'primevue/usetoast'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { onBeforeRouteLeave, RouterLink, useRoute, useRouter } from 'vue-router'
 
-import { createPost, fetchPost, updatePost } from '@/api/posts'
+import { createPost, fetchPost, fetchPostAiUsage, suggestPostTags, updatePost } from '@/api/posts'
 import BaseTag from '@/components/common/BaseTag.vue'
+import PostAiDraftPanel from '@/components/posts/PostAiDraftPanel.vue'
 import { useAuthStore } from '@/stores/auth'
+import {
+  aiFailure,
+  applyAiDraft,
+  canSuggestTags,
+  mergeTags,
+  newSuggestions,
+  remainingOf,
+  willOverwrite,
+} from '@/utils/postAi'
 import {
   addTag,
   BODY_MAX,
@@ -65,6 +75,11 @@ const isSaving = ref(false)
 const showErrors = ref(false)
 const serverErrors = ref({})
 const saveError = ref('')
+// AI 초안 · 태그 추천 (오늘 사용량, 추천받은 태그)
+const aiUsage = ref(null)
+const suggestedTags = ref([])
+const isSuggesting = ref(false)
+const suggestError = ref('')
 
 let controller = null
 
@@ -132,6 +147,76 @@ function onTagKeydown(event) {
   } else if (event.key === 'Backspace' && !tagInput.value && draft.value.tags.length) {
     draft.value.tags = draft.value.tags.slice(0, -1)
   }
+}
+
+async function loadAiUsage() {
+  try {
+    aiUsage.value = await fetchPostAiUsage()
+  } catch {
+    // 사용량을 못 읽어도 버튼은 쓸 수 있다 (한도는 서버가 다시 검사한다)
+    aiUsage.value = null
+  }
+}
+
+// AI 초안을 만드는 중인지. 그동안 종류를 바꾸면 다른 종류의 초안이 채워질 수 있어 막는다
+const isDrafting = ref(false)
+
+function applyDraft(result) {
+  if (
+    willOverwrite(draft.value) &&
+    !window.confirm('지금 쓴 제목과 본문을 AI 초안으로 바꿀까요?')
+  ) {
+    return
+  }
+  draft.value = applyAiDraft(draft.value, result)
+  suggestedTags.value = []
+  toast.add({
+    severity: 'success',
+    summary: 'AI 초안을 채웠어요. 고친 뒤 저장해 주세요.',
+    life: 3000,
+  })
+}
+
+function setUsage(key, value) {
+  if (aiUsage.value) {
+    aiUsage.value = { ...aiUsage.value, [key]: value }
+  }
+}
+
+const tagSuggestRemaining = computed(() => remainingOf(aiUsage.value?.tags))
+const visibleSuggestions = computed(() => newSuggestions(draft.value.tags, suggestedTags.value))
+
+async function suggestTags() {
+  if (isSuggesting.value) {
+    return
+  }
+  suggestError.value = ''
+  if (!canSuggestTags(draft.value)) {
+    suggestError.value = '제목이나 본문을 조금 더 쓴 뒤 추천받아 주세요.'
+    return
+  }
+
+  isSuggesting.value = true
+  try {
+    const result = await suggestPostTags({ title: draft.value.title, body: draft.value.body })
+    setUsage('tags', result.usage)
+    suggestedTags.value = result.tags
+    if (!newSuggestions(draft.value.tags, result.tags).length) {
+      suggestError.value = '새로 추천할 태그가 없어요.'
+    }
+  } catch (failure) {
+    const { message, limitReached } = aiFailure(failure)
+    suggestError.value = message
+    if (limitReached && aiUsage.value) {
+      setUsage('tags', { ...aiUsage.value.tags, used: aiUsage.value.tags.limit })
+    }
+  } finally {
+    isSuggesting.value = false
+  }
+}
+
+function addSuggested(tag) {
+  draft.value.tags = mergeTags(draft.value.tags, [tag])
 }
 
 function removeTag(tag) {
@@ -217,6 +302,10 @@ onBeforeRouteLeave(() => {
   return window.confirm('저장하지 않은 내용이 있어요. 나갈까요?')
 })
 
+if (hasClassroom.value) {
+  loadAiUsage()
+}
+
 onBeforeUnmount(() => controller?.abort())
 </script>
 
@@ -239,6 +328,15 @@ onBeforeUnmount(() => controller?.abort())
     </div>
 
     <form v-else class="form" novalidate @submit.prevent="save('published')">
+      <PostAiDraftPanel
+        :category="draft.category"
+        :usage="aiUsage?.draft ?? null"
+        :disabled="isSaving"
+        @apply="applyDraft"
+        @usage="setUsage('draft', $event)"
+        @busy="isDrafting = $event"
+      />
+
       <div class="row">
         <label class="field category">
           <span class="label">종류</span>
@@ -248,7 +346,7 @@ onBeforeUnmount(() => controller?.abort())
             option-label="label"
             option-value="value"
             placeholder="종류 고르기"
-            :disabled="isSaving"
+            :disabled="isSaving || isDrafting"
             :invalid="Boolean(fieldError('category'))"
             aria-describedby="post-category-error"
           />
@@ -311,6 +409,33 @@ onBeforeUnmount(() => controller?.abort())
             @blur="tagInput.trim() && commitTag()"
           />
         </div>
+        <div class="suggest">
+          <Button
+            type="button"
+            label="태그 추천"
+            size="small"
+            severity="secondary"
+            text
+            :loading="isSuggesting"
+            :disabled="isSaving || tagSuggestRemaining === 0 || draft.tags.length >= TAGS_MAX"
+            @click="suggestTags"
+          />
+          <span v-if="tagSuggestRemaining !== null" class="hint">
+            오늘 {{ tagSuggestRemaining }}번 남음
+          </span>
+          <button
+            v-for="tag in visibleSuggestions"
+            :key="tag"
+            type="button"
+            class="suggestion"
+            :disabled="draft.tags.length >= TAGS_MAX"
+            :aria-label="`태그 ${tag} 추가`"
+            @click="addSuggested(tag)"
+          >
+            + #{{ tag }}
+          </button>
+        </div>
+        <span v-if="suggestError" class="error" role="status">{{ suggestError }}</span>
         <span class="error">{{ fieldError('tags') }}</span>
       </div>
 
@@ -425,6 +550,29 @@ h1 {
 .md {
   height: 480px;
   border-radius: var(--radius-control);
+}
+
+.suggest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.suggestion {
+  padding: 2px 10px;
+  border: 1px dashed var(--color-border);
+  border-radius: 999px;
+  background: var(--color-card);
+  color: var(--color-primary-strong);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.suggestion:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .tag-box {

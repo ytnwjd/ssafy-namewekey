@@ -9,7 +9,9 @@ import {
   PointElement,
   Tooltip,
 } from 'chart.js'
-import client, { toCamel } from '@/api/client'
+import client from '@/api/client'
+import { fetchBlueskyRising } from '@/api/trends'
+import { risingEmptyText } from '@/utils/skillComparison'
 import BaseCard from '@/components/common/BaseCard.vue'
 import WidgetState from '@/components/main/WidgetState.vue'
 import { useWidgetData } from '@/composables/useWidgetData'
@@ -32,11 +34,9 @@ const formatTime = (value, withDate = true) =>
     hourCycle: 'h23',
   }).format(new Date(value))
 
-const { data, isLoading, error, reload } = useWidgetData(
-  async (signal) =>
-    toCamel(await client.get('/trends/bluesky/rising/', { signal, timeout: 15_000 })),
-  { immediate: false },
-)
+const { data, isLoading, error, reload } = useWidgetData(fetchBlueskyRising, {
+  immediate: false,
+})
 const rows = computed(() => data.value?.results ?? [])
 const period = ref('24h')
 const search = ref('')
@@ -49,13 +49,11 @@ const {
 } = useWidgetData(
   async (signal) => {
     const requestedPeriod = period.value
-    const result = toCamel(
-      await client.get('/trends/bluesky/mentions/', {
-        signal,
-        timeout: 15_000,
-        params: { period: requestedPeriod },
-      }),
-    )
+    const result = await client.get('/trends/bluesky/mentions/', {
+      signal,
+      timeout: 15_000,
+      params: { period: requestedPeriod },
+    })
     return { ...result, requestedPeriod }
   },
   { immediate: false },
@@ -161,6 +159,8 @@ const width = (value) => `${(value / maximum.value) * 100}%`
     <div class="source-line">
       <span><span class="source-dot"></span> Bluesky 게시글 · 최근 1시간 / 직전 1시간 비교</span>
       <span v-if="data?.asOf">집계 기준 {{ formatTime(data.asOf) }} KST · 5분 지연</span>
+      <span v-if="data?.latestBucket">마지막 집계 {{ formatTime(data.latestBucket) }} KST</span>
+      <span v-if="data?.status === 'stale'">최근 집계 지연</span>
     </div>
 
     <div class="bluesky-grid">
@@ -170,7 +170,7 @@ const width = (value) => `${(value / maximum.value) * 100}%`
           :is-loading="isLoading && !data"
           :error="error"
           :is-empty="!rows.length"
-          empty-text="해당 시간대에 언급량이 증가한 기술이 없어요."
+          :empty-text="risingEmptyText(data)"
           @retry="reload"
         >
           <div class="list-head"><span>기술 키워드</span><span>언급량</span><span>증감</span></div>

@@ -15,3 +15,13 @@
 기존 Airflow DAG 폴더에 gharchive_dags.py, gharchive_job.py, gharchive_metadata.py를 함께 마운트한다. 기본 WEBHDFS_URL=http://namenode:9870, GH_FS=hdfs://namenode:8020, GH_MASTER=local[2]이며 워커에 requests, spark-submit 및 Java가 필요하다. 기본 구성은 신뢰하는 격리 네트워크를 가정한다.
 먼저 gharchive_spark를 활성화하고 gharchive_collect를 활성화한다. 종료 시각 수동 지정 예시는 {"end":"2026-12-20T00:00:00Z"}이다. 로컬 검증 스크립트는 운영 서비스를 시작하지 않는다. 수집 DAG 성공과 별개로 Spark DAG 성공도 확인한다. 실패 시 이전 latest.json을 유지하며 화면에 기준 시각을 표시한다.
 GET /api/v1/trends/github/ 는 서비스 공통 인증 정책을 따르며 스냅샷이 없으면 빈 결과를 반환한다.
+
+## 통합 기술 비교 (서비스 API)
+
+- `GET /api/v1/trends/skills/comparison/`: 공통 스킬 사전의 slug로 시장/개발자/우리 반을 연결한다. 승인된 로그인 사용자에게만 제공하며 임의 반 ID를 받지 않는다.
+- 시장은 서비스 채용 화면과 동일한 모집 중 기준(등록일 이후, 상시/마감 미상/미마감), 필수·우대 기술별 공고 distinct 건수 / 전체 모집 공고다. 합성 공고 수를 별도 노출하며 실제 시장 통계라고 주장하지 않는다.
+- 우리 반은 요청 사용자의 반에 속한 활성·승인 회원만 분모로 삼고, 기술 레벨 1 이상을 가진 distinct 회원 수를 센다. 개인 데이터는 반환하지 않는다.
+- Bluesky는 현재 5분 지연 cutoff 이전 24시간의 1분 스킬별 집계 합계다. 한 게시글이 여러 기술에 해당할 수 있어 게시글 수와 동일하지 않다. 미관측 기술은 null이다. 마지막 스킬 집계 버킷이 cutoff보다 15분 이상 뒤처지면 지연으로 표시한다(수집 연결의 직접 heartbeat가 아님). 별도 `GET /api/v1/trends/bluesky/status/`는 테이블 미연결, 빈 집계, 지연을 구분한다.
+- GitHub는 최신 완료 스냅샷의 24시간 이벤트에서 스킬 사전 언어명(대소문자 무시) 및 HTML/CSS에 정확히 대응하는 경우만 매핑한다. 미확인·사전 미매핑 이벤트 수는 별개로 제공하며 전체 이벤트가 분모다. 4시간 이상 지난 스냅샷은 지연으로 표시한다.
+- 시장/우리 반의 비율 차이는 서로 다른 집단의 단순 비교이며 예측 점수가 아니다. 서로 다른 개발자 지표를 합산하지 않는다. 데이터 미연결이나 미관측은 null, 관측된 0은 0으로 처리한다.
+- 운영 활성화 전 Bluesky ES 인덱스 템플릿을 먼저 설치하고 수집·Flink·PostgreSQL 집계 적재를 확인한다. GH Archive 원본과 메타데이터 캐시를 Git에 올리지 않는다.

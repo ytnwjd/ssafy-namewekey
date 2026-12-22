@@ -20,5 +20,11 @@ for topic in $TOPICS; do
     --topic "$topic" --partitions 1 --replication-factor 1
 done
 
+
+# Bluesky raw: 3 partitions, DLQ: 1 partition
+"$KAFKA_TOPICS" --bootstrap-server "$BOOTSTRAP" --create --if-not-exists --topic "${KAFKA_TOPIC_BLUESKY:-bluesky.raw}" --partitions 3 --replication-factor 1
+
+"$KAFKA_TOPICS" --bootstrap-server "$BOOTSTRAP" --create --if-not-exists --topic "${KAFKA_TOPIC_BLUESKY_DLQ:-bluesky.dlq}" --partitions 1 --replication-factor 1
+
 echo "topics on $BOOTSTRAP:"
 "$KAFKA_TOPICS" --bootstrap-server "$BOOTSTRAP" --list

@@ -15,6 +15,15 @@ media/
 
 # 운영 서버 DB 백업 (scripts/deploy.sh)
 backups/
+# Local ML datasets and model artifacts
+/.ml_workspace/
+# Local job posting datasets and exports
+/.jobs_workspace/
+
+/backend/role_model.json
+
+# Claude Code 로컬 미리보기 설정
+/.claude/launch.json
 /data/.gh-output/
 /data/.gh-metadata/
 /.gh-verify/

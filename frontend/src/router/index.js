@@ -21,6 +21,13 @@ const router = createRouter({
       component: () => import('@/views/main/MainView.vue'),
       meta: { title: '홈' },
     },
+    {
+      // 통합 검색 결과 (헤더 검색창에서 들어온다)
+      path: '/search',
+      name: 'search',
+      component: () => import('@/views/search/SearchView.vue'),
+      meta: { title: '검색' },
+    },
 
     // 위키: 구성원 목록 · 문서 · 편집 이력 · 버전 비교
     {

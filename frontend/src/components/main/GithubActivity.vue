@@ -56,9 +56,7 @@ const trendClass = (n) => (n == null || n === 0 ? 'neutral' : n > 0 ? 'up' : 'do
     <header class="dashboard-head">
       <div>
         <h1 id="github-heading">개발 기술 트렌드</h1>
-        <p class="dashboard-description">
-          GitHub 개발 활동과 Bluesky 기술 관심도를 한눈에 확인해요.
-        </p>
+        <p class="dashboard-description">개발 활동, 채용 시장과 우리 반의 기술 현황을 비교해요.</p>
       </div>
       <button class="refresh" type="button" :disabled="isLoading" @click="reload">
         ↻ GitHub 새로고침
@@ -118,6 +116,7 @@ const trendClass = (n) => (n == null || n === 0 ? 'neutral' : n > 0 ? 'up' : 'do
     </WidgetState>
 
     <slot name="bluesky" />
+    <slot name="comparison" />
 
     <div v-if="!isLoading && !error && data?.end" class="panels">
       <BaseCard as="section" title="GitHub 언어별 활동" title-tag="h2" class="panel">
