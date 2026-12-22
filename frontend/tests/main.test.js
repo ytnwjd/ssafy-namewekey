@@ -42,7 +42,7 @@ describe('우리 반 친구들 직군 필터', () => {
   })
 })
 
-describe('마감 임박 공고', () => {
+describe('스크랩 마감 임박', () => {
   const now = new Date(2026, 11, 13, 22, 0)
   const job = (id, deadlineAt, extra = {}) => ({ id, deadlineAt, isClosed: false, ...extra })
 

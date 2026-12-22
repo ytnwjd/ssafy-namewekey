@@ -1,4 +1,4 @@
-<!-- 마감 임박 공고. 내가 스크랩한 공고 중 마감이 가까운 순, 3일 이하로 남으면 강조한다. -->
+<!-- 스크랩 마감 임박. 내가 스크랩한 공고 중 마감이 가까운 순, 3일 이하로 남으면 강조한다. -->
 <script setup>
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
@@ -18,7 +18,7 @@ const jobs = computed(() => data.value ?? [])
 </script>
 
 <template>
-  <BaseCard as="section" title="마감 임박 공고" title-tag="h2">
+  <BaseCard as="section" title="스크랩 마감 임박" title-tag="h2">
     <template #actions>
       <RouterLink :to="{ name: 'jobs', query: { tab: 'scraps' } }" class="more">
         내 스크랩 보기
