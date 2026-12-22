@@ -14,6 +14,7 @@ import RecentPostsWidget from '@/components/main/RecentPostsWidget.vue'
 import RecentWikiEditsWidget from '@/components/main/RecentWikiEditsWidget.vue'
 import RecommendedJobsWidget from '@/components/main/RecommendedJobsWidget.vue'
 import ScrapDeadlineWidget from '@/components/main/ScrapDeadlineWidget.vue'
+import SearchBox from '@/components/search/SearchBox.vue'
 import { useWidgetData } from '@/composables/useWidgetData'
 import { useAuthStore } from '@/stores/auth'
 
@@ -34,6 +35,7 @@ const state = computed(() => ({
 
     <div class="columns">
       <div class="primary">
+        <SearchBox />
         <RecommendedJobsWidget />
         <ClassmatesWidget
           :classmates="data?.classmates ?? []"
