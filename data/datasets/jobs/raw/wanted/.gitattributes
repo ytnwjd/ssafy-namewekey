@@ -1,0 +1,4 @@
+.gitattributes text eol=lf
+wanted_jobs_merged_160.csv -text
+SHA256SUMS.txt text eol=lf
+manifest.json text eol=lf

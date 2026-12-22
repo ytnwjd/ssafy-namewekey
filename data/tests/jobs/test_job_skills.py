@@ -2,10 +2,22 @@
 
 import unittest
 
-from data.common.job_skills import extract_job_skills
+from data.common.job_skills import extract_job_skills, extract_keyword_skills
 
 
 class JobSkillsTests(unittest.TestCase):
+    def test_extract_keyword_skills_from_wanted_csv_string(self):
+        self.assertEqual(
+            extract_keyword_skills("Java, Spring Boot, NoSQL, Git"),
+            ["java", "spring", "spring-boot", "git"],
+        )
+
+    def test_extract_keyword_skills_accepts_array(self):
+        self.assertEqual(
+            extract_keyword_skills(["Python", " AWS ", "AI"]),
+            ["python", "aws"],
+        )
+
     def test_normal_required_and_preferred(self):
         result = extract_job_skills(
             "자격요건\nPython, Kafka\n우대사항\nRedis"

@@ -27,20 +27,18 @@ def parse_args():
 def build_features(jobs):
     empty = F.expr("CAST(array() AS ARRAY<STRING>)")
 
+    model_tokens = (
+        F.col("model_skill_candidates")
+        if "model_skill_candidates" in jobs.columns
+        else F.array_union(
+            F.coalesce(F.col("required_skill_candidates"), empty),
+            F.coalesce(F.col("preferred_skill_candidates"), empty),
+        )
+    )
+
     return jobs.withColumn(
         "tokens",
-        F.array_sort(
-            F.array_union(
-                F.coalesce(
-                    F.col("required_skill_candidates"),
-                    empty,
-                ),
-                F.coalesce(
-                    F.col("preferred_skill_candidates"),
-                    empty,
-                ),
-            )
-        ),
+        F.array_sort(F.coalesce(model_tokens, empty)),
     )
 
 

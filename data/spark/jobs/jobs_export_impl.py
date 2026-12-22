@@ -1,4 +1,4 @@
-"""합성 채용공고를 격리 PostgreSQL에 적재한다."""
+"""Wanted 채용공고 Export 구현."""
 
 import argparse
 import json
@@ -133,7 +133,7 @@ def parse_datetime(value, end=False):
 def export_jobs(input_path):
     from pyspark.sql import SparkSession
 
-    spark = SparkSession.builder.appName("wekey-synthetic-db-export").getOrCreate()
+    spark = SparkSession.builder.appName("wekey-wanted-jobs-export").getOrCreate()
 
     spark.sparkContext.setLogLevel("WARN")
 
@@ -145,11 +145,14 @@ def export_jobs(input_path):
         for row in jobs.toLocalIterator():
             record = row.asDict(recursive=True)
 
-            if record["source"] != "synthetic":
+            if record["source"] != "wanted":
                 raise ValueError("Unexpected source")
 
             if record.get("dataset_purpose") != "demo":
                 raise ValueError("Unexpected dataset purpose")
+
+            if record.get("service_import_approved") is not False:
+                raise ValueError("Service import approval must remain false")
 
             print(
                 "JOB_RECORD="
@@ -259,10 +262,13 @@ def load_jobs():
         print("SKILL_COUNT:", len(skills))
 
         for record in records:
-            if record["source"] != "synthetic" or record["dataset_purpose"] != "demo":
+            if record["source"] != "wanted" or record["dataset_purpose"] != "demo":
                 raise RuntimeError("Unexpected dataset")
 
-            if not record.get("posted_at") or record.get("review_required"):
+            if record.get("service_import_approved") is not False:
+                raise RuntimeError("Service import approval must remain false")
+
+            if not record.get("posting_import_allowed", not record.get("review_required")):
                 skipped += 1
                 continue
 
@@ -279,7 +285,7 @@ def load_jobs():
                 if params["job_roles"]:
                     cur.execute(
                         "UPDATE job_posting SET job_roles=%s::text[], updated_at=NOW() "
-                        "WHERE source='synthetic' AND source_id=%s "
+                        "WHERE source='wanted' AND source_id=%s "
                         "AND cardinality(job_roles)=0",
                         (params["job_roles"], params["source_id"]),
                     )
@@ -309,7 +315,7 @@ def load_jobs():
 
                 relations += cur.rowcount
 
-        cur.execute("SELECT source_id FROM job_posting WHERE source = 'synthetic'")
+        cur.execute("SELECT source_id FROM job_posting WHERE source = 'wanted'")
         actual_ids = [row[0] for row in cur.fetchall()]
         if len(actual_ids) != len(expected_jobs) or set(actual_ids) != set(
             expected_jobs
@@ -319,7 +325,7 @@ def load_jobs():
             SELECT j.source_id, s.slug FROM job_posting_skill js
             JOIN job_posting j ON j.id = js.job_posting_id
             JOIN skill s ON s.id = js.skill_id
-            WHERE j.source = 'synthetic'
+            WHERE j.source = 'wanted'
         """)
         actual_pairs = cur.fetchall()
         expected_pairs = {

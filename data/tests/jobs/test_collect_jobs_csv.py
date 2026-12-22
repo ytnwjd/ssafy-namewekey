@@ -14,6 +14,8 @@ from data.collector.collect_jobs_csv import (
     collect_jobs_csv,
 )
 
+from data.collector.job_manifest import JobManifestError
+
 from data.common.job_schema import RAW_CSV_COLUMNS
 
 
@@ -61,8 +63,8 @@ class CollectJobsCsvTests(unittest.TestCase):
         }
 
         self.payload.update({
-            "source": "synthetic",
-            "source_id": "SYN-TEST-000001",
+            "source": "wanted",
+            "source_id": "WANTED-TEST-000001",
             "url": "https://example.invalid/jobs/1",
             "company_name_raw": "테스트 기업",
             "title": "Python 백엔드 개발자",
@@ -85,8 +87,8 @@ class CollectJobsCsvTests(unittest.TestCase):
             "schema_version": 1,
             "dataset_version": self.dataset_version,
             "dataset_purpose": self.dataset_purpose,
-            "data_origin": "synthetic",
-            "simulated_collection": True,
+            "data_origin": "real",
+            "simulated_collection": False,
             "service_import_approved": False,
             "files": [
                 {
@@ -189,7 +191,7 @@ class CollectJobsCsvTests(unittest.TestCase):
             root
             / "raw"
             / "jobs"
-            / "source=synthetic"
+            / "source=wanted"
             / f"collected_date={collected_date}"
             / f"batch_id={batch_id or self.batch_id}"
         )
@@ -283,8 +285,8 @@ class CollectJobsCsvTests(unittest.TestCase):
         content = self.csv_path.read_bytes()
 
         modified = content.replace(
-            b"SYN-TEST-000001",
-            b"SYN-TEST-000002",
+            b"WANTED-TEST-000001",
+            b"WANTED-TEST-000002",
         )
 
         self.assertNotEqual(content, modified)
@@ -322,7 +324,7 @@ class CollectJobsCsvTests(unittest.TestCase):
     def test_invalid_csv_structure(self):
 
         self.csv_path.write_text(
-            "source,source_id\nsynthetic,1\n",
+            "source,source_id\nwanted,1\n",
             encoding="utf-8",
         )
 
@@ -342,8 +344,8 @@ class CollectJobsCsvTests(unittest.TestCase):
         self.write_manifest()
 
         with self.assertRaisesRegex(
-            JobCollectionError,
-            "simulation flag must be boolean",
+            JobManifestError,
+            "Simulated collection is not supported",
         ):
 
             self.collect()
@@ -511,6 +513,23 @@ class CollectJobsCsvTests(unittest.TestCase):
 
         self.assertEqual(len(records), 1)
 
+        self.assertEqual(records[0]["source"], "wanted")
+        self.assertEqual(records[0]["data_origin"], "real")
+        self.assertEqual(manifest["data_origin"], "real")
+
+        self.assertIs(
+            records[0]["is_simulated_collection"],
+            False,
+        )
+
+        self.assertIs(
+            manifest["is_simulated_collection"],
+            False,
+        )
+
+        self.assertIs(records[0]["is_fixture"], False)
+        self.assertIs(manifest["is_fixture"], False)
+
         self.assertEqual(
             records[0]["payload"],
             self.payload,
@@ -648,8 +667,8 @@ class CollectJobsCsvTests(unittest.TestCase):
         self.write_manifest()
 
         with self.assertRaisesRegex(
-            JobCollectionError,
-            "simulation flag must be boolean",
+            JobManifestError,
+            "Simulated collection is not supported",
         ):
 
             self.collect()
@@ -682,6 +701,65 @@ class CollectJobsCsvTests(unittest.TestCase):
             records[0]["is_simulated_collection"],
             False,
         )
+
+
+    # C29. 합성 데이터 유형 거부
+    def test_synthetic_origin_rejected(self):
+
+        self.manifest["data_origin"] = "synthetic"
+        self.write_manifest()
+
+        with self.assertRaisesRegex(
+            JobManifestError,
+            "Unsupported data origin",
+        ):
+            self.collect()
+
+        self.assert_no_published_batch()
+
+    # C30. 시뮬레이션 수집 거부
+    def test_simulated_collection_rejected(self):
+
+        self.manifest["simulated_collection"] = True
+        self.write_manifest()
+
+        with self.assertRaisesRegex(
+            JobManifestError,
+            "Simulated collection is not supported",
+        ):
+            self.collect()
+
+        self.assert_no_published_batch()
+
+    # C31. 합성 데이터 출처 거부
+    def test_synthetic_source_rejected(self):
+
+        self.payload["source"] = "synthetic"
+        self.write_csv()
+        self.refresh_csv_manifest()
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Unsupported job source",
+        ):
+            self.collect()
+
+        self.assert_no_published_batch()
+
+    # C32. 미지원 출처 거부
+    def test_unknown_source_rejected(self):
+
+        self.payload["source"] = "unknown"
+        self.write_csv()
+        self.refresh_csv_manifest()
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Unsupported job source",
+        ):
+            self.collect()
+
+        self.assert_no_published_batch()
 
 
 if __name__ == "__main__":

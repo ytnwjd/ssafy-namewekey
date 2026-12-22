@@ -9,6 +9,8 @@ from data.common.job_schema import (
     RAW_SCHEMA_VERSION,
     RAW_ENVELOPE_FIELDS,
     DATASET_PURPOSES,
+    DATA_ORIGINS,
+    SUPPORTED_SOURCES,
     validate_raw_payload,
 )
 
@@ -32,7 +34,7 @@ class JobBatchMetadata:
                 "Invalid dataset purpose"
             )
 
-        if self.data_origin != "synthetic":
+        if self.data_origin not in DATA_ORIGINS:
             raise ValueError(
                 "Unsupported data origin"
             )
@@ -40,6 +42,11 @@ class JobBatchMetadata:
         if type(self.is_simulated_collection) is not bool:
             raise TypeError(
                 "Simulation flag must be boolean"
+            )
+
+        if self.is_simulated_collection:
+            raise ValueError(
+                "Simulated collection is not supported"
             )
 
         if not re.fullmatch(
@@ -119,6 +126,11 @@ def build_raw_envelope(
 ) -> dict:
 
     validate_raw_payload(payload)
+
+    if payload["source"] not in SUPPORTED_SOURCES:
+        raise ValueError(
+            "Unsupported job source"
+        )
 
     if (
         type(input_row_number) is not int

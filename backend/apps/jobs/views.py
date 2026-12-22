@@ -1,6 +1,6 @@
 """채용 공고 조회 및 개인 맞춤 추천 API."""
 
-from django.db.models import Prefetch
+from django.db.models import Prefetch, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
@@ -45,7 +45,7 @@ class JobPostingListView(generics.ListAPIView):
             self.request.user,
             active_only=False,
         ).filter(
-            posted_at__lte=timezone.now(),
+            Q(posted_at__lte=timezone.now()) | Q(posted_at__isnull=True),
             is_closed=params.validated_data["is_closed"],
         )
 

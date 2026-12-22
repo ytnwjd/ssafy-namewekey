@@ -1,4 +1,4 @@
-"""HDFS 합성 채용공고를 읽고 공통 정제 모듈을 적용한다."""
+"""Wanted 채용공고 정제 구현."""
 
 import argparse
 
@@ -10,7 +10,12 @@ from pyspark.sql import functions as F
 from data.common.job_schema import validate_raw_payload
 from data.common.job_dates import normalize_job_dates
 from data.common.job_career import normalize_job_career
-from data.common.job_skills import extract_job_skills
+from data.common.job_skills import (
+    extract_job_skills,
+    extract_keyword_skills,
+)
+from data.common.job_dates import JobDateError
+from data.common.job_career import JobCareerError
 
 import re
 from uuid import uuid4
@@ -34,9 +39,17 @@ RESULT_SCHEMA = """
     new_graduate_eligible BOOLEAN,
     required_skill_candidates ARRAY<STRING>,
     preferred_skill_candidates ARRAY<STRING>,
+    model_skill_candidates ARRAY<STRING>,
     review_required BOOLEAN,
     review_reasons ARRAY<STRING>,
-    service_import_approved BOOLEAN
+    posting_import_allowed BOOLEAN,
+    posting_review_required BOOLEAN,
+    skill_review_required BOOLEAN,
+    normalization_review_required BOOLEAN,
+    service_import_approved BOOLEAN,
+    normalization_status STRING,
+    normalization_error STRING,
+    collection_timezone_status STRING
 """
 
 
@@ -78,13 +91,60 @@ def normalize_job(payload, reference_date):
 
     validate_raw_payload(raw)
 
-    dates = normalize_job_dates(
-        raw,
-        reference_date=reference_date,
-    )
+    if raw["source"] != "wanted":
+        raise ValueError("UNSUPPORTED_SOURCE")
 
-    career = normalize_job_career(raw)
+    date_errors = []
+    career_errors = []
+
+    try:
+        dates = normalize_job_dates(
+            raw,
+            reference_date=reference_date,
+            allow_unknown_collection_timezone=True,
+        )
+    except JobDateError as error:
+        date_errors.append(str(error))
+        dates = {
+            "posted_at": None,
+            "deadline_at": None,
+            "collected_at": None,
+            "collection_timezone_status": "unknown",
+            "is_always_open": None,
+            "date_status": "review_required",
+            "is_active": False,
+            "general_listing_allowed": False,
+            "reference_date": reference_date.isoformat(),
+        }
+
+    try:
+        career = normalize_job_career(raw)
+    except JobCareerError as error:
+        career_errors.append(str(error))
+        career = {
+            "experience_normalized": None,
+            "career_type": None,
+            "career_min": None,
+            "career_max": None,
+            "new_graduate_eligible": None,
+        }
+
     skills = extract_job_skills(raw["raw_text"])
+    raw_text_skills = set(
+        skills["detected_required_skills"]
+        + skills["detected_preferred_skills"]
+    )
+    keyword_skills = set(extract_keyword_skills(raw.get("keywords")))
+    skill_review_reasons = list(skills["review_reasons"])
+    review_reasons = list(skill_review_reasons)
+
+    if dates["collection_timezone_status"] == "unknown":
+        review_reasons.append("COLLECTION_TIMEZONE_UNKNOWN")
+
+    review_reasons.extend(date_errors)
+    review_reasons.extend(career_errors)
+    review_reasons = sorted(set(review_reasons))
+    posting_import_allowed = not date_errors
 
     return {
         **dates,
@@ -99,10 +159,24 @@ def normalize_job(payload, reference_date):
         "preferred_skill_candidates": skills[
             "preferred_skill_candidates"
         ],
-        "review_required": skills["review_required"],
-        "review_reasons": skills["review_reasons"],
-        "service_import_approved": skills[
-            "service_import_approved"
+        # ML 특성은 서비스용 관계 후보와 분리한다. 구역 검토로 인해
+        # 관계 후보가 보류되어도 Wanted 원본 keywords를 잃지 않는다.
+        "model_skill_candidates": sorted(raw_text_skills | keyword_skills),
+        # review_required는 전체 품질 검토 신호로 유지한다. Importer는
+        # posting_import_allowed를 사용해 공고 적재 가능성과 기술 검토를 분리한다.
+        "review_required": bool(review_reasons),
+        "review_reasons": review_reasons,
+        "posting_import_allowed": posting_import_allowed,
+        "posting_review_required": not posting_import_allowed,
+        "skill_review_required": bool(skill_review_reasons),
+        "normalization_review_required": bool(career_errors),
+        "service_import_approved": False,
+        "normalization_status": (
+            "review_required" if review_reasons else "normalized"
+        ),
+        "normalization_error": "|".join(date_errors + career_errors) or None,
+        "collection_timezone_status": dates[
+            "collection_timezone_status"
         ],
     }
 
@@ -174,7 +248,7 @@ def inspect_jobs(jobs):
 def build_output_path(input_path, reference_date):
     pattern = (
         r"(hdfs://[^/]+)/raw/jobs/"
-        r"source=synthetic/"
+        r"source=wanted/"
         r"collected_date=(\d{4}-\d{2}-\d{2})/"
         r"batch_id=(\d{8}T\d{6}Z)/jobs\.jsonl"
     )
@@ -182,7 +256,7 @@ def build_output_path(input_path, reference_date):
     match = re.fullmatch(pattern, input_path)
 
     if match is None:
-        raise ValueError("Invalid synthetic Raw input path")
+        raise ValueError("Invalid Wanted Raw input path")
 
     hdfs_uri, collected_date, batch_id = match.groups()
 
@@ -190,7 +264,7 @@ def build_output_path(input_path, reference_date):
 
     return (
         f"{hdfs_uri}/processed/jobs/"
-        f"source=synthetic/"
+        f"source=wanted/"
         f"collected_date={collected_date}/"
         f"batch_id={batch_id}/"
         f"reference_date={reference_date.isoformat()}"
@@ -316,7 +390,7 @@ def main():
 
     spark = (
         SparkSession.builder
-        .appName("wekey-synthetic-jobs")
+        .appName("wekey-wanted-jobs-process")
         .config("spark.sql.session.timeZone", "Asia/Seoul")
         .getOrCreate()
     )

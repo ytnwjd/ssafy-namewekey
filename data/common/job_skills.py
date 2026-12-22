@@ -97,3 +97,21 @@ def extract_job_skills(raw_text):
         "semantic_validation_complete": False,
         "service_import_approved": False,
     }
+
+
+def extract_keyword_skills(keywords):
+    """원본 keywords에서 모델 입력용 canonical skill slug를 추출한다."""
+
+    if keywords is None:
+        return []
+
+    if isinstance(keywords, str):
+        values = keywords.split(",")
+    elif isinstance(keywords, (list, tuple)):
+        values = keywords
+    else:
+        raise TypeError("keywords must be a string or array")
+
+    values = [value.strip() for value in values if isinstance(value, str)]
+    values = [value for value in values if value]
+    return extract_skills(" | ".join(values))

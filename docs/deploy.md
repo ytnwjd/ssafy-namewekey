@@ -216,67 +216,297 @@ docker compose logs --tail=5 news-sync          # "최근 30일 기사 N건 → 
 - 사용자가 기업을 추가하면 다음 `news-sync` 때 뉴스 DB에 들어가고, 그다음 수집부터 기사가 잡힌다 (최대 20분쯤). 기업이 늘면 네이버 API 호출도 늘어난다 (기업 수 × 하루 144회).
 - 이 경로는 Flink를 거치지 않아 기사 분류(`category`)가 모두 '기타'로 들어간다.
 
-## 채용 공고 적재 (합성 시연 데이터)
+## 채용 공고 적재 (Wanted 실제 데이터)
 
-운영 서버에는 Spark가 없다. 로컬 데이터 스택에서 `wekey_synthetic_jobs_pipeline`이 만든 결과(정제 + 직군 예측)를 파일로 내보내고, 서버에서는 그 파일만 `import_job_postings`로 넣는다.
+운영 서버에는 Spark가 없다. 로컬 데이터 스택에서
+`wekey_wanted_jobs_pipeline`으로 수집, 정제, 직군 추론 및
+Export 검증을 수행한다.
 
-1. 로컬에서 내보내기. `data/docs/jobs-synthetic-pipeline.md`대로 DAG를 돌리고, 로그의 `PREDICTION_PATH:` 경로를 넣는다. DAG의 `load_jobs`와 같은 `spark-submit` 설정(Airflow 컨테이너 안)으로 돌린다
+`service_import_approved=false`인 데이터는 운영 서비스 DB에
+자동 적재하지 않는다. 데이터 이용 및 공유 권한도 별도로 확인한다.
 
-   ```bash
-   spark-submit data/spark/jobs/jobs_synthetic_db.py --mode export --input <예측 결과 경로> > jobs_export.txt
-   ```
+### 1. 로컬 Export
 
-   마지막 줄이 `EXPORT_COMPLETE=1003`인지 확인한다.
+`data/docs/jobs-wanted-pipeline.md`에 따라 DAG를 실행한다.
+마지막 `export_and_verify` 태스크 로그의 `PREDICTION_PATH:`를
+사용해 Spark 실행 환경에서 결과를 내보낸다.
 
-2. 서버에서 먼저 저장 없이 돌려 건수를 확인하고, 맞으면 `--save`로 저장한다. 한 트랜잭션이라 중간에 실패하면 아무것도 남지 않는다.
+```bash
+spark-submit data/spark/jobs/jobs_export.py --mode export --input "$PREDICTION_PATH" > jobs_export.txt
+```
 
-   ```bash
-   docker compose exec -T backend python manage.py import_job_postings - --expect-jobs 991 --expect-relations 2272 < jobs_export.txt
-   docker compose exec -T backend python manage.py import_job_postings - --expect-jobs 991 --expect-relations 2272 --save < jobs_export.txt
-   ```
+실행 전 PREDICTION_PATH 환경변수에 실제 HDFS 예측 경로를 설정한다.
 
-   `input=1003 inserted=991 existing=0 skipped=12 ... relations_total=2272 saved=True`가 나오면 된다.
+`JOB_RECORD=` 건수와 `EXPORT_COMPLETE=` 건수가 일치해야 한다.
+현재 Wanted v001 검증 배치의 기대 건수는 160건이다.
 
-3. 매칭 점수 다시 계산
+전달 산출물은 다음 세 파일로 구성한다.
 
-   ```bash
-   docker compose exec backend python manage.py refresh_all_job_matches --save
-   ```
+- `jobs_export.txt`: 채용 공고 정제 및 직군 추론 결과
+- `role_model.json`: 추론에 사용한 모델 메타데이터
+- `SHA256SUMS.txt`: 두 파일의 SHA256 체크섬
 
-적재 규칙 (12/22 합의):
+```bash
+sha256sum jobs_export.txt role_model.json > SHA256SUMS.txt
+sha256sum -c SHA256SUMS.txt
+```
+
+모델 메타데이터는 실제 추론에 사용한 모델과 일치해야 한다.
+
+### 2. 격리 DB 검증
+
+Wanted 전용 검증 DB에 연결된 Django 환경에서만 실행한다.
+
+- PostgreSQL DB: `wekey_jobs_demo`
+- PostgreSQL 사용자: `wekey_jobs`
+- dry-run과 save 모두 `--isolated` 필수
+- 실제 연결의 DB 이름과 사용자도 검사한다.
+
+DB 이름과 사용자 검사 외에 실제 접속 대상과 계정 권한이
+운영 DB와 분리되어 있는지 확인해야 한다.
+
+다음 명령은 전용 격리 DB 설정 및 마이그레이션이 완료된
+백엔드 환경에서 실행한다. 운영 backend 컨테이너에서는 실행하지 않는다.
+
+```bash
+python manage.py import_job_postings jobs_export.txt --isolated --expect-jobs 160 --expect-relations 149
+```
+
+dry-run은 트랜잭션 안에서 적재를 검증하고 롤백한다.
+
+기존 Wanted 공고가 없는 격리 DB에서 검증한 결과는 다음과 같다.
+
+```text
+input=160 inserted=160 existing=0 skipped=0 roles_filled=0 relations_inserted=149 relations_total=149 saved=False
+```
+
+격리 DB에 실제 저장할 필요가 있을 때만 `--save`를 추가한다.
+
+```bash
+python manage.py import_job_postings jobs_export.txt --isolated --expect-jobs 160 --expect-relations 149 --save
+```
+
+160건과 149개 관계는 현재 검증 배치의 기대값이다.
+다른 배치에는 해당 배치의 검증된 기대값을 사용한다.
+
+### 3. 적재 정책 (격리 검증 전용)
+
+이 절의 정책은 `--isolated`를 지정한 경우에만 적용한다.
+운영 적재 정책은 5번 절을 따른다.
 
 | 항목 | 기준 |
 | --- | --- |
-| 제외 | `posted_at`이 없거나 `review_required=True` |
-| 공고 중복 | `(source, source_id)`. 이미 있으면 새로 넣지 않고, 직군이 비어 있을 때만 채운다 |
-| 스킬 | 서비스 DB `skill.slug`로 찾는다. 없는 slug가 하나라도 있으면 전체 실패 |
-| 필수 · 우대 | 둘 다 있으면 필수 |
-| 직군 | `predicted_role` 하나를 `job_roles`에 저장, 없으면 `[]` |
-| 검증 | 저장 뒤 DB의 합성 공고 · 기술 관계가 입력과 정확히 같아야 한다 (다르면 되돌림) |
+| 적재 대상 | `posting_import_allowed` 정책을 따른다 |
+| 게시일 | 원본에 없으면 null로 보존한다 |
+| 경력 조건 | 해석할 수 없으면 null로 보존한다 |
+| 품질 검토 | `review_required`를 보존하며 공고 적재 여부와 분리한다 |
+| 스킬 | 검증된 후보만 저장하며 DB에 없는 slug가 있으면 전체 실패 |
+| 공고 중복 | `(source, source_id)` 기준 |
+| 기존 공고 | 직군이 비어 있을 때만 채운다 |
+| 필수 및 우대 | 둘 다 있으면 필수 |
+| 직군 | `predicted_role`을 `job_roles`에 저장하며 없으면 빈 배열 |
+| 검증 | DB의 Wanted 공고 및 스킬 관계가 입력과 정확히 일치해야 한다 |
 
-다시 돌려도 공고 · 기술 관계는 늘지 않는다. 모델이나 스킬 사전이 바뀌어 기술 관계가 달라지면 검증에서 실패하므로, 그때는 따로 정리 방법을 정한다.
+재실행으로 공고와 기술 관계가 중복 생성되지 않는다.
+모델 또는 스킬 사전 변경으로 관계가 달라지면 별도 갱신 정책이 필요하다.
 
-### 원티드 실제 공고로 바꾸기 (12/22)
+### 4. 기존 합성 공고 교체 (격리 DB 전용)
 
-시연에는 원티드에서 수집한 실제 공고를 보여 준다. 내보내기 형식은 같고 `--source wanted`로 넣는다. `--replace-synthetic`을 주면 같은 트랜잭션에서 합성 공고를 지운다 (그 공고의 스크랩 · 매칭 점수도 같이 지워진다).
+Wanted 공고 적재 시 기존 합성 공고를 제거하려면
+`--replace-synthetic` 옵션을 명시한다.
+
+기본 적재에서는 기존 합성 공고를 삭제하지 않는다.
+
+이 옵션을 사용하면 source=synthetic인 공고와 연결된
+스크랩, 매칭 점수, 기술 관계가 연쇄 삭제된다.
+
+삭제 및 Wanted 공고 적재는 동일 트랜잭션에서 처리한다.
+검증 실패 시 모든 변경 사항을 롤백하며,
+적재 대상이 0건이면 합성 공고 삭제를 거부한다.
+
+#### 4-1. 교체 Dry-run
+
+아래 명령어는 전용 격리 DB 환경에서 실행한다.
 
 ```bash
-docker compose exec -T backend python manage.py import_job_postings - --source wanted --replace-synthetic < jobs_export.txt
-docker compose exec -T backend python manage.py import_job_postings - --source wanted --replace-synthetic --save < jobs_export.txt
+python manage.py import_job_postings jobs_export.txt \
+    --source wanted \
+    --isolated \
+    --replace-synthetic \
+    --expect-jobs 160 \
+    --expect-relations 149
+```
+
+실제 PostgreSQL 연결은 다음 조건을 충족해야 한다.
+
+- DB 이름: `wekey_jobs_demo`
+- DB 사용자: `wekey_jobs`
+- PostgreSQL 설정과 실제 연결 정보가 모두 일치해야 한다.
+
+`--save`를 지정하지 않으면 합성 공고 삭제와
+Wanted 공고 적재를 모두 롤백한다.
+
+삭제 예정 공고, 스크랩, 매칭 점수 건수를 확인한다.
+
+- `synthetic_removed`
+- `scraps_removed`
+- `match_scores_removed`
+
+160건 및 149개 기술 관계는 기존 Wanted 검증 결과 기준이다.
+새로운 배치에서는 검증된 Export 결과에 맞춰 기대 건수를 지정한다.
+
+#### 4-2. 격리 DB 저장
+
+Dry-run 결과와 삭제 대상을 확인하고,
+격리 DB에서 교체 작업이 승인된 경우에만 실행한다.
+
+```bash
+python manage.py import_job_postings jobs_export.txt \
+    --source wanted \
+    --isolated \
+    --replace-synthetic \
+    --expect-jobs 160 \
+    --expect-relations 149 \
+    --save
+```
+
+이 명령어를 운영 서비스 DB에 사용하지 않는다.
+
+#### 4-3. Wanted 데이터 적재 정책 (격리 검증 전용)
+
+| 항목 | 정책 |
+| --- | --- |
+| 데이터 출처 | wanted / real / demo |
+| 적재 대상 | posting_import_allowed 기준 |
+| 품질 검토 | review_required와 공고 적재 허용 여부 분리 |
+| 등록일 누락 | NULL 보존 |
+| 경력 조건 미확정 | NULL 보존 |
+| 문자열 길이 | 모델 허용 범위 검증, 임의 축약 금지 |
+| 근무지 | 최대 100자 |
+| 학력 | 최대 200자 |
+| 마감 공고 | 적재 후 조회 조건으로 관리 |
+| 합성 공고 신규 적재 | 허용하지 않음 |
+| 합성 공고 교체 | 명시적 옵션으로만 허용 |
+
+### 5. 운영 서비스 반영
+
+운영 적재는 MR !123의 기존 적재 정책을 유지한다.
+격리 검증과 달리 `--isolated` 옵션을 지정하지 않는다.
+
+Wanted 원본 및 파생 데이터의 이용 권한과 서비스 적재 정책을
+확인하고 승인된 Export만 운영 DB에 반영한다.
+운영 서버에는 Spark가 없으므로 로컬에서 검증한 Export를 전달한다.
+
+#### 5-1. 운영 적재 정책
+
+| 항목 | 운영 정책 |
+| --- | --- |
+| 데이터 출처 | wanted / demo |
+| 적재 대상 | posting_import_allowed이며 posting_review_required가 아닌 공고 |
+| 마감 공고 | 상시 채용이 아니고 마감일이 지났으면 제외 |
+| 등록일 누락 | 적재 시각 사용 |
+| 경력 조건 누락 | 원문에서 추출하고, 추출하지 못하면 경력 무관 |
+| 근무지 | 30자 초과 시 앞의 시 · 구만 사용 |
+| 학력 | 기존 30자 제한 유지 |
+| 기존 공고 | 직군이 비어 있을 때만 채우며 등록일은 유지 |
+| 기술 관계 | DB에 없는 스킬 slug가 있으면 전체 실패 |
+| 합성 공고 교체 | --replace-synthetic을 명시한 경우만 수행 |
+| 검증 실패 | 전체 트랜잭션 롤백 |
+
+경력 조건 추출 예시:
+
+- 경력 3년 이상: 경력 3년 이상
+- 신입-경력 5년: 경력 무관, 0~5년
+- 추출할 수 없는 경우: 경력 무관
+
+#### 5-2. 운영 적재 Dry-run
+
+운영 DB 접속 대상, 백업 상태, Export 체크섬을 먼저 확인한다.
+
+`--replace-synthetic`은 기존 합성 공고와 연결된 스크랩,
+매칭 점수 및 기술 관계를 연쇄 삭제한다.
+
+12/22 시연 배치의 최초 운영 적재 기준은
+입력 160건, 적재 대상 153건, 제외 7건, 기술 관계 145개다.
+
+아래 기대 건수는 해당 배치의 예시이며,
+다른 배치나 실행 시점에는 검증된 기대 건수를 사용한다.
+
+```bash
+docker compose exec -T backend python manage.py import_job_postings - \
+    --source wanted \
+    --replace-synthetic \
+    --expect-jobs 153 \
+    --expect-relations 145 \
+    < jobs_export.txt
+```
+
+다음 결과를 확인한다.
+
+- 적재 대상 공고 수 및 제외 건수
+- 기술 관계 수
+- synthetic_removed
+- scraps_removed
+- match_scores_removed
+- saved=False
+
+Dry-run은 모든 변경을 롤백한다.
+마감일 판정은 실행 시각에 따라 달라질 수 있으므로
+이전 적재 건수와 다르면 원인을 확인한 뒤 진행한다.
+
+#### 5-3. 운영 DB 저장
+
+Dry-run 결과 및 삭제 대상이 확인되고
+운영 반영이 승인된 경우에만 실행한다.
+
+```bash
+docker compose exec -T backend python manage.py import_job_postings - \
+    --source wanted \
+    --replace-synthetic \
+    --expect-jobs 153 \
+    --expect-relations 145 \
+    --save \
+    < jobs_export.txt
+```
+
+기존 Wanted 공고가 있으면 inserted 대신 existing으로 집계될 수 있다.
+재실행 시 기존 공고의 등록일과 기술 관계를 임의로 덮어쓰지 않는다.
+
+기존 데이터와 입력의 공고 또는 기술 관계가 다르면
+검증에 실패하므로 별도 갱신 정책을 마련해야 한다.
+
+#### 5-4. 매칭 점수 재계산
+
+운영 적재가 성공한 후 실행한다.
+
+```bash
 docker compose exec backend python manage.py refresh_all_job_matches --save
 ```
 
-12/22 파일(160건) 기준 `inserted=153 skipped=7 relations_total=145`가 나오면 된다. 저장 없이 돌린 첫 줄의 `synthetic_removed · scraps_removed`로 지워질 합성 공고와 스크랩 수를 먼저 확인한다.
+격리 DB 검증 절차는 운영 적재와 별개다.
+격리 경로에서는 `--isolated`를 사용하며,
+등록일 및 경력 조건의 NULL과 마감 공고를 보존한다.
 
-| 항목 | 원티드 기준 |
-| --- | --- |
-| 대상 | `posting_import_allowed`이고 `posting_review_required`가 아닌 것. 모두 `review_required`(수집 시간대 모름 등)라 이 값은 보지 않는다 |
-| 제외 | 상시 채용이 아니고 마감일이 지난 것 |
-| 등록일 | 파일에 없어 적재한 시각. 다시 돌려도 바뀌지 않는다 |
-| 경력 | `career_type`이 비면 원문(`경력 3년 이상` → 경력 3년~, `신입-경력 5년` → 무관 0~5년), 못 뽑으면 무관 |
-| 문자열 | 근무지가 30자를 넘으면 앞의 시 · 구만, 나머지는 모델 상한에서 줄임표 |
+원본 CSV는 로컬에 보존하며 Git 추적 대상에서 제외한다.
+기존 Git History는 변경하지 않았다.
 
-마이페이지 추천 직군(`method: spark_ml`)은 공고와 별개로 모델 파일이 필요하다. `role_model.json`을 서버에 두고(커밋하지 않는다) `docker-compose.roles.yml`을 같이 써서 읽기 전용으로 마운트한다. 보유 기술이 있는 계정으로 `GET /api/v1/users/me/recommended-roles/`를 불러 `method`가 `spark_ml`인지 확인한다.
+### 6. 추천 직군 모델 확인
+
+마이페이지 추천 직군(`method: spark_ml`)은
+공고 적재와 별개로 모델 메타데이터가 필요하다.
+
+승인된 `role_model.json`을
+`docker-compose.roles.yml`을 통해 읽기 전용으로 마운트한다.
+
+보유 기술이 등록된 계정으로 다음 API를 호출한다.
+
+```text
+GET /api/v1/users/me/recommended-roles/
+```
+
+응답의 `method`가 `spark_ml`인지 확인한다.
+이 API 확인은 모델 연결 검증이며,
+채용공고 운영 DB 적재 승인을 의미하지 않는다.
 
 ## 자주 쓰는 명령
 

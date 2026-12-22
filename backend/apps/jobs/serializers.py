@@ -64,6 +64,7 @@ class JobPostingListSerializer(serializers.ModelSerializer):
     is_closed = serializers.BooleanField(read_only=True)
     match_score = serializers.IntegerField(read_only=True, allow_null=True)
     is_scrapped = serializers.BooleanField(read_only=True)
+    posted_at = serializers.DateTimeField(read_only=True, allow_null=True)
 
     class Meta:
         model = JobPosting
