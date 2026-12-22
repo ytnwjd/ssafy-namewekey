@@ -7,6 +7,7 @@
 
 import logging
 
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Prefetch
 from django.utils import timezone
@@ -29,7 +30,12 @@ UPDATE_FIELDS = [
 
 @transaction.atomic
 def refresh_user_matches(user):
-    """모집 중 공고에 대한 이 사용자의 매칭 점수를 다시 저장한다. 저장한 공고 수를 돌려준다."""
+    """모집 중 공고에 대한 이 사용자의 매칭 점수를 다시 저장한다. 저장한 공고 수를 돌려준다.
+
+    사용자 행을 잠근 뒤 프로필을 읽는다. 마이페이지 저장도 같은 행을 잠그므로,
+    두 요청이 겹쳐도 나중에 끝나는 계산이 항상 마지막 프로필을 읽는다.
+    """
+    get_user_model().objects.select_for_update().filter(pk=user.pk).exists()
     levels = dict(user.user_skills.values_list("skill__slug", "level"))
     desired = set(user.desired_roles.values_list("job_role__slug", flat=True))
     jobs = get_job_postings(user).prefetch_related(
