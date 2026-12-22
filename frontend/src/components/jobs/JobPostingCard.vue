@@ -1,4 +1,5 @@
 <script setup>
+import { computed } from 'vue'
 import { Star, ChevronRight, MapPin } from '@lucide/vue'
 import Button from 'primevue/button'
 import { RouterLink } from 'vue-router'
@@ -6,9 +7,9 @@ import { RouterLink } from 'vue-router'
 import BaseBadge from '@/components/common/BaseBadge.vue'
 import BaseCard from '@/components/common/BaseCard.vue'
 import BaseTag from '@/components/common/BaseTag.vue'
-import { careerLabel, deadlineLabel, hasMatchScore } from '@/utils/jobs'
+import { careerLabel, deadlineLabel, hasMatchScore, normalizeJobInfo } from '@/utils/jobs'
 
-defineProps({
+const props = defineProps({
   tab: { type: String, default: 'all' },
   job: {
     type: Object,
@@ -19,6 +20,18 @@ defineProps({
     default: false,
   },
 })
+
+const metadata = computed(() => {
+  const job = props.job
+
+  return {
+    location: normalizeJobInfo(job.location),
+    career: careerLabel(job.careerType, ''),
+    salary: normalizeJobInfo(job.salaryText),
+  }
+})
+
+const hasMetadata = computed(() => Object.values(metadata.value).some(Boolean))
 
 defineEmits(['toggle-scrap'])
 </script>
@@ -62,17 +75,15 @@ defineEmits(['toggle-scrap'])
       </RouterLink>
     </h2>
 
-    <div class="metadata">
-      <span v-if="job.location" class="location">
+    <div v-if="hasMetadata" class="metadata">
+      <span v-if="metadata.location" class="location">
         <MapPin :size="16" aria-hidden="true" />
-        {{ job.location }}
+        {{ metadata.location }}
       </span>
 
-      <span>{{ careerLabel(job.careerType) }}</span>
+      <span v-if="metadata.career">{{ metadata.career }}</span>
 
-      <span v-if="job.salaryText">
-        {{ job.salaryText }}
-      </span>
+      <span v-if="metadata.salary">{{ metadata.salary }}</span>
     </div>
 
     <div v-if="job.keywords?.length" class="skills">
