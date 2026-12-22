@@ -10,6 +10,7 @@ import {
   loadUpcomingScraps,
   primaryRoleName,
   upcomingDeadlines,
+  wikiEditMessage,
 } from '@/utils/main'
 
 function deferred() {
@@ -185,5 +186,32 @@ describe('loadUpcomingScraps', () => {
 
     expect(await loadUpcomingScraps(fetchPage, { now, maxPages: 3 })).toEqual([])
     expect(calls).toEqual([1, 2, 3])
+  })
+})
+
+describe('wikiEditMessage', () => {
+  const edit = (overrides) => ({
+    document: { id: 1, title: '유수정' },
+    heading: '어록',
+    editor: { id: 2, name: '이유진' },
+    isNew: false,
+    byOwner: false,
+    ...overrides,
+  })
+
+  it('남의 위키 섹션을 추가 · 수정한 소식', () => {
+    expect(wikiEditMessage(edit({ isNew: true }))).toBe(
+      '이유진 님이 유수정 위키에 "어록" 섹션을 추가했어요',
+    )
+    expect(wikiEditMessage(edit())).toBe('이유진 님이 유수정 위키의 "어록" 섹션을 수정했어요')
+  })
+
+  it('주인이 고치면 자기 위키, 탈퇴한 사람이면 탈퇴한 사용자', () => {
+    expect(wikiEditMessage(edit({ byOwner: true, editor: { id: 1, name: '유수정' } }))).toBe(
+      '유수정 님이 자기 위키의 "어록" 섹션을 수정했어요',
+    )
+    expect(wikiEditMessage(edit({ editor: null }))).toBe(
+      '탈퇴한 사용자가 유수정 위키의 "어록" 섹션을 수정했어요',
+    )
   })
 })
