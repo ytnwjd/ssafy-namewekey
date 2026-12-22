@@ -233,6 +233,30 @@ def test_excerpt_keeps_word_spacing_around_emphasis():
     assert make_excerpt("**만료 시간**을 꼭 `TTL`로") == "만료 시간을 꼭 TTL로"
 
 
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        # 본문 속 기호는 Markdown 문법이 아니라서 그대로 둔다
+        ("dp[i] = dp[i-1] + dp[i-2]", "dp[i] = dp[i-1] + dp[i-2]"),
+        ("코테 (필수) 준비 2026-12-21 합격!", "코테 (필수) 준비 2026-12-21 합격!"),
+        ("snake_case 와 __init__ 메서드", "snake_case 와 init 메서드"),
+        ("2*3*4 = 24, a * b", "2*3*4 = 24, a * b"),
+        ("배열 arr[0]은 [미정]", "배열 arr[0]은 [미정]"),
+        # 문법으로 쓰인 것만 지운다
+        ("[백준 1234](https://boj.kr/1234) 풀이", "백준 1234 풀이"),
+        ("![구조도](/media/a.png) 설명", "구조도 설명"),
+        ("# 제목\n## 소제목\n> 인용", "제목 소제목 인용"),
+        ("- 하나\n* 둘\n1. 셋\n- [x] 끝낸 일\n> - 인용 속 목록", "하나 둘 셋 끝낸 일 인용 속 목록"),
+        ("| 이름 | 점수 |\n| --- | :-: |\n| dp[i] | 10 |", "이름 점수 dp[i] 10"),
+        ("위\n\n---\n\n아래", "위 아래"),
+        ("앞\n```python\nprint(dp[0])\n```\n뒤", "앞 뒤"),
+        ("*기울임* 과 _밑줄_ 과 ~~취소~~", "기울임 과 밑줄 과 취소"),
+    ],
+)
+def test_excerpt_removes_only_markdown_syntax(body, expected):
+    assert make_excerpt(body) == expected
+
+
 def test_excerpt_is_cut():
     assert make_excerpt("가" * 200) == "가" * 120 + "…"
 

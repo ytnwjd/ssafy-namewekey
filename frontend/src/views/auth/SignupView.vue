@@ -158,7 +158,7 @@ async function loginAfterSignup() {
     console.error(error)
     toast.add({
       severity: 'info',
-      summary: '가입 신청을 마쳤어요.',
+      summary: '회원가입 신청이 완료되었어요.',
       detail: '로그인하면 승인 상태를 확인할 수 있어요.',
       life: 5000,
     })
@@ -167,6 +167,13 @@ async function loginAfterSignup() {
     return
   }
 
+  // 토스트는 App.vue에 있어서 화면을 옮겨도 남는다.
+  toast.add({
+    severity: 'success',
+    summary: '회원가입 신청이 완료되었어요.',
+    detail: '관리자가 승인하면 서비스를 이용할 수 있어요.',
+    life: 5000,
+  })
   await router.replace({ name: 'pending' })
 }
 

@@ -3,7 +3,7 @@
 import pytest
 
 from consumer import enrich as enrich_module
-from consumer.enrich import DEFAULT_CATEGORY, EnrichResult, enrich, load_rules
+from consumer.enrich import DEFAULT_CATEGORY, EnrichResult, enrich, is_excluded, load_rules
 
 
 @pytest.mark.parametrize(
@@ -81,6 +81,53 @@ def test_unexpected_error_falls_back_to_defaults(monkeypatch):
 def test_project_rules_file_is_valid():
     rules = load_rules()
     names = [c.name for c in rules.categories]
-    assert names == ["규제·소송", "투자·M&A", "실적", "채용", "인사·조직", "신사업·기술"]
+    assert names == ["규제·소송", "투자·M&A", "실적", "채용", "인사·조직", "신사업·기술", "스포츠"]
+    assert rules.exclude == {"스포츠"}
     assert rules.default == "기타"
     assert all(c.keywords for c in rules.categories)
+
+
+# ── 스포츠 (exclude_categories) ─────────────────────────
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "김민규 22득점… 프로농구 한국가스공사, 1위 정관장 꺾고 5연승",
+        "삼성, KT 꺾고 5연패 탈출…선두 정관장과 0.5경기 차",
+        "홍현지, 합계 6언더파 282타로 골프존 차이나 오픈 우승",
+        "2027 프로야구 개막일, 역대 가장 이른 3월 20일",
+    ],
+)
+def test_sports_articles_are_classified_as_excluded_sports(title):
+    category = enrich(title, None, ["KT"]).category
+
+    assert category == "스포츠"
+    assert is_excluded(category)
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "경기도, 용인 반도체 방류수 수질기준 강화",  # 경기 = 지역
+        "건설경기 죽을 판인데…또다른 반도체 잭팟",  # 경기 = 경기(景氣)
+        "던파 신규 시즌 '제국 전쟁' 공개",  # 게임 시즌
+        "금융감독원, 카카오페이 제재 검토",  # 감독 = 금융감독
+    ],
+)
+def test_words_shared_with_other_domains_are_not_sports(title):
+    assert enrich(title, None).category != "스포츠"
+
+
+def test_tie_between_sports_and_other_category_keeps_the_other():
+    """스포츠는 목록 맨 뒤라 동점이면 다른 카테고리가 이긴다 (야구 게임 출시 기사는 버리지 않는다)."""
+    assert enrich("넥슨 야구 게임 출시", None, ["넥슨"]).category == "신사업·기술"
+
+
+def test_only_exclude_categories_are_excluded():
+    assert not is_excluded("채용")
+    assert not is_excluded(DEFAULT_CATEGORY)
+
+
+def test_is_excluded_keeps_article_when_rules_cannot_be_loaded(tmp_path):
+    assert is_excluded("스포츠", tmp_path / "missing.yaml") is False

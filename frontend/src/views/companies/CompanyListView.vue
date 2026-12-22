@@ -11,10 +11,10 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 import { fetchCompanies } from '@/api/companies'
 import BaseBadge from '@/components/common/BaseBadge.vue'
+import CompanyLogo from '@/components/companies/CompanyLogo.vue'
 import CompanyCreateDialog from '@/components/companies/CompanyCreateDialog.vue'
 import {
   companyAliases,
-  companyInitial,
   ORDERING_OPTIONS,
   PAGE_SIZE,
   parseCompanyQuery,
@@ -168,10 +168,7 @@ onBeforeUnmount(() => controller?.abort())
           :aria-label="`${item.name} 기업 위키`"
         >
           <div class="card-top">
-            <div class="logo" aria-hidden="true">
-              <img v-if="item.logoImage" :src="item.logoImage" alt="" />
-              <span v-else>{{ companyInitial(item.name) }}</span>
-            </div>
+            <CompanyLogo class="logo" :name="item.name" :src="item.logoImage" />
             <div class="who">
               <p class="name">{{ item.name }}</p>
               <p v-if="item.industry" class="industry">{{ item.industry }}</p>
@@ -197,6 +194,10 @@ onBeforeUnmount(() => controller?.abort())
               <span>편집 {{ item.wikiEditCount.toLocaleString() }}</span>
             </template>
             <span v-else>아직 편집 기록이 없어요. 아는 내용을 더해 주세요.</span>
+            <template v-if="item.recentNewsCount">
+              <span aria-hidden="true">·</span>
+              <span>최근 7일 기사 {{ item.recentNewsCount.toLocaleString() }}</span>
+            </template>
           </p>
         </RouterLink>
       </li>
@@ -360,12 +361,6 @@ h1 {
   color: var(--color-primary-strong);
   font-size: 18px;
   font-weight: 700;
-}
-
-.logo img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
 }
 
 .who {

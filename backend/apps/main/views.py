@@ -9,6 +9,7 @@ from rest_framework import generics
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.accounts.masking import display_title, is_masked, mask_name
 from apps.accounts.models import User
 from apps.main.models import Notice
 from apps.main.serializers import CommunitySerializer, NoticeSerializer
@@ -70,22 +71,28 @@ def visible_wiki_edits(documents):
     )
 
 
+def editor_name(editor):
+    """고친 사람 이름. 시연 마스킹이면 미동의 사용자를 가린다."""
+    return mask_name(editor.name) if is_masked(editor) else editor.name
+
+
 def recent_wiki_edits(user, documents):
     """우리 반 최근 위키 편집 (visible_wiki_edits 기준)."""
     revisions = (
         visible_wiki_edits(documents)
-        .select_related("document", "editor")
+        # 시연 마스킹 때 개인 위키 제목(주인 이름)을 가리려고 주인도 같이 읽는다
+        .select_related("document__owner", "editor")
         .order_by("-created_at", "-id")[:RECENT_WIKI_EDIT_LIMIT]
     )
     return [
         {
             "id": revision.pk,
-            "document": {"id": revision.document_id, "title": revision.document.title},
+            "document": {"id": revision.document_id, "title": display_title(revision.document)},
             "section_id": revision.section_id,
             "heading": revision.heading,
             "summary": revision.summary,
             "editor": (
-                {"id": revision.editor_id, "name": revision.editor.name}
+                {"id": revision.editor_id, "name": editor_name(revision.editor)}
                 if revision.editor_id
                 else None
             ),

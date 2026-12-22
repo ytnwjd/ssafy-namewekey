@@ -6,6 +6,7 @@
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from apps.accounts.masking import MaskedUserMixin, display_name, display_title
 from apps.accounts.models import User
 from apps.accounts.serializers import ClassBriefSerializer
 from apps.common.permissions import MAX_BIGINT
@@ -31,8 +32,11 @@ class WikiSkillSerializer(serializers.Serializer):
     level = serializers.IntegerField()
 
 
-class WikiOwnerSerializer(serializers.ModelSerializer):
-    """프로필 헤더. 희망 직군은 우선순위순, 기술은 경험 없음(0)을 빼고 숙련도 높은 순."""
+class WikiOwnerSerializer(MaskedUserMixin, serializers.ModelSerializer):
+    """프로필 헤더. 희망 직군은 우선순위순, 기술은 경험 없음(0)을 빼고 숙련도 높은 순.
+
+    시연 마스킹이면 미동의 사용자의 이름 · 사진 · GitHub 주소를 가린다.
+    """
 
     profile_image = ProfileImageField()
     desired_roles = serializers.SerializerMethodField()
@@ -74,8 +78,8 @@ class WikiCompanySerializer(serializers.ModelSerializer):
         fields = ["id", "name"]
 
 
-class WikiEditorSerializer(serializers.ModelSerializer):
-    """고친 사람."""
+class WikiEditorSerializer(MaskedUserMixin, serializers.ModelSerializer):
+    """고친 사람. 시연 마스킹이면 미동의 사용자 이름을 가린다."""
 
     class Meta:
         model = User
@@ -165,6 +169,12 @@ class WikiDocumentSerializer(serializers.ModelSerializer):
             "can_manage_sections",
             "sections",
         ]
+
+    def to_representation(self, document):
+        """개인 위키 제목은 주인 이름이라 시연 마스킹 때 같이 가린다."""
+        data = super().to_representation(document)
+        data["title"] = display_title(document)
+        return data
 
     @extend_schema_field(WikiOwnerSerializer(allow_null=True))
     def get_owner(self, document):
@@ -256,13 +266,20 @@ class WikiMemberSerializer(serializers.ModelSerializer):
         fields["class"] = ClassBriefSerializer(source="classroom", read_only=True, allow_null=True)
         return fields
 
+    def to_representation(self, document):
+        """개인 위키 제목은 주인 이름이라 시연 마스킹 때 같이 가린다."""
+        data = super().to_representation(document)
+        data["title"] = display_title(document)
+        return data
+
     @extend_schema_field(WikiMemberEditorSerializer)
     def get_last_edit(self, document):
         """마지막 편집 시각은 문서 수정 시각 (내용을 고칠 때만 바뀐다)."""
         # 고친 사람이 탈퇴해 editor_id가 비었으면 editor는 null (화면에서 "탈퇴한 사용자")
         editor = None
         if document.last_editor_id is not None:
-            editor = {"id": document.last_editor_id, "name": document.last_editor_name}
+            name = display_name(document.last_editor_name, document.last_editor_consented)
+            editor = {"id": document.last_editor_id, "name": name}
         return WikiMemberEditorSerializer({"editor": editor, "edited_at": document.updated_at}).data
 
 

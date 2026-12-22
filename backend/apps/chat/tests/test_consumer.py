@@ -61,11 +61,14 @@ def token(user):
     return str(AccessToken.for_user(user))
 
 
-async def connect(room_id, access=None):
+async def connect(room_id, access=None, *, ready=True):
+    """연결한다. ready면 받아 줬다는 chat.ready까지 받고, 아니면 거절(close)을 기다리게 둔다."""
     query = f"?token={access}" if access else ""
     communicator = WebsocketCommunicator(application, f"/ws/chat/{room_id}/{query}")
     connected, _ = await communicator.connect()
     assert connected
+    if ready:
+        assert await communicator.receive_json_from() == {"type": "chat.ready"}
     return communicator
 
 
@@ -80,7 +83,7 @@ def run(scenario):
 @pytest.mark.parametrize("access", [None, "not-a-token"])
 def test_without_valid_token_is_closed_4401(room, access):
     async def scenario():
-        communicator = await connect(room.pk, access)
+        communicator = await connect(room.pk, access, ready=False)
         closed = await communicator.receive_output()
         await communicator.disconnect()
         return closed
@@ -92,7 +95,7 @@ def test_inactive_user_is_closed_4401(classroom, room):
     user = make_user("정지", classroom, is_active=False)
 
     async def scenario():
-        communicator = await connect(room.pk, token(user))
+        communicator = await connect(room.pk, token(user), ready=False)
         closed = await communicator.receive_output()
         await communicator.disconnect()
         return closed
@@ -113,12 +116,23 @@ def test_forbidden_connections_are_closed_4403(classroom, room, case):
         user, room_id = make_user("나", classroom), 999999
 
     async def scenario():
-        communicator = await connect(room_id, token(user))
+        communicator = await connect(room_id, token(user), ready=False)
         closed = await communicator.receive_output()
         await communicator.disconnect()
         return closed
 
     assert run(scenario)["code"] == 4403
+
+
+def test_rejected_connection_gets_no_ready(room):
+    async def scenario():
+        communicator = await connect(room.pk, "not-a-token", ready=False)
+        first = await communicator.receive_output()
+        await communicator.disconnect()
+        return first
+
+    # 거절된 연결은 chat.ready 없이 바로 닫힌다
+    assert run(scenario)["type"] == "websocket.close"
 
 
 # 송수신

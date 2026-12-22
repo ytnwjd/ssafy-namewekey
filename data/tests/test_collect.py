@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 import requests
 
-from collector.collect import collect
+from collector.collect import collect, load_target_companies
 from common.config import Settings
 from common.sources import RssFeed
 
@@ -192,6 +192,18 @@ def test_rss_keeps_only_articles_mentioning_companies(rss_env):
     assert stats.errors == []
 
 
+def test_sports_articles_are_dropped_as_irrelevant(rss_env):
+    rss_env.return_value = [
+        _rss_entry("네이버 신규 서비스", "https://example.com/1"),
+        _rss_entry("네이버 후원 프로농구 경기, 삼성 5연승", "https://example.com/2"),  # 스포츠
+    ]
+
+    articles, stats = collect("rss_test")
+
+    assert [a.url for a in articles] == ["https://example.com/1"]
+    assert (stats.fetched, stats.valid, stats.skipped) == (2, 1, 0)
+
+
 def test_rss_fetch_failure_is_recorded(rss_env):
     rss_env.side_effect = requests.ConnectionError("down")
 
@@ -218,3 +230,65 @@ def test_rss_source_does_not_call_naver(rss_env):
     with patch("collector.collect.naver_news.fetch") as naver_fetch:
         collect("rss_test")
     naver_fetch.assert_not_called()
+
+
+# ── 관심 기업 목록 (COMPANY_SOURCE) ─────────────────────
+
+YAML_COMPANIES = [{"name": "네이버", "aliases": []}]
+DB_COMPANIES = [{"name": "네이버", "aliases": []}, {"name": "우리가추가한회사", "aliases": []}]
+
+
+@pytest.mark.parametrize("value", [None, "", "yaml"])
+def test_target_companies_default_to_yaml(monkeypatch, value):
+    if value is None:
+        monkeypatch.delenv("COMPANY_SOURCE", raising=False)
+    else:
+        monkeypatch.setenv("COMPANY_SOURCE", value)
+
+    with (
+        patch("collector.collect.load_companies", return_value=YAML_COMPANIES),
+        patch("collector.collect.load_companies_from_db") as from_db,
+    ):
+        assert load_target_companies() == YAML_COMPANIES
+    from_db.assert_not_called()
+
+
+def test_target_companies_from_news_db_include_user_added(monkeypatch):
+    monkeypatch.setenv("COMPANY_SOURCE", "db")
+
+    with patch("collector.collect.load_companies_from_db", return_value=DB_COMPANIES):
+        assert load_target_companies() == DB_COMPANIES
+
+
+@pytest.mark.parametrize("db_result", [RuntimeError("db down"), []])
+def test_target_companies_fall_back_to_yaml_when_db_fails_or_is_empty(monkeypatch, db_result):
+    monkeypatch.setenv("COMPANY_SOURCE", "db")
+    side_effect = db_result if isinstance(db_result, Exception) else None
+
+    with (
+        patch(
+            "collector.collect.load_companies_from_db",
+            side_effect=side_effect,
+            return_value=db_result,
+        ),
+        patch("collector.collect.load_companies", return_value=YAML_COMPANIES),
+    ):
+        assert load_target_companies() == YAML_COMPANIES
+
+
+def test_naver_searches_user_added_company_from_news_db(monkeypatch):
+    monkeypatch.setenv("COMPANY_SOURCE", "db")
+    queries = []
+
+    def fetch(client_id, client_secret, query, display=20):
+        queries.append(query)
+        return []
+
+    with (
+        patch("collector.collect.load_settings", return_value=FAKE_SETTINGS),
+        patch("collector.collect.load_companies_from_db", return_value=DB_COMPANIES),
+        patch("collector.collect.naver_news.fetch", side_effect=fetch),
+    ):
+        collect("naver_news")
+
+    assert queries == ["네이버", "우리가추가한회사"]

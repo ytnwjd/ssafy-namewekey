@@ -14,6 +14,8 @@ class LlmUsageLog(models.Model):
         """어느 기능에서 불렀는지."""
 
         COVER_LETTER = "cover_letter", "AI 자소서"
+        POST_DRAFT = "post_draft", "자료 공유 AI 초안"
+        POST_TAGS = "post_tags", "자료 공유 태그 추천"
 
     class Status(models.TextChoices):
         """호출 결과. pending은 한도를 먼저 잡아 두고 응답을 기다리는 중."""

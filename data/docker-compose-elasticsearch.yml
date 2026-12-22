@@ -15,6 +15,9 @@ services:
       node.name: wekey-es-01
       discovery.type: single-node
       xpack.security.enabled: "false"
+      # 통합 검색 인덱스(backend)는 매핑(nori)을 만들어 쓰므로 저절로 생기지 않게 막는다.
+      # 그 밖의 인덱스(Kibana, 데이터 파이프라인)는 지금처럼 자동 생성된다
+      action.auto_create_index: "-wekey-wiki*,-wekey-posts*,-wekey-jobs*,+*"
       ES_JAVA_OPTS: "-Xms512m -Xmx512m"
 
     volumes:

@@ -31,6 +31,17 @@ take_lock() {
 
 # compose가 .env를 해석한 최종 설정(JSON)을 읽어 둔다. git pull 뒤에는 다시 부른다
 load_config() {
+  # One opt-in for deploy and restore; re-evaluate after git pull.
+  export COMPOSE_FILE="docker-compose.yml:docker-compose.prod.yml"
+  if [[ "${WEKEY_ENABLE_ROLE_MODEL:-0}" == "1" ]]; then
+    [[ -f "$ROOT/docker-compose.roles.yml" ]] || fail "docker-compose.roles.yml이 없습니다."
+    export WEKEY_ROLE_MODEL_PATH="${WEKEY_ROLE_MODEL_PATH:-$ROOT/backend/role_model.json}"
+    [[ -f "$WEKEY_ROLE_MODEL_PATH" && -r "$WEKEY_ROLE_MODEL_PATH" && -s "$WEKEY_ROLE_MODEL_PATH" ]] \
+      || fail "직군 추천 모델 파일을 읽을 수 없습니다."
+    export COMPOSE_FILE="$COMPOSE_FILE:docker-compose.roles.yml"
+  elif [[ "${WEKEY_ENABLE_ROLE_MODEL:-0}" != "0" ]]; then
+    fail "WEKEY_ENABLE_ROLE_MODEL은 0 또는 1이어야 합니다."
+  fi
   compose_json="$(compose config --format json)" || fail "compose 설정 오류 (docker compose config 실패)"
 }
 
@@ -133,7 +144,10 @@ connection.cursor().execute("SELECT 1")
 PY
 )"
   compose exec -T backend python manage.py shell -c "$code" \
-    && compose exec -T backend python manage.py migrate --check >/dev/null
+    && compose exec -T backend python manage.py migrate --check >/dev/null || return 1
+  if [[ "${WEKEY_ENABLE_ROLE_MODEL:-0}" == "1" ]]; then
+    compose exec -T backend python -c 'import json, os; from pathlib import Path; from apps.profiles.role_ranking import rank_roles; model=json.loads(Path(os.environ["JOB_ROLE_MODEL_FILE"]).read_text(encoding="utf8")); assert rank_roles(model, model["vocabulary"])'
+  fi
 }
 
 # Redis 채널 레이어로 메시지를 보내고 다시 받아 본다 (채팅 실시간 전달이 쓰는 길)

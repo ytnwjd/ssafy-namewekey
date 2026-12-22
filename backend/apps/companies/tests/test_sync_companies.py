@@ -137,6 +137,9 @@ def test_dry_run_writes_nothing(companies_file):
         ([{"name": "토스", "industry": "가" * 31}], "industry"),
         ([{"name": "토스", "homepage_url": "toss.im"}], "homepage_url"),
         ([{"name": "토스", "homepage_url": "ftp://toss.im"}], "homepage_url"),
+        ([{"name": "토스", "logo_image": "https://toss.im/logo.png"}], "logo_image"),
+        ([{"name": "토스", "logo_image": "/company-logos/../secret.png"}], "logo_image"),
+        ([{"name": "토스", "logo_image": "/company-logos/toss.gif"}], "logo_image"),
     ],
 )
 def test_invalid_file_changes_nothing(companies_file, companies, message):
@@ -273,3 +276,34 @@ def test_real_wiki_file_covers_every_seed_company():
     assert all({"overview", "business"} <= set(bodies) for bodies in wiki.values())
     assert all("interview" not in bodies for bodies in wiki.values())
     assert all(entry["industry"] for entry in entries)
+
+
+def test_fills_logo_only_when_empty(companies_file):
+    Company.objects.create(name="토스", logo_image="/company-logos/custom.png", is_featured=True)
+    path = companies_file(
+        {"name": "토스", "logo_image": "/company-logos/toss.png"},
+        {"name": "네이버", "logo_image": "/company-logos/naver.png"},
+        {"name": "카카오페이"},
+    )
+
+    sync(path)
+
+    logos = dict(Company.objects.values_list("name", "logo_image"))
+    # 이미 있던 로고는 그대로, 새 기업은 yaml 값, 로고가 없으면 빈 값 (화면에서 첫 글자)
+    assert logos == {
+        "토스": "/company-logos/custom.png",
+        "네이버": "/company-logos/naver.png",
+        "카카오페이": "",
+    }
+
+
+def test_real_seed_logos_exist():
+    """시드 yaml의 로고 주소마다 FE 정적 파일이 있어야 한다 (오타로 깨진 이미지 막기)."""
+    public = default_path().parent.parent.parent / "frontend" / "public"
+    logos = [c["logo_image"] for c in load_companies(default_path()) if c["logo_image"]]
+
+    if not public.is_dir():
+        pytest.skip("frontend 폴더가 없는 환경 (backend 컨테이너)")
+
+    assert logos
+    assert [logo for logo in logos if not (public / logo.lstrip("/")).is_file()] == []

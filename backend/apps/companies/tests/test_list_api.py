@@ -92,6 +92,7 @@ def test_row_fields_and_wiki_summary(client):
         "is_featured": True,
         "wiki_edit_count": 3,
         "last_edited_at": rows[0]["last_edited_at"],
+        "recent_news_count": 0,
     }
     assert rows[0]["last_edited_at"] is not None
     # 위키가 없으면 편집 0 · 시각 null

@@ -174,6 +174,113 @@ export function generateFailureMessage(error) {
   return error?.message || '초안을 만들지 못했어요. 잠시 후 다시 시도해 주세요.'
 }
 
+export const MAX_DRAFT_TITLE_CHARS = 100
+export const MAX_TITLE_CHARS = 30
+export const MAX_ANSWER_CHARS = 5000
+
+/**
+ * 저장한 초안을 다시 열 때 입력 칸을 채운다.
+ * 지금은 고를 수 없는 재료(지운 섹션 · 스크랩 취소한 공고 등)는 빼고 채운다.
+ */
+export function formFromDraft(draft, materials) {
+  const saved = draft.materials ?? {}
+  const keep = (ids, items, key) => {
+    const known = new Set(items.map((item) => item[key]))
+    return (ids ?? []).filter((id) => known.has(id))
+  }
+  const postingId = draft.jobPosting?.id ?? null
+  const hasPosting = materials.jobPostings.some((posting) => posting.id === postingId)
+
+  return {
+    questions: draft.questions.map((item) => ({
+      question: item.question,
+      charLimit: item.charLimit ? String(item.charLimit) : '',
+    })),
+    jobPostingId: hasPosting ? postingId : null,
+    job: { title: saved.jobTitle ?? '', description: saved.jobDescription ?? '' },
+    selection: {
+      wikiSectionIds: keep(saved.wikiSectionIds, materials.wikiSections, 'id'),
+      skillSlugs: keep(saved.skillSlugs, materials.skills, 'slug'),
+      companyWikiSectionIds: keep(saved.companyWikiSectionIds, materials.companyWikiSections, 'id'),
+      postingSkills: saved.postingSkills ?? true,
+    },
+  }
+}
+
+/** 초안 고치기 칸의 처음 값. { title, questions: { [id]: { title, answer } } } */
+export function editsFromDraft(draft) {
+  return {
+    title: draft.title,
+    questions: Object.fromEntries(
+      draft.questions.map((item) => [item.id, { title: item.title, answer: item.answer }]),
+    ),
+  }
+}
+
+/** 고친 것만 담은 저장 요청 본문. 바뀐 것이 없으면 null. */
+export function buildSavePayload(draft, edits) {
+  const body = {}
+  const title = edits.title.trim()
+
+  if (title !== draft.title.trim()) {
+    body.title = title
+  }
+
+  const questions = draft.questions
+    .map((item) => {
+      const edit = edits.questions[item.id]
+      const change = { id: item.id }
+
+      // 저장된 값의 앞뒤 공백 차이는 고친 것으로 보지 않는다
+      if (edit.title.trim() !== item.title.trim()) {
+        change.title = edit.title.trim()
+      }
+
+      if (edit.answer.trim() !== item.answer.trim()) {
+        change.answer = edit.answer.trim()
+      }
+
+      return change
+    })
+    .filter((change) => Object.keys(change).length > 1)
+
+  if (questions.length) {
+    body.questions = questions
+  }
+
+  return Object.keys(body).length ? body : null
+}
+
+/** 저장 전 입력 확인. 에러 문구 또는 빈 문자열. */
+export function saveError(edits) {
+  const title = edits.title.trim()
+
+  if (!title) {
+    return '초안 제목을 입력해 주세요.'
+  }
+
+  if (title.length > MAX_DRAFT_TITLE_CHARS) {
+    return `초안 제목은 ${MAX_DRAFT_TITLE_CHARS}자까지 쓸 수 있어요.`
+  }
+
+  for (const edit of Object.values(edits.questions)) {
+    if (edit.title.trim().length > MAX_TITLE_CHARS) {
+      return `소제목은 ${MAX_TITLE_CHARS}자까지 쓸 수 있어요.`
+    }
+
+    if (edit.answer.trim().length > MAX_ANSWER_CHARS) {
+      return `답변은 ${MAX_ANSWER_CHARS.toLocaleString()}자까지 저장할 수 있어요.`
+    }
+  }
+
+  return ''
+}
+
+/** 고치는 중인 글의 글자 수 (서버 charCount와 같은 기준: "[소제목]" 줄 포함). */
+export function editedCharCount(edit) {
+  return fullAnswerText({ title: edit.title.trim(), answer: edit.answer.trim() }).length
+}
+
 /**
  * 가장 최근에 시작한 요청 하나만 화면에 반영하게 한다.
  * start()는 이전 요청을 취소하고 새 signal을 준다. 다른 기업으로 옮기면 cancel()을 부른다.

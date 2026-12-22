@@ -1,12 +1,14 @@
-<!-- 기업 분석 문서. 기업 헤더 아래에 기업 위키(목차 · 섹션 · 편집 · 편집 이력)를 그대로 보여 준다. -->
+<!-- 기업 분석 문서. 기업 헤더 · AI 자소서 · 최근 뉴스 아래에 기업 위키(목차 · 섹션 · 편집 · 편집 이력)를 보여 준다. -->
 <script setup>
-import { ArrowLeft, Sparkles } from '@lucide/vue'
+import { ArrowLeft, FileText, Sparkles } from '@lucide/vue'
 import Button from 'primevue/button'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 
 import { fetchCompany } from '@/api/companies'
+import { fetchCoverLetterDrafts } from '@/api/coverLetters'
 import CompanyHeader from '@/components/companies/CompanyHeader.vue'
+import CompanyNewsCard from '@/components/companies/CompanyNewsCard.vue'
 import { showPageError } from '@/utils/pageError'
 import WikiDocumentView from '@/views/wiki/WikiDocumentView.vue'
 
@@ -15,6 +17,8 @@ const route = useRoute()
 const company = ref(null)
 const isLoading = ref(false)
 const error = ref(null)
+// 이 기업으로 저장한 내 자소서 초안 (최근 수정순). "이어 쓰기"는 가장 최근 초안을 연다
+const drafts = ref([])
 let controller = null
 
 async function load(id) {
@@ -28,6 +32,7 @@ async function load(id) {
   try {
     const data = await fetchCompany(id, { signal })
     company.value = data
+    loadDrafts(data.id, signal)
   } catch (failure) {
     if (signal.aborted) {
       return
@@ -47,11 +52,21 @@ async function load(id) {
   }
 }
 
+async function loadDrafts(id, signal) {
+  try {
+    drafts.value = (await fetchCoverLetterDrafts({ companyId: id }, { signal })).items
+  } catch {
+    // 초안 목록이 없어도 기업 위키는 볼 수 있게 조용히 넘어간다
+    drafts.value = []
+  }
+}
+
 watch(
   () => route.params.id,
   (id) => {
     // 다른 기업으로 옮기면 이전 기업의 위키가 잠깐 보이지 않게 비운다
     company.value = null
+    drafts.value = []
 
     if (id) {
       load(id)
@@ -89,15 +104,33 @@ onBeforeUnmount(() => controller?.abort())
               이 기업 위키와 내 위키를 바탕으로 자소서 문항별 초안을 써 줘요.
             </p>
           </div>
-          <Button
-            as="router-link"
-            :to="{ name: 'company-cover-letter', params: { id: company.id } }"
-            size="small"
-          >
-            <Sparkles :size="14" aria-hidden="true" />
-            자소서 쓰기
-          </Button>
+          <div class="cover-letter-actions">
+            <Button
+              v-if="drafts.length"
+              as="router-link"
+              :to="{
+                name: 'company-cover-letter',
+                params: { id: company.id },
+                query: { draft: drafts[0].id },
+              }"
+              size="small"
+              severity="secondary"
+              outlined
+            >
+              <FileText :size="14" aria-hidden="true" />
+              이어 쓰기 ({{ drafts.length }})
+            </Button>
+            <Button
+              as="router-link"
+              :to="{ name: 'company-cover-letter', params: { id: company.id } }"
+              size="small"
+            >
+              <Sparkles :size="14" aria-hidden="true" />
+              자소서 쓰기
+            </Button>
+          </div>
         </section>
+        <CompanyNewsCard :company-id="company.id" />
       </template>
     </WikiDocumentView>
   </div>
@@ -145,6 +178,12 @@ onBeforeUnmount(() => controller?.abort())
   margin: 4px 0 0;
   color: var(--color-text-sub);
   font-size: 13px;
+}
+
+.cover-letter-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .cover-letter :deep(.p-button) {

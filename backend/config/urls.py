@@ -7,6 +7,7 @@ from drf_spectacular.views import SpectacularJSONAPIView, SpectacularSwaggerView
 from apps.common.exceptions import api_not_found
 
 urlpatterns = [
+    path("api/v1/trends/", include("apps.trends.urls")),
     # /admin은 FE 관리자 화면이 쓸 수 있어 겹치지 않게 둔다
     path("django-admin/", admin.site.urls),
     path("api/schema/", SpectacularJSONAPIView.as_view(), name="schema"),
@@ -22,6 +23,7 @@ urlpatterns = [
     path("api/v1/", include("apps.jobs.urls")),
     path("api/v1/", include("apps.companies.urls")),
     path("api/v1/", include("apps.cover_letters.urls")),
+    path("api/v1/", include("apps.search.urls")),
     # 항상 마지막에 둔다. 등록되지 않은 API도 공통 에러 형식으로 응답한다
     re_path(r"^api/(?:.*/)?$", api_not_found),
 ]

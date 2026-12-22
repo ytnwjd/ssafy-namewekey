@@ -1,0 +1,10 @@
+# news-collector 이미지용 (컨텍스트 data/). 필요한 파일만 보낸다 (.env · output · 테스트는 빠진다)
+*
+!main.py
+!common/
+!collector/
+!storage/
+!config/
+!consumer/__init__.py
+!consumer/enrich.py
+**/__pycache__/

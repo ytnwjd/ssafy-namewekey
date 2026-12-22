@@ -3,14 +3,15 @@
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from apps.accounts.masking import MaskedUserMixin, is_masked, mask_name
 from apps.accounts.models import User
 from apps.chat.models import ChatMessage, ChatRoom
 from apps.common.permissions import MAX_BIGINT
 from apps.profiles.images import ProfileImageField
 
 
-class ChatSenderSerializer(serializers.ModelSerializer):
-    """보낸 사람. 탈퇴했거나 system 메시지면 null."""
+class ChatSenderSerializer(MaskedUserMixin, serializers.ModelSerializer):
+    """보낸 사람. 탈퇴했거나 system 메시지면 null. 시연 마스킹이면 미동의 사용자를 가린다."""
 
     profile_image = ProfileImageField()
 
@@ -75,7 +76,10 @@ class ChatLastMessageSerializer(serializers.ModelSerializer):
     @extend_schema_field(serializers.CharField(allow_null=True))
     def get_sender_name(self, message):
         """보낸 사람 이름. 탈퇴했거나 system 메시지면 null."""
-        return message.sender.name if message.sender_id else None
+        if not message.sender_id:
+            return None
+        sender = message.sender
+        return mask_name(sender.name) if is_masked(sender) else sender.name
 
 
 class ChatRoomSerializer(serializers.ModelSerializer):
