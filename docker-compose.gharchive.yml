@@ -6,4 +6,4 @@ services:
         target: /opt/gh-output
         read_only: true
         bind:
-          create_host_path: false
+          create_host_path: true

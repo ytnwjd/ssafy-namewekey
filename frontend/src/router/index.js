@@ -80,13 +80,15 @@ const router = createRouter({
       meta: { title: '자료 고치기' },
     },
 
-    // 아직 준비 중인 메뉴 (화면을 만들면 위로 옮긴다)
+    // 기술 트렌드
     {
       path: '/trends',
       name: 'trends',
       component: () => import('@/views/trends/TrendsView.vue'),
       meta: { title: '트렌드' },
     },
+
+    // 아직 준비 중인 메뉴 (화면을 만들면 위로 옮긴다)
     {
       path: '/jobs',
       name: 'jobs',

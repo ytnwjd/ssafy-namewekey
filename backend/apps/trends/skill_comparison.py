@@ -12,10 +12,10 @@ from rest_framework.response import Response
 
 from apps.accounts.models import User
 from apps.jobs.models import JobPosting, JobPostingSkill
-from apps.main.github_activity import load_snapshot
 from apps.profiles.models import Skill, UserSkill
 
-from .views import cutoff
+from .github_activity import load_snapshot
+from .views import bluesky_table_exists, cutoff
 
 
 class SourceSerializer(serializers.Serializer):
@@ -98,8 +98,7 @@ def classroom_counts(user, now):
 
 def observation_status(cursor, end):
     # This table is maintained by the optional data stack, not Django migrations.
-    cursor.execute("SELECT to_regclass('bluesky_skill_mention')")
-    if cursor.fetchone()[0] is None:
+    if not bluesky_table_exists(cursor):
         return {"status": "unavailable", "latest_bucket": None, "as_of": end}
     cursor.execute(
         """

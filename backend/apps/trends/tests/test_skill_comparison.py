@@ -1,5 +1,5 @@
 import json
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from django.db import connection
@@ -16,7 +16,8 @@ URL = "/api/v1/trends/skills/comparison/"
 
 @pytest.fixture
 def sample(tmp_path, monkeypatch):
-    now = timezone.now()
+    now = datetime(2026, 12, 21, 4, 0, 59, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
     room = Classroom.objects.create(name="trend-test", cohort=99, region="대전", class_number=97)
     other = Classroom.objects.create(name="trend-other", cohort=99, region="대전", class_number=98)
 
@@ -141,6 +142,10 @@ def test_skill_comparison(sample):
 def test_no_class_and_missing_snapshot(sample, monkeypatch):
     client, user = sample
     user.classroom = None
+    user.save(update_fields=["classroom"])
+    user.refresh_from_db()
+    assert user.classroom_id is None
+    client.force_authenticate(user=user)
     monkeypatch.setenv("GH_SNAPSHOT", "/nonexistent/trends-snapshot.json")
     data = client.get(URL).json()["data"]
     assert data["classroom"]["status"] == "unavailable"

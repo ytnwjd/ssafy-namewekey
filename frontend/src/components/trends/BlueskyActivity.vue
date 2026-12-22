@@ -9,8 +9,7 @@ import {
   PointElement,
   Tooltip,
 } from 'chart.js'
-import client from '@/api/client'
-import { fetchBlueskyRising } from '@/api/trends'
+import { fetchBlueskyMentions, fetchBlueskyRising } from '@/api/trends'
 import { risingEmptyText } from '@/utils/skillComparison'
 import BaseCard from '@/components/common/BaseCard.vue'
 import WidgetState from '@/components/main/WidgetState.vue'
@@ -49,11 +48,7 @@ const {
 } = useWidgetData(
   async (signal) => {
     const requestedPeriod = period.value
-    const result = await client.get('/trends/bluesky/mentions/', {
-      signal,
-      timeout: 15_000,
-      params: { period: requestedPeriod },
-    })
+    const result = await fetchBlueskyMentions(requestedPeriod, signal)
     return { ...result, requestedPeriod }
   },
   { immediate: false },
@@ -62,6 +57,12 @@ const {
 const current = computed(() =>
   mentions.value?.requestedPeriod === period.value ? mentions.value : null,
 )
+const seriesEmptyText = computed(() =>
+  current.value?.status === 'unavailable'
+    ? 'Bluesky 집계 저장소가 아직 연결되지 않았어요.'
+    : '선택한 기간의 언급량 집계가 아직 없어요.',
+)
+
 const skills = computed(() => rankMentionSkills(current.value, period.value))
 const selectedIds = computed(() => selectMentionSkills(skills.value, manualIds.value))
 const availableIds = computed(() => new Set(skills.value.map((skill) => skill.id)))
@@ -236,7 +237,7 @@ const width = (value) => `${(value / maximum.value) * 100}%`
           :is-loading="seriesLoading"
           :error="seriesError"
           :is-empty="!skills.length"
-          empty-text="선택한 기간의 언급량 집계가 아직 없어요."
+          :empty-text="seriesEmptyText"
           @retry="reloadSeries"
         >
           <div class="compare-controls">

@@ -451,3 +451,19 @@ bash scripts/restore-db.sh --list
   - 서버 IP로 직접 붙으면 Cloudflare를 거치지 않아 WAF와 이 헤더 차단을 우회할 수 있다. 처음에는 열려 있어서
     (API 200, 위조한 `CF-Connecting-IP`도 통과) 같은 날 GCP 방화벽 80 · 443을 Cloudflare 대역으로만 제한했고,
     이후 서버 IP 직접 접속은 시간 초과, 도메인 접속은 정상인 것을 확인했다.
+
+## GitHub 트렌드 스냅샷
+
+기존 운영 Compose 설정에 GitHub 집계 결과의 읽기 전용
+마운트가 포함되어 있다. 별도의 GH Archive Compose 파일을
+운영 배포 명령에 추가할 필요는 없다.
+
+- 호스트 경로: `data/.gh-output/latest.json`
+- backend 경로: `/opt/gh-output/latest.json`
+- 스냅샷이 없어도 서비스는 정상 기동한다.
+- 최초 배포 후 디렉터리 소유권과 읽기/쓰기 권한을 확인한다.
+- 완료된 스냅샷은 임시 파일로 전달하고 검증 후 원자적으로 교체한다.
+- 이후 스냅샷 갱신에는 컨테이너 재시작이 필요하지 않다.
+
+수집, 집계 및 상세 갱신 정책은
+[GH Archive 운영 문서](../data/GHARCHIVE.md)를 참고한다.
