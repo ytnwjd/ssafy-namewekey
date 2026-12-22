@@ -5,20 +5,13 @@
 import { History, Plus } from '@lucide/vue'
 import Button from 'primevue/button'
 import { useToast } from 'primevue/usetoast'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import {
-  onBeforeRouteLeave,
-  onBeforeRouteUpdate,
-  RouterLink,
-  useRoute,
-  useRouter,
-} from 'vue-router'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 import { deleteWikiSection, fetchWikiDocument, reorderWikiSections } from '@/api/wiki'
 import WikiProfileHeader from '@/components/wiki/WikiProfileHeader.vue'
 import WikiSectionBlock from '@/components/wiki/WikiSectionBlock.vue'
 import WikiSubsectionForm from '@/components/wiki/WikiSubsectionForm.vue'
-import { useAuthStore } from '@/stores/auth'
 import { showPageError } from '@/utils/pageError'
 import {
   appendChild,
@@ -26,14 +19,13 @@ import {
   canAddSubsection,
   canManageSubsection,
   handOffWiki,
-  isOtherDocument,
   moveId,
   removeChild,
-  replaceSection,
   sectionAnchor,
   setChildren,
   takeHandedOffWiki,
 } from '@/utils/wiki'
+import { sectionEditLocation } from '@/utils/wikiEdit'
 
 const props = defineProps({
   /** 기업 상세 화면이 넘기는 문서 id. 없으면 주소의 id */
@@ -42,16 +34,11 @@ const props = defineProps({
 
 const route = useRoute()
 const router = useRouter()
-const auth = useAuthStore()
 const toast = useToast()
 
 const wiki = ref(null)
 const isLoading = ref(false)
 const error = ref(null)
-// 한 번에 한 섹션만 편집한다
-const editingId = ref(null)
-// 열린 편집기에 저장하지 않은 내용이 있는지 (없으면 다른 섹션으로 옮길 때 묻지 않는다)
-const isEditorDirty = ref(false)
 // 하위 섹션 추가 입력을 연 상위 섹션
 const addingParentId = ref(null)
 // 하위 섹션 순서 변경 · 삭제 요청 중 (겹쳐 보내지 않게)
@@ -63,10 +50,6 @@ let lastRequest = 0
 const toc = computed(() => buildToc(wiki.value?.sections))
 const numberOf = computed(() => Object.fromEntries(toc.value.map((item) => [item.id, item.number])))
 const id = computed(() => props.documentId ?? route.params.id)
-// 편집 권한 변경은 개인 위키 주인만 (기업 위키는 누구나 고칠 수 있게 고정)
-const canChangeScope = computed(
-  () => wiki.value?.docType === 'personal' && wiki.value.owner?.id === auth.user?.id,
-)
 // 하위 섹션 삭제 · 순서 변경 (개인 위키는 주인, 기업 위키는 루트)
 const canManage = computed(() => Boolean(wiki.value?.canManageSections))
 const subsectionPlaceholder = computed(() =>
@@ -101,6 +84,7 @@ async function load(id) {
 
     wiki.value = data
     document.title = `${wiki.value.title} | 남의 WeKey`
+    scrollToHash()
   } catch (failure) {
     if (request !== lastRequest || failure.code === 'REQUEST_CANCELED') {
       return
@@ -121,77 +105,21 @@ async function load(id) {
   }
 }
 
-function startEdit(sectionId) {
-  const isEditingOther = editingId.value !== null && editingId.value !== sectionId
+/** 편집 화면에서 돌아왔으면(주소에 #section-N) 그 섹션으로 스크롤한다. */
+function scrollToHash() {
+  const hash = route.hash?.slice(1)
 
-  if (
-    isEditingOther &&
-    isEditorDirty.value &&
-    !window.confirm('편집 중인 섹션이 있어요. 그만두고 이 섹션을 편집할까요?')
-  ) {
-    return
-  }
-
-  editingId.value = sectionId
-}
-
-function stopEdit() {
-  editingId.value = null
-  isEditorDirty.value = false
-}
-
-const LEAVE_MESSAGE = '저장하지 않은 내용이 있어요. 나갈까요?'
-
-// 다른 화면으로 가거나 새로고침 · 탭 닫기 때 쓰던 내용을 잃지 않게 묻는다
-onBeforeRouteLeave(() => !isEditorDirty.value || window.confirm(LEAVE_MESSAGE))
-// 같은 화면에서 다른 사람 위키로 갈 때도 (컴포넌트를 다시 쓰므로 Leave가 불리지 않는다)
-onBeforeRouteUpdate(
-  (to, from) => !isEditorDirty.value || !isOtherDocument(to, from) || window.confirm(LEAVE_MESSAGE),
-)
-
-function warnBeforeUnload(event) {
-  if (isEditorDirty.value) {
-    event.preventDefault()
-    event.returnValue = ''
+  if (hash) {
+    nextTick(() => document.getElementById(hash)?.scrollIntoView({ block: 'start' }))
   }
 }
 
-onMounted(() => window.addEventListener('beforeunload', warnBeforeUnload))
-
-/** 저장한 섹션으로 바꾸고, 내용이 바뀌었으면 마지막 수정 정보도 나로 바꾼다. */
-function handleSaved(saved) {
-  const before = findSection(saved.id)
-
-  wiki.value.sections = replaceSection(wiki.value.sections, saved)
-
-  if (before && saved.version !== before.version) {
-    wiki.value.lastEdit = {
-      editor: { id: auth.user.id, name: auth.user.name },
-      editedAt: saved.updatedAt,
-    }
-  }
-
-  stopEdit()
-  toast.add({ severity: 'success', summary: '섹션을 저장했어요.', life: 3000 })
-}
-
-/** 저장 중에 섹션이 바뀐 걸 알았다. 최신 섹션을 받았으면 그것만, 아니면 문서를 다시 불러온다. */
-function handleRefreshed(latest) {
-  if (latest) {
-    wiki.value.sections = replaceSection(wiki.value.sections, latest)
-    return
-  }
-
-  stopEdit()
-  load(id.value)
-}
-
-/** 만든 하위 섹션을 붙이고 바로 본문을 쓰도록 편집기를 연다. */
+/** 만든 하위 섹션을 붙이고 바로 본문을 쓰도록 편집 화면으로 간다. */
 function handleCreated(parentId, child) {
   wiki.value.sections = appendChild(wiki.value.sections, parentId, child)
   addingParentId.value = null
-  startEdit(child.id)
   toast.add({ severity: 'success', summary: '하위 섹션을 추가했어요.', life: 3000 })
+  router.push(sectionEditLocation(wiki.value.id, child.id))
 }
 
 async function moveChild(parent, index, delta) {
@@ -215,7 +143,6 @@ async function moveChild(parent, index, delta) {
 
     // 다른 탭에서 추가 · 삭제해 목록이 달라졌으면 최신으로 다시 불러온다
     if (failure.code === 'WIKI_SECTION_ORDER_INVALID') {
-      stopEdit()
       load(id.value)
     }
   } finally {
@@ -239,10 +166,6 @@ async function removeChildSection(child) {
     await deleteWikiSection(wiki.value.id, child.id)
     wiki.value.sections = removeChild(wiki.value.sections, child.id)
 
-    if (editingId.value === child.id) {
-      stopEdit()
-    }
-
     toast.add({ severity: 'success', summary: '하위 섹션을 지웠어요.', life: 3000 })
   } catch (failure) {
     toast.add({ severity: 'error', summary: failure.message, life: 5000 })
@@ -251,26 +174,9 @@ async function removeChildSection(child) {
   }
 }
 
-function findSection(id) {
-  for (const section of wiki.value.sections) {
-    if (section.id === id) {
-      return section
-    }
-
-    const child = section.children?.find((item) => item.id === id)
-
-    if (child) {
-      return child
-    }
-  }
-
-  return null
-}
-
 watch(
   id,
   (value) => {
-    stopEdit()
     addingParentId.value = null
 
     if (value) {
@@ -280,10 +186,7 @@ watch(
   { immediate: true },
 )
 
-onBeforeUnmount(() => {
-  controller?.abort()
-  window.removeEventListener('beforeunload', warnBeforeUnload)
-})
+onBeforeUnmount(() => controller?.abort())
 </script>
 
 <template>
@@ -334,13 +237,6 @@ onBeforeUnmount(() => {
           :section="section"
           :number="numberOf[section.id]"
           :document-id="wiki.id"
-          :is-editing="editingId === section.id"
-          :can-change-scope="canChangeScope"
-          @edit="startEdit"
-          @saved="handleSaved"
-          @cancel="stopEdit"
-          @refreshed="handleRefreshed"
-          @dirty="isEditorDirty = $event"
         >
           <WikiSectionBlock
             v-for="(child, index) in section.children"
@@ -348,18 +244,11 @@ onBeforeUnmount(() => {
             :section="child"
             :number="numberOf[child.id]"
             :document-id="wiki.id"
-            :is-editing="editingId === child.id"
-            :can-change-scope="canChangeScope"
             :can-manage="canManageSubsection(child, canManage)"
             :is-first="index === 0"
             :is-last="index === section.children.length - 1"
             :is-busy="isChangingChildren"
             is-child
-            @edit="startEdit"
-            @saved="handleSaved"
-            @cancel="stopEdit"
-            @refreshed="handleRefreshed"
-            @dirty="isEditorDirty = $event"
             @move="moveChild(section, index, $event)"
             @remove="removeChildSection(child)"
           />
