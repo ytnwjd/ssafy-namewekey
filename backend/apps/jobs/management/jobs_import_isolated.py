@@ -343,10 +343,11 @@ class Command(BaseCommand):
         try:
             with transaction.atomic():
                 removed = self.remove_synthetic() if replace_synthetic else None
-                counts = self.load(targets, expected, skills)
+                preserved = {}
+                counts = self.load(targets, expected, skills, preserved)
                 counts["skipped"] = len(records) - len(targets)
                 counts["relations_total"] = self.verify(
-                    expected, skills, expect_jobs, expect_relations
+                    expected, skills, expect_jobs, expect_relations, preserved
                 )
                 if removed is not None:
                     self.stdout.write(
@@ -370,9 +371,12 @@ class Command(BaseCommand):
         postings.delete()
         return removed
 
-    def load(self, targets, expected, skills):
+    def load(self, targets, expected, skills, preserved):
         """공고와 기술 관계를 넣는다. 이미 있는 공고는 빈 직군만 채운다."""
-        counts = {"inserted": 0, "existing": 0, "roles_filled": 0, "relations": 0}
+        counts = {
+            "inserted": 0, "existing": 0, "roles_filled": 0, "relations": 0,
+            "skills_refresh_skipped_review": 0,
+        }
         for record in targets:
             fields = posting_fields(record)
             posting, created = JobPosting.objects.get_or_create(
@@ -380,6 +384,14 @@ class Command(BaseCommand):
             )
             if not created:
                 counts["existing"] += 1
+                if self.refresh_wanted_skills and record.get("skill_review_required") is True:
+                    preserved[record["source_id"]] = set(
+                        posting.posting_skills.values_list(
+                            "skill_id", "is_required", "alternative_group"
+                        )
+                    )
+                    counts["skills_refresh_skipped_review"] += 1
+                    continue
                 if fields["job_roles"] and not posting.job_roles:
                     posting.job_roles = fields["job_roles"]
                     posting.save(update_fields=["job_roles", "updated_at"])
@@ -420,25 +432,32 @@ class Command(BaseCommand):
             counts["relations"] += len(created_relations)
         return counts
 
-    def verify(self, expected, skills, expect_jobs, expect_relations):
+    def verify(self, expected, skills, expect_jobs, expect_relations, preserved):
         """DB에 남은 Wanted 공고 · 기술 관계가 입력과 같은지 확인한다."""
-        actual_jobs = set(
-            JobPosting.objects.filter(source=SOURCE).values_list("source_id", flat=True)
-        )
+        postings = JobPosting.objects.filter(source=SOURCE)
+        if self.refresh_wanted_skills:
+            postings = postings.filter(source_id__in=expected)
+        actual_jobs = set(postings.values_list("source_id", flat=True))
         if actual_jobs != expected.keys():
             raise CommandError(
                 f"Wanted 공고가 입력과 달라요 (DB {len(actual_jobs)}건, 입력 {len(expected)}건)."
             )
         actual_pairs = set(
-            JobPostingSkill.objects.filter(job_posting__source=SOURCE).values_list(
+            JobPostingSkill.objects.filter(job_posting__in=postings).values_list(
                 "job_posting__source_id", "skill_id", "is_required", "alternative_group"
             )
         )
         expected_pairs = {
             (source_id, skills[slug], required, group)
             for source_id, flags in expected.items()
+            if source_id not in preserved
             for slug, (required, group) in flags.items()
         }
+        expected_pairs.update(
+            (source_id, skill_id, required, group)
+            for source_id, pairs in preserved.items()
+            for skill_id, required, group in pairs
+        )
         if actual_pairs != expected_pairs:
             raise CommandError(
                 f"기술 관계가 입력과 달라요 "
@@ -458,5 +477,6 @@ class Command(BaseCommand):
             f"input={total} inserted={counts['inserted']} existing={counts['existing']} "
             f"skipped={counts['skipped']} roles_filled={counts['roles_filled']} "
             f"relations_inserted={counts['relations']} relations_total={counts['relations_total']} "
+            f"skills_refresh_skipped_review={counts['skills_refresh_skipped_review']} "
             f"saved={save}"
         )

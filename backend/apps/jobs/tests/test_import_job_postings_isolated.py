@@ -675,3 +675,42 @@ def test_refresh_wanted_skills_preserves_posting_identity(tmp_path, skills):
         ("kotlin", 1),
     }
     run(path, "--refresh-wanted-skills", "--save")
+
+
+def test_refresh_preserves_reviewed_and_omitted_postings(tmp_path, skills, scrapper):
+    initial = [record(key) for key in ("review", "update", "omitted")]
+    run_wanted(tmp_path, initial, "--save")
+    postings = {p.source_id: p for p in JobPosting.objects.all()}
+    for posting in postings.values():
+        JobScrap.objects.create(user=scrapper, job_posting=posting)
+        JobMatchScore.objects.create(
+            user=scrapper, job_posting=posting, score=80, computed_at=timezone.now()
+        )
+    updated = [
+        record("review", required=(), skill_review_required=True, alternative_skill_groups=[]),
+        record("update", required=("django",), skill_review_required=False,
+                alternative_skill_groups=[]),
+    ]
+    args = ("--refresh-wanted-skills", "--expect-jobs", "2", "--expect-relations", "2")
+    run_wanted(tmp_path, updated, *args)
+    assert JobMatchScore.objects.count() == 3
+    assert postings["update"].posting_skills.get().skill.slug == "python"
+    with pytest.raises(CommandError):
+        run_wanted(tmp_path, updated, "--refresh-wanted-skills", "--expect-relations", "99", "--save")
+    assert JobMatchScore.objects.count() == 3
+    assert postings["update"].posting_skills.get().skill.slug == "python"
+    out = run_wanted(tmp_path, updated, *args, "--save")
+    assert "skills_refresh_skipped_review=1" in out
+    assert "relations_total=2" in out
+    assert JobPosting.objects.count() == 3
+    assert JobScrap.objects.count() == 3
+    for key, slug in (("review", "python"), ("update", "django"), ("omitted", "python")):
+        assert postings[key].posting_skills.get().skill.slug == slug
+    assert set(JobMatchScore.objects.values_list("job_posting__source_id", flat=True)) == {
+        "review", "omitted"
+    }
+    out = run_wanted(tmp_path, updated, *args, "--save")
+    assert "relations_inserted=0" in out
+    with pytest.raises(CommandError):
+        run_wanted(tmp_path, updated, "--save")
+    assert JobPosting.objects.count() == 3

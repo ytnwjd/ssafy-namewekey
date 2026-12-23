@@ -121,6 +121,9 @@ It does not delete existing synthetic database rows or HDFS data.
   변경된 기술 관계만 교체하고 공고 ID와 스크랩은 유지한다.
   변경된 공고의 캐시 매칭 점수를 삭제하므로 저장 후 refresh_all_job_matches를 재실행한다.
   스케줄 및 프로필 쓰기를 중단한 유지보수 시간에 실행하고 운영 DB 백업을 먼저 확인한다.
-  검토 대상 기술 관계가 달라지는 경우 자동 갱신을 거부한다.
+  기존 검토 대상 공고는 기술 관계와 캐시를 보존하고 skills_refresh_skipped_review로 집계한다.
+  갱신 검증은 입력의 적재 대상 공고만 비교하며, 입력에 없는 기존 공고는 보존한다.
+  --expect-relations는 검토 대상의 보존 관계를 포함한 입력 대상의 최종 관계 수다.
+  명시적 비검토 상태와 그룹 계약이 없는 변경은 계속 거부한다.
 - Spark 직접 demo loader는 기존 공고의 관계가 다르면 실패한다. 신규 격리 DB를 사용하거나
   Django 격리 importer의 명시적 갱신 옵션을 사용한다.
