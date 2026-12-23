@@ -5,7 +5,6 @@ from django.contrib.auth.models import update_last_login
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import generics
 from rest_framework.exceptions import NotAuthenticated
-from rest_framework.parsers import JSONParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -29,6 +28,7 @@ from apps.accounts.signup import (
     create_pending_user,
 )
 from apps.common.exceptions import BusinessError
+from apps.common.parsers import JSONParser
 
 NO_STORE = {"Cache-Control": "no-store"}
 
