@@ -8,6 +8,8 @@ const createNode = (tag, text = '') => ({
   parent: null,
   // RouterView가 개발 모드에서 부른다
   getRootNode: () => null,
+  // 입력창의 v-model이 부른다
+  addEventListener: () => {},
 })
 
 function detach(node) {
