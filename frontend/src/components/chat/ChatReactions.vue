@@ -4,7 +4,8 @@ import { SmilePlus } from '@lucide/vue'
 import Popover from 'primevue/popover'
 import { computed, onBeforeUnmount, ref } from 'vue'
 
-import { myReactions, REACTION_EMOJIS, REACTION_MAX, reactionLabel } from '@/utils/chatReactions'
+import EmojiPicker from '@/components/chat/EmojiPicker.vue'
+import { myReactions, REACTION_MAX } from '@/utils/chatReactions'
 
 const props = defineProps({
   reactions: { type: Array, default: () => [] },
@@ -20,12 +21,17 @@ const isOpen = ref(false)
 const mine = computed(() => new Set(myReactions(props.reactions, props.userId)))
 const isFull = computed(() => mine.value.size >= REACTION_MAX)
 
+// 다 채웠으면 단 것을 떼는 것만 된다. 이유는 선택 창 아래에 보인다
 function toggle(emoji) {
+  if (isFull.value && !mine.value.has(emoji)) {
+    return
+  }
+
   emit('toggle', emoji, !mine.value.has(emoji))
 }
 
 function chipLabel({ emoji, userIds }) {
-  const label = `${reactionLabel(emoji)} ${userIds.length}명`
+  const label = `${emoji} ${userIds.length}명`
 
   return mine.value.has(emoji) ? `${label}, 내가 달았어요` : label
 }
@@ -78,25 +84,10 @@ onBeforeUnmount(() => isOpen.value && emit('close'))
   </span>
 
   <Popover ref="picker" aria-label="이모티콘 고르기" @show="onShow" @hide="onHide">
-    <div class="grid">
-      <button
-        v-for="{ emoji, label } in REACTION_EMOJIS"
-        :key="emoji"
-        type="button"
-        class="choice"
-        :class="{ mine: mine.has(emoji) }"
-        :aria-pressed="mine.has(emoji)"
-        :aria-label="label"
-        :title="label"
-        :disabled="isFull && !mine.has(emoji)"
-        @click="toggle(emoji)"
-      >
-        {{ emoji }}
-      </button>
-    </div>
-    <p class="count" role="status">
+    <EmojiPicker @select="toggle" />
+    <p class="count" :class="{ full: isFull }" role="status">
       <span class="num">{{ mine.size }}/{{ REACTION_MAX }}</span>
-      {{ isFull ? '다른 것을 달려면 하나를 빼 주세요.' : '' }}
+      {{ isFull ? '다른 것을 달려면 하나를 빼 주세요.' : [...mine].join(' ') }}
     </p>
   </Popover>
 </template>
@@ -170,42 +161,14 @@ onBeforeUnmount(() => isOpen.value && emit('close'))
   cursor: default;
 }
 
-.grid {
-  display: grid;
-  grid-template-columns: repeat(5, 40px);
-  gap: 4px;
-}
-
-.choice {
-  height: 40px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--radius-control);
-  background: none;
-  font-size: 20px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.choice:hover:not(:disabled) {
-  background: var(--color-surface-green);
-}
-
-.choice.mine {
-  border-color: var(--color-primary-strong);
-  background: var(--color-surface-green);
-}
-
-.choice:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
 .count {
-  max-width: 216px;
   margin: 8px 0 0;
   color: var(--color-text-sub);
   font-size: 12px;
   line-height: 16px;
+}
+
+.count.full {
+  color: var(--color-danger);
 }
 </style>
