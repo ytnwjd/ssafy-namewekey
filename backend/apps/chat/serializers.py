@@ -85,10 +85,11 @@ class ChatLastMessageSerializer(serializers.ModelSerializer):
 class ChatRoomSerializer(serializers.ModelSerializer):
     """채팅방 목록의 한 줄. context["last_messages"]에 방 id → 마지막 메시지를 넣는다.
 
-    unread_count는 services.with_unread_count로 붙인 값이다.
+    unread_count · member_count는 services의 with_unread_count · with_member_count로 붙인 값이다.
     """
 
     last_message = serializers.SerializerMethodField()
+    member_count = serializers.IntegerField(read_only=True)
     unread_count = serializers.IntegerField(read_only=True)
 
     class Meta:
@@ -101,6 +102,7 @@ class ChatRoomSerializer(serializers.ModelSerializer):
             "is_default",
             "last_message_at",
             "last_message",
+            "member_count",
             "unread_count",
         ]
 
@@ -109,6 +111,20 @@ class ChatRoomSerializer(serializers.ModelSerializer):
         """메시지가 없으면 null."""
         message = self.context["last_messages"].get(room.pk)
         return ChatLastMessageSerializer(message).data if message else None
+
+
+class ChatRoomBrowseSerializer(serializers.ModelSerializer):
+    """전체 채팅방의 한 줄. 참여하지 않은 방도 보이므로 대화 내용은 넣지 않는다.
+
+    is_joined · member_count는 services.browse_rooms로 붙인 값이다.
+    """
+
+    is_joined = serializers.BooleanField(read_only=True)
+    member_count = serializers.IntegerField(read_only=True)
+
+    class Meta:
+        model = ChatRoom
+        fields = ["id", "name", "room_type", "description", "is_joined", "member_count"]
 
 
 class ChatReadSerializer(serializers.Serializer):

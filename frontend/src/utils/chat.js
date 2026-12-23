@@ -44,6 +44,13 @@ export function messageText(message) {
   return message.content ?? ''
 }
 
+/** 사진이 없을 때 쓸 이름 글자. 성이 같은 사람이 많아 둘째 글자를 쓴다. 탈퇴했으면 "?". */
+export function senderInitial(message) {
+  const name = message.sender?.name ?? ''
+
+  return name[1] ?? name[0] ?? '?'
+}
+
 /** 보낸 사람 이름. 탈퇴했으면 "탈퇴한 사용자". */
 export function senderName(message) {
   return message.sender?.name ?? '탈퇴한 사용자'
@@ -102,6 +109,11 @@ export function bumpRoom(rooms, message) {
   }
 
   return [updated, ...rooms.filter((item) => item.id !== room.id)]
+}
+
+/** 방 아이콘 글자. 반 전체방은 "반", 나머지는 이름 첫 글자. */
+export function roomInitial(room) {
+  return room.roomType === 'all' ? '반' : ([...room.name.trim()][0] ?? '')
 }
 
 /** 목록에 보일 마지막 메시지 한 줄. */
