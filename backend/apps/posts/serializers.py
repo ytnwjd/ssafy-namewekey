@@ -8,7 +8,7 @@ from rest_framework import serializers
 from apps.accounts.masking import MaskedUserMixin
 from apps.accounts.models import User
 from apps.companies.models import Company
-from apps.posts.models import Post, PostLike
+from apps.posts.models import EXCERPT_SOURCE_MAX, Post, PostLike
 from apps.posts.permissions import can_delete_post, can_edit_post
 from apps.profiles.images import ProfileImageField
 
@@ -41,8 +41,12 @@ _ITALIC_UNDERSCORE = re.compile(r"(?<!\w)_(?=\S)(.+?)(?<=\S)_(?!\w)")
 
 
 def make_excerpt(body):
-    """목록 미리보기. Markdown 문법과 줄바꿈을 지우고 앞 120자만."""
-    text = _CODE_BLOCK.sub(" ", body)
+    """목록 미리보기. Markdown 문법과 줄바꿈을 지우고 앞 120자만.
+
+    정규식은 글이 길수록 제곱으로 느려진다 (닫지 않은 ** 등이 많은 5만 자는 10초쯤 걸리고,
+    그동안 다른 요청 · 채팅까지 멈춘다). 그래서 앞부분만 잘라서 처리한다.
+    """
+    text = _CODE_BLOCK.sub(" ", body[:EXCERPT_SOURCE_MAX])
     text = _IMAGE.sub(r"\1", text)
     text = _LINK.sub(r"\1", text)
     text = _TABLE_RULE.sub(" ", text)
@@ -92,7 +96,7 @@ class PostCompanySerializer(serializers.ModelSerializer):
 
 
 class PostListSerializer(serializers.ModelSerializer):
-    """목록의 한 줄. 본문 대신 앞부분(excerpt)만."""
+    """목록의 한 줄. 본문 대신 앞부분(excerpt)만. Post.objects.for_list()로 읽은 글을 받는다."""
 
     excerpt = serializers.SerializerMethodField()
     author = PostAuthorSerializer(allow_null=True)
@@ -118,7 +122,7 @@ class PostListSerializer(serializers.ModelSerializer):
     @extend_schema_field(serializers.CharField())
     def get_excerpt(self, post):
         """본문 앞 120자 (Markdown 기호 없이)."""
-        return make_excerpt(post.body)
+        return make_excerpt(post.body_head)
 
 
 class PostDetailSerializer(serializers.ModelSerializer):

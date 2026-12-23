@@ -4,7 +4,7 @@ import uuid
 from datetime import UTC
 
 from django.db import transaction
-from django.db.models import Count, IntegerField, OuterRef, Q, Subquery, Value
+from django.db.models import Count, Exists, IntegerField, OuterRef, Q, Subquery, Value
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -115,6 +115,60 @@ def member_room(user, room_id):
     )
 
 
+def with_member_count(rooms):
+    """방마다 참여자 수를 member_count로 붙인다.
+
+    members를 조건으로 거른 목록에서도 전체 인원을 세도록 서브쿼리로 센다.
+    """
+    members = (
+        ChatRoomMember.objects.filter(room=OuterRef("pk"))
+        .order_by()
+        .values("room")
+        .annotate(count=Count("id"))
+        .values("count")
+    )
+    return rooms.annotate(
+        member_count=Coalesce(Subquery(members, output_field=IntegerField()), Value(0))
+    )
+
+
+def browse_rooms(user):
+    """우리 반 방에 참여 여부(is_joined)와 참여자 수(member_count)를 붙인다.
+
+    방에는 반이 꼭 있어서, 반이 없는 사용자(루트)는 맞는 방이 없어 빈 목록이 된다.
+    """
+    rooms = ChatRoom.objects.filter(classroom_id=user.classroom_id)
+    return with_member_count(rooms).annotate(
+        is_joined=Exists(ChatRoomMember.objects.filter(room=OuterRef("pk"), user=user))
+    )
+
+
+@transaction.atomic
+def join_room(user, room_id):
+    """우리 반 방에 참여한다. 다른 반 방 · 없는 방이면 None.
+
+    - 이미 참여 중이면 그대로 둔다 (참여 시각 · 읽은 위치가 바뀌지 않는다).
+    - 닫힌 방에는 새로 들어갈 수 없다 (409 CHAT_ROOM_ARCHIVED).
+    """
+    if user.classroom_id is None:
+        return None
+
+    # 관리자가 방을 닫는 것과 겹치지 않게 방 행을 잠그고 닫힘 여부를 본다
+    room = (
+        ChatRoom.objects.select_for_update(no_key=True)
+        .filter(pk=room_id, classroom_id=user.classroom_id)
+        .first()
+    )
+    if room is None:
+        return None
+
+    if room.is_archived and not room.members.filter(user=user).exists():
+        raise BusinessError("CHAT_ROOM_ARCHIVED", "닫힌 채팅방이라 참여할 수 없어요.", 409)
+
+    ChatRoomMember.objects.get_or_create(room=room, user=user)
+    return room
+
+
 def _utc_ms(moment):
     """Envelope 시각 형식: UTC ISO 8601 밀리초 Z."""
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.") + (
@@ -142,10 +196,23 @@ def build_message_envelope(message, room, now):
     }
 
 
+def is_storable(text):
+    """DB에 저장하고 다른 화면으로 보낼 수 있는 글자인지."""
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        return False
+    return "\x00" not in text
+
+
 def clean_content(content):
     """보낼 본문을 확인한다. 앞뒤 공백을 빼고 1~1000자가 아니면 400."""
     if not isinstance(content, str) or not content.strip():
         raise BusinessError("INVALID_MESSAGE", "메시지를 입력해 주세요.", 400)
+
+    # 저장할 수 없는 글자(NUL · 짝이 없는 surrogate). 화면에서는 입력되지 않고 조작한 요청에만 있다
+    if not is_storable(content):
+        raise BusinessError("INVALID_MESSAGE", "보낼 수 없는 글자가 들어 있어요.", 400)
 
     # 길이는 공백을 뺀 뒤에 센다 (저장도 뺀 값으로)
     content = content.strip()

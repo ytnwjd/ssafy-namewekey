@@ -1,5 +1,7 @@
 /** 채팅 화면 계산. 메시지는 오래된 것부터 아래로 쌓는다. */
 
+import { formatDate } from '@/utils/date'
+
 export const MESSAGE_MAX = 1000
 
 // 서버가 연결을 닫은 이유 (consumers.py)
@@ -42,14 +44,26 @@ export function messageText(message) {
   return message.content ?? ''
 }
 
+/** 사진이 없을 때 쓸 이름 글자. 성이 같은 사람이 많아 둘째 글자를 쓴다. 탈퇴했으면 "?". */
+export function senderInitial(message) {
+  const name = message.sender?.name ?? ''
+
+  return name[1] ?? name[0] ?? '?'
+}
+
 /** 보낸 사람 이름. 탈퇴했으면 "탈퇴한 사용자". */
 export function senderName(message) {
   return message.sender?.name ?? '탈퇴한 사용자'
 }
 
-/** 앞 메시지와 다른 사람이거나 5분 넘게 지났으면 이름을 보여 준다. */
+/** 맨 위 메시지거나 앞 메시지와 날짜(KST)가 다르면 그 위에 날짜를 보여 준다. */
+export function startsDay(previous, message) {
+  return !previous || formatDate(previous.createdAt) !== formatDate(message.createdAt)
+}
+
+/** 날짜가 바뀌었거나, 앞 메시지와 다른 사람이거나, 5분 넘게 지났으면 이름을 보여 준다. */
 export function startsGroup(previous, message) {
-  if (!previous || message.messageType === 'system') {
+  if (startsDay(previous, message) || message.messageType === 'system') {
     return true
   }
 
@@ -95,6 +109,11 @@ export function bumpRoom(rooms, message) {
   }
 
   return [updated, ...rooms.filter((item) => item.id !== room.id)]
+}
+
+/** 방 아이콘 글자. 반 전체방은 "반", 나머지는 이름 첫 글자. */
+export function roomInitial(room) {
+  return room.roomType === 'all' ? '반' : ([...room.name.trim()][0] ?? '')
 }
 
 /** 목록에 보일 마지막 메시지 한 줄. */

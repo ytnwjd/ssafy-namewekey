@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { formatDate, formatDateTime, formatRelative, formatTime } from '@/utils/date'
+import {
+  formatDate,
+  formatDateTime,
+  formatLongDate,
+  formatRelative,
+  formatTime,
+} from '@/utils/date'
 
 describe('KST 날짜 표시', () => {
   it('UTC 시각을 KST로 바꾸고 날짜가 넘어간다', () => {
@@ -13,8 +19,13 @@ describe('KST 날짜 표시', () => {
     expect(formatDate('2026-12-11')).toBe('2026.12.11')
   })
 
+  it('긴 날짜는 KST 기준으로 요일까지 쓴다', () => {
+    expect(formatLongDate('2026-12-11T14:59:59Z')).toBe('2026년 12월 11일 금요일')
+    expect(formatLongDate('2026-12-11T15:00:00Z')).toBe('2026년 12월 12일 토요일')
+  })
+
   it.each([null, undefined, '', 'abc'])('값이 없거나 잘못되면 빈 문자열: %s', (value) => {
-    for (const format of [formatDate, formatTime, formatDateTime, formatRelative]) {
+    for (const format of [formatDate, formatLongDate, formatTime, formatDateTime, formatRelative]) {
       expect(format(value)).toBe('')
     }
   })
