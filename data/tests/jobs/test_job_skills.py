@@ -300,6 +300,23 @@ class JobSkillsTests(unittest.TestCase):
                 self.assertEqual(result["alternative_skill_groups"], [])
                 self.assertEqual(result["detected_required_skills"], skills)
 
+    def test_html_css_conventional_pair_is_conjunctive(self):
+        for text in ("HTML/CSS 기반 개발 경험", "TypeScript, HTML/CSS 기반으로 개발"):
+            with self.subTest(text=text):
+                result = extract_job_skills(f"자격요건\n{text}")
+                self.assertFalse(result["review_required"])
+                self.assertEqual(set(result["required_skill_candidates"]),
+                                 set(result["detected_required_skills"]))
+                self.assertTrue({"html", "css"} <= set(result["required_skill_candidates"]))
+                self.assertEqual(result["alternative_skill_groups"], [])
+
+    def test_html_css_does_not_bypass_other_ambiguity(self):
+        for text in ("HTML/CSS, Java/Kotlin", "HTML/CSS 등 웹 기술", "HTML/CSS 경험 없어도 지원 가능"):
+            with self.subTest(text=text):
+                result = extract_job_skills(f"자격요건\n{text}")
+                self.assertTrue(result["review_required"])
+                self.assertEqual(result["required_skill_candidates"], [])
+
     def test_slash_list_is_held_without_creating_an_or_group(self):
         result = extract_job_skills("자격요건\nJavaScript / TypeScript")
         self.assertTrue(result["review_required"])

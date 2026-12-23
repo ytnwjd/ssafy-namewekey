@@ -175,6 +175,15 @@ def _extract_matching_skills(text):
     return detected
 
 
+# HTML/CSS is a conventional paired web-development stack, not a choice.
+# Do not generalize this exception to arbitrary slash-separated technologies.
+HTML_CSS_PAIR = re.compile(r"(?<![\w/])HTML\s*/\s*CSS(?![\w/])", re.IGNORECASE)
+
+
+def _normalize_matching_line(text):
+    return HTML_CSS_PAIR.sub("HTML, CSS", text)
+
+
 def _has_ambiguous_skill_list(text):
     return bool(_ambiguous_skill_list_lines(text))
 
@@ -187,14 +196,15 @@ def _ambiguous_skill_list_lines(text):
         if not line:
             continue
 
-        if "/" in line:
-            parts = line.split("/")
+        normalized = _normalize_matching_line(line)
+        if "/" in normalized:
+            parts = normalized.split("/")
             if sum(bool(extract_skills(part)) for part in parts) >= 2:
                 ambiguous.append(line)
                 continue
 
-        for match in re.finditer(r"등(?:을|의|과|이나)?(?=\s|$)", line):
-            prefix = line[:match.start()]
+        for match in re.finditer(r"등(?:을|의|과|이나)?(?=\s|$)", normalized):
+            prefix = normalized[:match.start()]
             if "," in prefix or "，" in prefix:
                 if len(extract_skills(prefix)) >= 2:
                     ambiguous.append(line)
@@ -246,9 +256,10 @@ def extract_job_skills(raw_text):
         # 학력·경력 등과 기술 조건이 구분된 조각에서 검토한다.
         # 모든 자연어 조건을 해석하는 파서는 아니다.
         fragments = [
-            (piece, "/" in line)
+            (piece, "/" in normalized)
             for line in re.split(r"[\n;；]+", text)
-            for piece in line.split("/")
+            for normalized in [_normalize_matching_line(line)]
+            for piece in normalized.split("/")
         ]
         for fragment, mixed_slash in fragments:
             fragment = fragment.strip()
