@@ -393,22 +393,14 @@ h2 {
 }
 
 .day {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+  align-self: center;
   margin: 12px 0 4px;
+  padding: 2px 12px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--color-border) 45%, var(--color-card));
   color: var(--color-text-sub);
   font-size: 12px;
   line-height: 16px;
-}
-
-/* 날짜 양옆의 구분선 */
-.day::before,
-.day::after {
-  flex: 1;
-  height: 1px;
-  background: var(--color-border);
-  content: '';
 }
 
 /* 왼쪽 여백은 아바타 자리다. 이어 보낸 메시지도 같은 줄에 맞는다 */
