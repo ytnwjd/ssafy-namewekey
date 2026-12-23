@@ -317,6 +317,36 @@ class JobSkillsTests(unittest.TestCase):
                 self.assertFalse(result["review_required"])
                 self.assertEqual(result["required_skill_candidates"], expected)
 
+    def test_confirmed_and_requirement_survives_an_unresolved_required_list(self):
+        result = extract_job_skills(
+            "자격요건\nJava\nPython, TypeScript 등 하나 이상의 프로그래밍 언어"
+        )
+        self.assertTrue(result["review_required"])
+        self.assertEqual(result["required_skill_candidates"], [])
+        self.assertEqual(result["review_only_required_candidates"], ["java"])
+        self.assertIn(
+            "python",
+            result["ambiguous_skill_slugs"],
+        )
+
+    def test_confirmed_or_group_is_preserved_as_review_only_with_open_list(self):
+        result = extract_job_skills(
+            "자격요건\nJava 또는 Kotlin\n우대사항\nAWS, GCP 등 클라우드 환경"
+        )
+        self.assertTrue(result["review_required"])
+        self.assertEqual(result["alternative_skill_groups"], [])
+        self.assertEqual(result["review_only_alternative_groups"], [
+            {"skills": ["java", "kotlin"], "is_required": True},
+        ])
+
+    def test_unresolved_required_list_never_exports_a_partial_required_candidate(self):
+        result = extract_job_skills(
+            "자격요건\nJava, Kotlin 등 하나 이상의 프로그래밍 언어"
+        )
+        self.assertTrue(result["review_required"])
+        self.assertEqual(result["required_skill_candidates"], [])
+        self.assertEqual(result["review_only_required_candidates"], [])
+
 
 
 
