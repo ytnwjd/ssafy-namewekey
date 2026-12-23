@@ -96,7 +96,8 @@ describe('useJobs API 계약 및 상태 관리', () => {
       ordering: 'match',
     }
 
-    await jobs.applyFilters(filters)
+    jobs.filters.value = { ...jobs.filters.value, ...filters }
+    await jobs.loadJobs()
 
     expect(api.fetchJobPostings).toHaveBeenLastCalledWith(
       { page: 1, ...filters },
@@ -105,11 +106,13 @@ describe('useJobs API 계약 및 상태 관리', () => {
   })
 
   it('빈 문자열과 null 및 undefined는 요청에서 제외한다', async () => {
-    await jobs.applyFilters({
+    jobs.filters.value = {
+      ...jobs.filters.value,
       q: '',
       location: null,
       skills: undefined,
-    })
+    }
+    await jobs.loadJobs()
 
     const [params] = api.fetchJobPostings.mock.lastCall
 
@@ -120,27 +123,22 @@ describe('useJobs API 계약 및 상태 관리', () => {
   })
 
   it.each(['latest', 'deadline', 'match'])('정렬 값 %s를 그대로 전달한다', async (ordering) => {
-    await jobs.applyFilters({ ordering })
+    jobs.filters.value.ordering = ordering
+    await jobs.loadJobs()
 
     expect(api.fetchJobPostings.mock.lastCall[0].ordering).toBe(ordering)
   })
 
   it('마감 공고 필터 true를 전달한다', async () => {
-    await jobs.applyFilters({ isClosed: true })
+    jobs.filters.value.isClosed = true
+    await jobs.loadJobs()
 
     expect(api.fetchJobPostings.mock.lastCall[0].isClosed).toBe(true)
   })
 
-  it('필터 변경 시 첫 페이지로 이동한다', async () => {
-    await jobs.goToPage(3)
-    await jobs.applyFilters({ skills: 'python' })
-
-    expect(jobs.page.value).toBe(1)
-    expect(api.fetchJobPostings.mock.lastCall[0].page).toBe(1)
-  })
-
   it('추천 탭은 추천 API를 호출한다', async () => {
-    await jobs.changeTab('recommended')
+    jobs.activeTab.value = 'recommended'
+    await jobs.loadJobs()
 
     expect(api.fetchJobPostings).not.toHaveBeenCalled()
     expect(api.fetchJobRecommendations).toHaveBeenCalledExactlyOnceWith(
@@ -154,14 +152,17 @@ describe('useJobs API 계약 및 상태 관리', () => {
   })
 
   it('추천 탭은 검색 필터를 유지하고 정렬 및 마감 조건만 강제한다', async () => {
-    await jobs.applyFilters({
+    jobs.filters.value = {
+      ...jobs.filters.value,
       skills: 'python,kafka',
       location: '서울',
       ordering: 'deadline',
       isClosed: true,
-    })
+    }
+    await jobs.loadJobs()
 
-    await jobs.changeTab('recommended')
+    jobs.activeTab.value = 'recommended'
+    await jobs.loadJobs()
 
     expect(api.fetchJobRecommendations.mock.lastCall[0]).toEqual({
       page: 1,
@@ -173,13 +174,17 @@ describe('useJobs API 계약 및 상태 관리', () => {
   })
 
   it('전체 탭으로 돌아오면 기존 정렬과 마감 필터를 복원한다', async () => {
-    await jobs.applyFilters({
+    jobs.filters.value = {
+      ...jobs.filters.value,
       ordering: 'deadline',
       isClosed: true,
-    })
+    }
+    await jobs.loadJobs()
 
-    await jobs.changeTab('recommended')
-    await jobs.changeTab('all')
+    jobs.activeTab.value = 'recommended'
+    await jobs.loadJobs()
+    jobs.activeTab.value = 'all'
+    await jobs.loadJobs()
 
     expect(api.fetchJobPostings.mock.lastCall[0]).toEqual({
       page: 1,
@@ -189,13 +194,16 @@ describe('useJobs API 계약 및 상태 관리', () => {
   })
 
   it('스크랩 탭은 검색 필터 없이 전용 API를 호출한다', async () => {
-    await jobs.applyFilters({
+    jobs.filters.value = {
+      ...jobs.filters.value,
       q: '검색어',
       skills: 'python',
       isClosed: true,
-    })
+    }
+    await jobs.loadJobs()
 
-    await jobs.changeTab('scraps')
+    jobs.activeTab.value = 'scraps'
+    await jobs.loadJobs()
 
     expect(api.fetchJobScraps).toHaveBeenCalledExactlyOnceWith(
       {
@@ -206,46 +214,9 @@ describe('useJobs API 계약 및 상태 관리', () => {
     )
   })
 
-  it('스크랩 정렬 변경 시 첫 페이지에서 다시 조회한다', async () => {
-    await jobs.changeTab('scraps')
-    await jobs.goToPage(3)
-    await jobs.changeScrapOrdering('deadline_at')
-
-    expect(jobs.page.value).toBe(1)
-    expect(api.fetchJobScraps.mock.lastCall[0]).toEqual({
-      page: 1,
-      ordering: 'deadline_at',
-    })
-  })
-
-  it('같은 탭을 선택하면 중복 조회하지 않는다', async () => {
-    await jobs.changeTab('all')
-
-    expect(api.fetchJobPostings).not.toHaveBeenCalled()
-  })
-
-  it('탭 변경 시 기존 목록과 페이지를 초기화한다', async () => {
-    api.fetchJobPostings.mockResolvedValueOnce(response([{ id: 1 }], 50))
-
-    await jobs.goToPage(2)
-
-    const pending = deferred()
-    api.fetchJobRecommendations.mockReturnValueOnce(pending.promise)
-
-    const request = jobs.changeTab('recommended')
-
-    expect(jobs.items.value).toEqual([])
-    expect(jobs.count.value).toBe(0)
-    expect(jobs.page.value).toBe(1)
-
-    pending.resolve(response([{ id: 2 }]))
-    await request
-
-    expect(jobs.items.value).toEqual([{ id: 2 }])
-  })
-
   it('페이지 이동 시 요청 페이지를 전달한다', async () => {
-    await jobs.goToPage(4)
+    jobs.page.value = 4
+    await jobs.loadJobs()
 
     expect(jobs.page.value).toBe(4)
     expect(api.fetchJobPostings.mock.lastCall[0].page).toBe(4)
@@ -256,7 +227,8 @@ describe('useJobs API 계약 및 상태 관리', () => {
       .mockRejectedValueOnce({ status: 404 })
       .mockResolvedValueOnce(response([{ id: 1 }]))
 
-    await jobs.goToPage(5)
+    jobs.page.value = 5
+    await jobs.loadJobs()
 
     expect(jobs.page.value).toBe(1)
     expect(api.fetchJobPostings).toHaveBeenCalledTimes(2)
@@ -264,6 +236,66 @@ describe('useJobs API 계약 및 상태 관리', () => {
     expect(jobs.items.value).toEqual([{ id: 1 }])
     expect(jobs.error.value).toBeNull()
     expect(jobs.isLoading.value).toBe(false)
+  })
+
+  it('URL 기반 페이지 복구는 자체 재요청 없이 콜백에 위임한다', async () => {
+    const onInvalidPage = vi.fn().mockResolvedValue(undefined)
+    const routedJobs = scope.run(() => useJobs({ onInvalidPage }))
+
+    api.fetchJobPostings.mockRejectedValueOnce({ status: 404 })
+
+    routedJobs.page.value = 5
+    await routedJobs.loadJobs()
+
+    expect(onInvalidPage).toHaveBeenCalledTimes(1)
+    expect(api.fetchJobPostings).toHaveBeenCalledTimes(1)
+    expect(routedJobs.page.value).toBe(5)
+
+    // URL watcher가 보정된 페이지를 적용하는 상황
+    routedJobs.page.value = 1
+    api.fetchJobPostings.mockResolvedValueOnce(response([{ id: 1 }]))
+
+    await routedJobs.loadJobs()
+
+    expect(api.fetchJobPostings.mock.calls.map(([params]) => params.page)).toEqual([5, 1])
+    expect(routedJobs.items.value).toEqual([{ id: 1 }])
+    expect(routedJobs.error.value).toBeNull()
+  })
+
+  it('첫 페이지의 404는 페이지 복구를 반복하지 않는다', async () => {
+    const onInvalidPage = vi.fn()
+    const routedJobs = scope.run(() => useJobs({ onInvalidPage }))
+    const error = { status: 404 }
+
+    api.fetchJobPostings.mockRejectedValueOnce(error)
+
+    await routedJobs.loadJobs()
+
+    expect(onInvalidPage).not.toHaveBeenCalled()
+    expect(api.fetchJobPostings).toHaveBeenCalledTimes(1)
+    expect(routedJobs.error.value).toEqual(error)
+    expect(routedJobs.isLoading.value).toBe(false)
+  })
+
+  it('스크랩 해제 후 페이지가 사라지면 URL 복구에 위임한다', async () => {
+    const onInvalidPage = vi.fn().mockResolvedValue(undefined)
+    const routedJobs = scope.run(() => useJobs({ onInvalidPage }))
+
+    routedJobs.activeTab.value = 'scraps'
+    routedJobs.page.value = 3
+
+    api.fetchJobScraps.mockRejectedValueOnce({ status: 404 })
+
+    await routedJobs.toggleScrap({ id: 1, isScrapped: true })
+
+    expect(api.deleteJobScrap).toHaveBeenCalledExactlyOnceWith(1)
+    expect(onInvalidPage).toHaveBeenCalledTimes(1)
+    expect(api.fetchJobScraps).toHaveBeenCalledTimes(1)
+
+    routedJobs.page.value = 1
+    await routedJobs.loadJobs()
+
+    expect(api.fetchJobScraps.mock.calls.map(([params]) => params.page)).toEqual([3, 1])
   })
 
   it('요청 중 로딩 상태를 유지하고 완료 후 해제한다', async () => {
@@ -287,7 +319,8 @@ describe('useJobs API 계약 및 상태 관리', () => {
     const oldRequest = jobs.loadJobs()
     const oldSignal = api.fetchJobPostings.mock.lastCall[1].signal
 
-    await jobs.applyFilters({ q: '새로운 검색' })
+    jobs.filters.value.q = '새로운 검색'
+    await jobs.loadJobs()
 
     expect(oldSignal.aborted).toBe(true)
 
@@ -302,7 +335,8 @@ describe('useJobs API 계약 및 상태 관리', () => {
     api.fetchJobPostings.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
 
     const oldRequest = jobs.loadJobs()
-    const newRequest = jobs.applyFilters({ q: '최신 검색' })
+    jobs.filters.value.q = '최신 검색'
+    const newRequest = jobs.loadJobs()
 
     second.resolve(response([{ id: 2 }], 10))
     await newRequest
@@ -423,7 +457,8 @@ describe('useJobs API 계약 및 상태 관리', () => {
   })
 
   it('스크랩 해제 후 현재 목록을 다시 조회한다', async () => {
-    await jobs.changeTab('scraps')
+    jobs.activeTab.value = 'scraps'
+    await jobs.loadJobs()
     await jobs.toggleScrap({ id: 1, isScrapped: true })
 
     expect(api.deleteJobScrap).toHaveBeenCalledExactlyOnceWith(1)

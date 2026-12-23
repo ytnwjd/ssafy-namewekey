@@ -12,7 +12,6 @@ import { careerLabel, deadlineLabel, hasMatchScore, normalizeJobInfo } from '@/u
 const route = useRoute()
 
 const props = defineProps({
-  tab: { type: String, default: 'all' },
   job: {
     type: Object,
     required: true,
@@ -70,9 +69,7 @@ defineEmits(['toggle-scrap'])
     </div>
 
     <h2 class="title">
-      <RouterLink
-        :to="{ name: 'job-detail', params: { id: job.id }, query: { ...route.query } }"
-      >
+      <RouterLink :to="{ name: 'job-detail', params: { id: job.id }, query: { ...route.query } }">
         {{ job.title }}
       </RouterLink>
     </h2>

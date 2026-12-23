@@ -36,7 +36,7 @@ watch(
 )
 
 function applyFilters() {
-  emit('apply', {
+  const values = {
     ...draft.value,
     isClosed: props.isRecommended ? props.modelValue.isClosed : draft.value.isClosed,
     ordering: props.isRecommended ? props.modelValue.ordering : draft.value.ordering,
@@ -47,7 +47,10 @@ function applyFilters() {
       .map((skill) => skill.trim())
       .filter(Boolean)
       .join(','),
-  })
+  }
+
+  draft.value = { ...values }
+  emit('apply', values)
 }
 
 function resetFilters() {

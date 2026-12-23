@@ -1,7 +1,7 @@
 <script setup>
 import { ref, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { readJobsQuery, writeJobsQuery } from '@/utils/jobsNavigation'
+import { readJobsQuery, sameJobFilters, writeJobsQuery } from '@/utils/jobsNavigation'
 import Button from 'primevue/button'
 import Select from 'primevue/select'
 import Paginator from 'primevue/paginator'
@@ -34,7 +34,9 @@ const {
   loadJobs,
   toggleScrap,
   saveMemo,
-} = useJobs()
+} = useJobs({
+  onInvalidPage: recoverInvalidPage,
+})
 
 async function loadJobRoles() {
   try {
@@ -107,7 +109,13 @@ function navigateList(overrides, replace = false) {
   return replace ? router.replace(target) : router.push(target)
 }
 
+function recoverInvalidPage() {
+  if (route.name !== 'jobs') return
+  return navigateList({ page: 1 }, true)
+}
+
 function selectTab(tab) {
+  if (activeTab.value === tab) return
   return navigateList({ tab, page: 1 })
 }
 
@@ -128,15 +136,19 @@ watch(
   async () => {
     if (route.name !== 'jobs') return
     const state = readJobsQuery(route.query)
+
+    if (activeTab.value !== state.tab) {
+      items.value = []
+      count.value = 0
+    }
+
     activeTab.value = state.tab
     page.value = state.page
-    filters.value = state.filters
-    scrapOrdering.value = state.scrapOrdering
-    const requestedPath = route.fullPath
-    await loadJobs()
-    if (route.name === 'jobs' && route.fullPath === requestedPath && page.value !== state.page) {
-      await navigateList({ page: page.value }, true)
+    if (!sameJobFilters(filters.value, state.filters)) {
+      filters.value = state.filters
     }
+    scrapOrdering.value = state.scrapOrdering
+    await loadJobs()
   },
   { immediate: true },
 )
@@ -154,7 +166,7 @@ onMounted(loadJobRoles)
     <JobTabs :model-value="activeTab" @update:model-value="selectTab" />
 
     <JobFilters
-      v-if="activeTab !== 'scraps'"
+      v-show="activeTab !== 'scraps'"
       :model-value="filters"
       :job-roles="jobRoles"
       :is-recommended="activeTab === 'recommended'"
@@ -202,7 +214,6 @@ onMounted(loadJobRoles)
           v-for="job in items"
           :key="job.id"
           :job="job"
-          :tab="activeTab"
           :is-submitting="isSubmitting"
           @toggle-scrap="handleToggleScrap"
         >

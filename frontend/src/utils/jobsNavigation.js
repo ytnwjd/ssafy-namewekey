@@ -1,15 +1,24 @@
-import { DEFAULT_JOB_FILTERS, jobTab, ORDERING_OPTIONS, SCRAP_ORDERING_OPTIONS } from '@/utils/jobs'
+import {
+  CAREER_OPTIONS,
+  DEFAULT_JOB_FILTERS,
+  jobTab,
+  ORDERING_OPTIONS,
+  SCRAP_ORDERING_OPTIONS,
+} from '@/utils/jobs'
 
 const textKeys = ['q', 'location', 'careerType', 'jobRole', 'skills']
-const first = (value) => typeof value === 'string' ? value : ''
+const first = (value) => (typeof value === 'string' ? value : '')
 const allowed = (value, options, fallback) =>
   options.some((option) => option.value === value) ? value : fallback
+
+export function sameJobFilters(current, next) {
+  return Object.keys(DEFAULT_JOB_FILTERS).every((key) => current[key] === next[key])
+}
 
 export function readJobsQuery(query = {}) {
   const filters = { ...DEFAULT_JOB_FILTERS }
   for (const key of textKeys) filters[key] = first(query[key])
-  filters.careerType = ['', 'new', 'experienced', 'any'].includes(filters.careerType)
-    ? filters.careerType : ''
+  filters.careerType = allowed(filters.careerType, CAREER_OPTIONS, '')
   filters.isClosed = first(query.isClosed) === 'true'
   filters.ordering = allowed(first(query.ordering), ORDERING_OPTIONS, 'latest')
   const rawPage = first(query.page)
