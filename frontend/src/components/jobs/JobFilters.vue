@@ -83,8 +83,11 @@ function resetFilters() {
       />
 
       <Select
-        v-model="draft.careerType"
-        :options="CAREER_OPTIONS"
+        :model-value="draft.careerType || null"
+        :options="CAREER_OPTIONS.filter((option) => option.value !== '')"
+        placeholder="경력 선택"
+        show-clear
+        @update:model-value="draft.careerType = $event ?? ''"
         option-label="label"
         option-value="value"
         aria-label="경력"
@@ -94,7 +97,7 @@ function resetFilters() {
 
       <InputText
         v-model="draft.skills"
-        placeholder="포함할 기술 (python, kafka)"
+        placeholder="기술 스택 입력 (예: Python, Kafka)"
         aria-label="기술 스택"
       />
 

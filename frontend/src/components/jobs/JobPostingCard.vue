@@ -2,12 +2,14 @@
 import { computed } from 'vue'
 import { Star, ChevronRight, MapPin } from '@lucide/vue'
 import Button from 'primevue/button'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 
 import BaseBadge from '@/components/common/BaseBadge.vue'
 import BaseCard from '@/components/common/BaseCard.vue'
 import BaseTag from '@/components/common/BaseTag.vue'
 import { careerLabel, deadlineLabel, hasMatchScore, normalizeJobInfo } from '@/utils/jobs'
+
+const route = useRoute()
 
 const props = defineProps({
   tab: { type: String, default: 'all' },
@@ -69,7 +71,7 @@ defineEmits(['toggle-scrap'])
 
     <h2 class="title">
       <RouterLink
-        :to="{ name: 'job-detail', params: { id: job.id }, query: tab === 'all' ? {} : { tab } }"
+        :to="{ name: 'job-detail', params: { id: job.id }, query: { ...route.query } }"
       >
         {{ job.title }}
       </RouterLink>
@@ -99,7 +101,7 @@ defineEmits(['toggle-scrap'])
 
       <RouterLink
         class="detail-link"
-        :to="{ name: 'job-detail', params: { id: job.id }, query: tab === 'all' ? {} : { tab } }"
+        :to="{ name: 'job-detail', params: { id: job.id }, query: { ...route.query } }"
       >
         상세 보기
         <ChevronRight :size="16" aria-hidden="true" />

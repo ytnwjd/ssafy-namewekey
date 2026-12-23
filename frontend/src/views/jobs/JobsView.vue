@@ -1,7 +1,7 @@
 <script setup>
 import { ref, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { jobTab } from '@/utils/jobs'
+import { readJobsQuery, writeJobsQuery } from '@/utils/jobsNavigation'
 import Button from 'primevue/button'
 import Select from 'primevue/select'
 import Paginator from 'primevue/paginator'
@@ -32,10 +32,6 @@ const {
   isSubmitting,
   error,
   loadJobs,
-  changeTab,
-  applyFilters,
-  changeScrapOrdering,
-  goToPage,
   toggleScrap,
   saveMemo,
 } = useJobs()
@@ -98,20 +94,54 @@ async function handleSaveMemo(jobId, memo) {
 const route = useRoute()
 const router = useRouter()
 
+function navigateList(overrides, replace = false) {
+  const state = {
+    tab: activeTab.value,
+    page: page.value,
+    filters: filters.value,
+    scrapOrdering: scrapOrdering.value,
+    ...overrides,
+  }
+  const target = { name: 'jobs', query: writeJobsQuery(state) }
+  if (router.resolve(target).fullPath === route.fullPath) return
+  return replace ? router.replace(target) : router.push(target)
+}
+
 function selectTab(tab) {
-  router.replace({ query: { ...route.query, tab: tab === 'all' ? undefined : tab } })
+  return navigateList({ tab, page: 1 })
+}
+
+function applyFilters(values) {
+  return navigateList({ filters: { ...filters.value, ...values }, page: 1 })
+}
+
+function changeScrapOrdering(ordering) {
+  return navigateList({ scrapOrdering: ordering, page: 1 })
+}
+
+function goToPage(nextPage) {
+  return navigateList({ page: nextPage })
 }
 
 watch(
-  () => route.query.tab,
-  (tab) => changeTab(jobTab(tab)),
+  () => route.fullPath,
+  async () => {
+    if (route.name !== 'jobs') return
+    const state = readJobsQuery(route.query)
+    activeTab.value = state.tab
+    page.value = state.page
+    filters.value = state.filters
+    scrapOrdering.value = state.scrapOrdering
+    const requestedPath = route.fullPath
+    await loadJobs()
+    if (route.name === 'jobs' && route.fullPath === requestedPath && page.value !== state.page) {
+      await navigateList({ page: page.value }, true)
+    }
+  },
+  { immediate: true },
 )
 
-onMounted(() => {
-  activeTab.value = jobTab(route.query.tab)
-  loadJobs()
-  loadJobRoles()
-})
+onMounted(loadJobRoles)
 </script>
 
 <template>
