@@ -12,6 +12,7 @@ from apps.jobs.models import JobPosting, JobPostingSkill, JobScrap
 from apps.jobs.selectors import (
     filter_job_postings,
     get_job_postings,
+    get_recommended_job_postings,
     get_scrapped_job_postings,
     order_job_postings,
 )
@@ -89,7 +90,7 @@ class JobPostingDetailView(generics.RetrieveAPIView):
 
 @extend_schema(parameters=[JobSearchParamsSerializer])
 class JobRecommendationListView(generics.ListAPIView):
-    """사용자별 매칭 점수 기반 채용 공고 추천."""
+    """사용자 프로필 및 매칭 점수 기반 적격 채용 공고 추천."""
 
     serializer_class = JobRecommendationSerializer
     queryset = JobPosting.objects.none()
@@ -101,9 +102,7 @@ class JobRecommendationListView(generics.ListAPIView):
         params = JobSearchParamsSerializer(data=self.request.query_params.dict())
         params.is_valid(raise_exception=True)
 
-        queryset = get_job_postings(self.request.user).filter(
-            match_score__isnull=False,
-        )
+        queryset = get_recommended_job_postings(self.request.user)
 
         if params.validated_data["is_closed"]:
             return queryset.none()
