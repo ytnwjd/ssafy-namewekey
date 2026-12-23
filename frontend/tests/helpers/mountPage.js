@@ -4,6 +4,7 @@ const createNode = (tag, text = '') => ({
   tag,
   text,
   props: {},
+  style: {},
   children: [],
   parent: null,
   // RouterView가 개발 모드에서 부른다

@@ -11,7 +11,7 @@ import { DEFAULT_JOB_FILTERS } from '@/utils/jobs'
 
 export const PAGE_SIZE = 20
 
-export function useJobs() {
+export function useJobs({ onInvalidPage } = {}) {
   const items = ref([])
   const count = ref(0)
   const page = ref(1)
@@ -92,6 +92,11 @@ export function useJobs() {
       if (err.code === 'REQUEST_CANCELED') return
 
       if (err.status === 404 && page.value > 1) {
+        if (onInvalidPage) {
+          await onInvalidPage()
+          return
+        }
+
         page.value = 1
         return loadJobs()
       }
@@ -104,39 +109,6 @@ export function useJobs() {
         isLoading.value = false
       }
     }
-  }
-
-  function changeTab(tab) {
-    if (activeTab.value === tab) return
-
-    activeTab.value = tab
-    page.value = 1
-    items.value = []
-    count.value = 0
-
-    return loadJobs()
-  }
-
-  function applyFilters(values) {
-    filters.value = {
-      ...filters.value,
-      ...values,
-    }
-
-    page.value = 1
-    return loadJobs()
-  }
-
-  function changeScrapOrdering(ordering) {
-    scrapOrdering.value = ordering
-    page.value = 1
-
-    return loadJobs()
-  }
-
-  function goToPage(nextPage) {
-    page.value = nextPage
-    return loadJobs()
   }
 
   async function toggleScrap(job) {
@@ -189,10 +161,6 @@ export function useJobs() {
     isSubmitting,
     error,
     loadJobs,
-    changeTab,
-    applyFilters,
-    changeScrapOrdering,
-    goToPage,
     toggleScrap,
     saveMemo,
   }
