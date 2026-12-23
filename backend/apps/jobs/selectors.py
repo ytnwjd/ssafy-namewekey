@@ -3,6 +3,7 @@
 from django.db.models import (
     BooleanField,
     Case,
+    Count,
     Exists,
     F,
     OuterRef,
@@ -19,6 +20,9 @@ from apps.jobs.models import (
     JobPostingSkill,
     JobScrap,
 )
+from apps.profiles.models import UserDesiredRole, UserSkill
+
+MIN_RECOMMENDATION_SCORE = 60
 
 
 def get_job_postings(user, *, active_only=True):
@@ -61,6 +65,66 @@ def get_job_postings(user, *, active_only=True):
         )
 
     return queryset
+
+
+def get_recommended_job_postings(user):
+    """현재 사용자 프로필을 기준으로 추천 적격 공고만 조회한다."""
+
+    desired_roles = list(
+        UserDesiredRole.objects.filter(
+            user_id=user.pk,
+        ).values_list("job_role__slug", flat=True)
+    )
+
+    owned_skill_ids = list(
+        UserSkill.objects.filter(
+            user_id=user.pk,
+            level__gte=UserSkill.Level.BEGINNER,
+        ).values_list("skill_id", flat=True)
+    )
+
+    queryset = get_job_postings(user)
+
+    # 희망 직군 또는 보유 기술이 없으면 추천하지 않는다.
+    if not desired_roles or not owned_skill_ids:
+        return queryset.none()
+
+    matched_skills = JobPostingSkill.objects.filter(
+        job_posting_id=OuterRef("pk"),
+        skill_id__in=owned_skill_ids,
+    )
+
+    queryset = queryset.filter(
+        match_score__gte=MIN_RECOMMENDATION_SCORE,
+        job_roles__overlap=desired_roles,
+    ).filter(
+        Exists(matched_skills),
+    )
+
+    queryset = queryset.annotate(
+        required_skill_count=Count(
+            "posting_skills",
+            filter=Q(posting_skills__is_required=True),
+            distinct=True,
+        ),
+        matched_required_skill_count=Count(
+            "posting_skills",
+            filter=Q(
+                posting_skills__is_required=True,
+                posting_skills__skill_id__in=owned_skill_ids,
+            ),
+            distinct=True,
+        ),
+    )
+
+    # 필수 기술 충족률 50% 이상.
+    # 필수 기술이 없다면 앞의 기술 교집합 조건으로 판단한다.
+    return queryset.filter(
+        Q(required_skill_count=0)
+        | Q(
+            required_skill_count__lte=(F("matched_required_skill_count") * 2),
+        ),
+    )
 
 
 def filter_job_postings(queryset, params):

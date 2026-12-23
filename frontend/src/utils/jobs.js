@@ -43,15 +43,35 @@ export const SCRAP_ORDERING_OPTIONS = [
   { label: '마감일순', value: 'deadline_at' },
 ]
 
-export function careerLabel(value) {
-  return CAREER_OPTIONS.find((option) => option.value === value)?.label || value || '미기재'
+export function normalizeJobInfo(value) {
+  if (value === null || value === undefined) return ''
+
+  const normalized = String(value).trim()
+
+  if (['', 'null', 'undefined', 'none', 'nan'].includes(normalized.toLowerCase())) {
+    return ''
+  }
+
+  return normalized
+}
+
+export function joinJobInfo(values) {
+  return values.map(normalizeJobInfo).filter(Boolean).join(' · ')
+}
+
+export function careerLabel(value, fallback = '미기재') {
+  const normalized = normalizeJobInfo(value)
+
+  if (!normalized) return fallback
+
+  return CAREER_OPTIONS.find((option) => option.value === normalized)?.label || normalized
 }
 
 export function jobRoleLabel(value) {
   return JOB_ROLE_OPTIONS.find((option) => option.value === value)?.label || value
 }
 
-export function deadlineLabel(job) {
+export function deadlineLabel(job, fallback = '마감일 미정') {
   if (job.isClosed === true) {
     return '채용 마감'
   }
@@ -60,15 +80,18 @@ export function deadlineLabel(job) {
     return '상시 채용'
   }
 
-  if (!job.deadlineAt) {
-    return '마감일 미정'
+  const deadline = normalizeJobInfo(job.deadlineAt)
+  const formatted = deadline ? formatDate(deadline) : ''
+
+  if (!formatted) {
+    return fallback
   }
 
-  if (typeof job.isClosed !== 'boolean' && new Date(job.deadlineAt).getTime() < Date.now()) {
+  if (typeof job.isClosed !== 'boolean' && new Date(deadline).getTime() < Date.now()) {
     return '채용 마감'
   }
 
-  return `마감 ${formatDate(job.deadlineAt)}`
+  return `마감 ${formatted}`
 }
 
 export function hasMatchScore(job) {

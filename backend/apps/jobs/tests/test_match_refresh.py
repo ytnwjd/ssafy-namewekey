@@ -246,15 +246,37 @@ def test_first_skill_creates_scores_for_user_without_any(me, posting, api):
 
 
 def test_job_detail_and_recommendations_show_new_score(me, posting, api):
+    role, _ = JobRole.objects.get_or_create(
+        slug="test-devops", defaults={"name": "테스트 데브옵스"}
+    )
+    me.desired_roles.create(job_role=role, priority=1)
+
     matching.refresh_user_matches(me)
 
-    api(me, "post", SKILLS, {"skill_slug": "test-docker", "level": 2})
-
     client = client_for(me)
+
+    # 희망 직군만 일치하고 보유 기술이 없으면 추천하지 않는다.
+    detail = client.get(f"/api/v1/jobs/{posting.id}/").json()["data"]
+    assert detail["match_score"] == 20
+    recommended = client.get("/api/v1/jobs/recommended/").json()["data"]["results"]
+    assert recommended == []
+
+    # 기술을 추가하면 매칭 점수가 갱신되고 추천 대상이 된다.
+    assert api(me, "post", SKILLS, {"skill_slug": "test-docker", "level": 2}).status_code == 201
+
+    detail = client.get(f"/api/v1/jobs/{posting.id}/").json()["data"]
+    assert (detail["match_score"], detail["missing_skill_slugs"]) == (100, [])
+    recommended = client.get("/api/v1/jobs/recommended/").json()["data"]["results"]
+    assert [(job["id"], job["match_score"]) for job in recommended] == [(posting.id, 100)]
+
+    # 기술 점수가 충분하더라도 희망 직군이 다르면 추천하지 않는다.
+    JobRole.objects.get_or_create(slug="test-backend", defaults={"name": "테스트 백엔드"})
+    assert api(me, "patch", PROFILE, {"desired_roles": ["test-backend"]}).status_code == 200
+
     detail = client.get(f"/api/v1/jobs/{posting.id}/").json()["data"]
     assert (detail["match_score"], detail["missing_skill_slugs"]) == (80, [])
     recommended = client.get("/api/v1/jobs/recommended/").json()["data"]["results"]
-    assert [(job["id"], job["match_score"]) for job in recommended] == [(posting.id, 80)]
+    assert recommended == []
 
 
 def test_desired_role_change_refreshes_role_bonus(me, posting, api):

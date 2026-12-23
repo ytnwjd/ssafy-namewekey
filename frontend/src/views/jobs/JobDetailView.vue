@@ -13,7 +13,7 @@ import JobMatchReasons from '@/components/jobs/JobMatchReasons.vue'
 
 import { fetchJobPosting, createJobScrap, deleteJobScrap } from '@/api/jobs'
 
-import { careerLabel, deadlineLabel, hasMatchScore, jobTab } from '@/utils/jobs'
+import { careerLabel, deadlineLabel, hasMatchScore, jobTab, normalizeJobInfo } from '@/utils/jobs'
 
 import { formatDate } from '@/utils/date'
 
@@ -191,7 +191,7 @@ onScopeDispose(() => {
         <dl class="job-info">
           <div>
             <dt>근무 지역</dt>
-            <dd>{{ job.location || '미기재' }}</dd>
+            <dd>{{ normalizeJobInfo(job.location) || '미기재' }}</dd>
           </div>
 
           <div>
@@ -201,22 +201,22 @@ onScopeDispose(() => {
 
           <div>
             <dt>고용 형태</dt>
-            <dd>{{ job.employmentType || '미기재' }}</dd>
+            <dd>{{ normalizeJobInfo(job.employmentType) || '미기재' }}</dd>
           </div>
 
           <div>
             <dt>학력</dt>
-            <dd>{{ job.education || '미기재' }}</dd>
+            <dd>{{ normalizeJobInfo(job.education) || '미기재' }}</dd>
           </div>
 
           <div>
             <dt>급여</dt>
-            <dd>{{ job.salaryText || '미기재' }}</dd>
+            <dd>{{ normalizeJobInfo(job.salaryText) || '미기재' }}</dd>
           </div>
 
           <div>
             <dt>등록일</dt>
-            <dd>{{ formatDate(job.postedAt) || '미기재' }}</dd>
+            <dd>{{ formatDate(normalizeJobInfo(job.postedAt)) || '미기재' }}</dd>
           </div>
 
           <div>
