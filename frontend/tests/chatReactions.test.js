@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import {
-  applyReaction,
-  canReact,
-  myReactions,
-  REACTION_EMOJIS,
-  reactionLabel,
-} from '@/utils/chatReactions'
+import { applyReaction, canReact, myReactions } from '@/utils/chatReactions'
 
 const reactions = [
   { emoji: '👍', userIds: [1, 2] },
@@ -52,9 +46,4 @@ it('안내 · 숨긴 · 삭제된 메시지에는 달 수 없다', () => {
   expect(canReact({ messageType: 'system' })).toBe(false)
   expect(canReact({ messageType: 'text', isHidden: true })).toBe(false)
   expect(canReact({ messageType: 'text', isDeleted: true })).toBe(false)
-})
-
-it('이모티콘마다 겹치지 않는 이름이 있다', () => {
-  expect(new Set(REACTION_EMOJIS.map((item) => item.label)).size).toBe(REACTION_EMOJIS.length)
-  expect(reactionLabel('👍')).toBe('좋아요')
 })

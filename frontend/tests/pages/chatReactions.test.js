@@ -6,11 +6,11 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { addChatReaction, fetchChatMessages, removeChatReaction } from '@/api/chat'
 import ChatRoomPanel from '@/components/chat/ChatRoomPanel.vue'
 import { useAuthStore } from '@/stores/auth'
-import { REACTION_EMOJIS } from '@/utils/chatReactions'
 
 import { findAll, mountPage, textOf } from '../helpers/mountPage'
 
 const socket = vi.hoisted(() => ({ handlers: null }))
+const picker = vi.hoisted(() => ({ select: null }))
 const toast = vi.hoisted(() => ({ add: vi.fn() }))
 
 vi.mock('@/api/chat', () => ({
@@ -52,6 +52,19 @@ vi.mock('primevue/popover', async () => {
   }
 })
 
+vi.mock('@/components/chat/EmojiPicker.vue', async () => {
+  const { h } = await import('vue')
+  return {
+    default: {
+      emits: ['select'],
+      setup: (props, { emit }) => {
+        picker.select = (emoji) => emit('select', emoji)
+        return () => h('div')
+      },
+    },
+  }
+})
+
 const ME = 1
 const message = (id, fields = {}) => ({
   id,
@@ -76,7 +89,6 @@ describe('메시지 이모티콘', () => {
       (node) => node.tag === 'button' && String(node.props.class ?? '').split(' ')[0] === name,
     )
   const chips = () => byClass('chip').map((node) => textOf(node).replace(/\s+/g, ''))
-  const choice = (emoji) => byClass('choice').find((node) => textOf(node).trim() === emoji)
 
   async function open(messages) {
     fetchChatMessages.mockResolvedValue({ results: messages, next: null })
@@ -108,7 +120,7 @@ describe('메시지 이모티콘', () => {
   it('고르면 서버에 달고 개수를 보여 준다. 알림이 또 와도 한 번만 센다', async () => {
     await open([message(1, { reactions: [{ emoji: '👍', userIds: [2] }] })])
 
-    choice('👍').props.onClick()
+    picker.select('👍')
     await flush()
     socket.handlers.onReaction({ messageId: 1, emoji: '👍', userId: ME, added: true })
     await flush()
@@ -139,20 +151,26 @@ describe('메시지 이모티콘', () => {
   })
 
   it('10개를 달면 새 이모티콘은 막고, 이미 단 것은 뗄 수 있다', async () => {
-    const full = REACTION_EMOJIS.slice(0, 10).map(({ emoji }) => ({ emoji, userIds: [ME] }))
+    const emojis = ['👍', '❤️', '😂', '😮', '😢', '😭', '😡', '😍', '🤔', '👀']
+    const full = emojis.map((emoji) => ({ emoji, userIds: [ME] }))
     await open([message(1, { reactions: full })])
 
-    expect(choice('☕').props.disabled).toBe(true)
-    expect(choice('👍').props.disabled).toBe(false)
     expect(textOf(page.root)).toContain('10/10')
+    picker.select('☕')
+    picker.select('👍')
+    await flush()
+
+    expect(addChatReaction).not.toHaveBeenCalled()
+    expect(removeChatReaction).toHaveBeenCalledExactlyOnceWith(1, '👍')
+    expect(textOf(page.root)).toContain('9/10')
   })
 
   it('연달아 눌러도 한 번만 보내고, 실패하면 달지 않고 이유를 알린다', async () => {
     addChatReaction.mockRejectedValue(new Error('서버에 연결할 수 없어요.'))
     await open([message(1)])
 
-    choice('👍').props.onClick()
-    choice('👍').props.onClick()
+    picker.select('👍')
+    picker.select('👍')
     await flush()
 
     expect(addChatReaction).toHaveBeenCalledOnce()
