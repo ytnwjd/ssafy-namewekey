@@ -1,5 +1,6 @@
 """채팅 serializer. WebSocket chat.message의 message도 ChatMessageSerializer 모양이다."""
 
+import emoji as emoji_data
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
@@ -8,30 +9,6 @@ from apps.accounts.models import User
 from apps.chat.models import ChatMessage, ChatRoom
 from apps.common.permissions import MAX_BIGINT
 from apps.profiles.images import ProfileImageField
-
-# 달 수 있는 이모티콘. 화면의 선택 창(frontend/src/utils/chatReactions.js)과 같게 둔다
-REACTION_EMOJIS = [
-    "👍",
-    "❤️",
-    "😂",
-    "😮",
-    "😢",
-    "😭",
-    "😡",
-    "😍",
-    "🤔",
-    "👀",
-    "🎉",
-    "👏",
-    "🙏",
-    "💪",
-    "🔥",
-    "💯",
-    "✅",
-    "🚀",
-    "🍀",
-    "☕",
-]
 
 
 class ChatSenderSerializer(MaskedUserMixin, serializers.ModelSerializer):
@@ -177,10 +154,24 @@ class ChatRoomBrowseSerializer(serializers.ModelSerializer):
         fields = ["id", "name", "room_type", "description", "is_joined", "member_count"]
 
 
-class ChatReactionWriteSerializer(serializers.Serializer):
-    """이모티콘 달기 · 떼기 요청."""
+# 표준 표기(fully_qualified)와 피부색 같은 낱개 조각(component)만 받는다.
+# "❤"처럼 덜 갖춰진 표기까지 받으면 같은 그림이 두 개로 갈라진다
+REACTION_STATUSES = {
+    emoji_data.STATUS["component"],
+    emoji_data.STATUS["fully_qualified"],
+}
 
-    emoji = serializers.ChoiceField(choices=REACTION_EMOJIS)
+
+class ChatReactionWriteSerializer(serializers.Serializer):
+    """이모티콘 달기 · 떼기 요청. 유니코드 이모지 하나면 모두 된다."""
+
+    emoji = serializers.CharField(max_length=16)
+
+    def validate_emoji(self, value):
+        """이모지 한 개인지. 글자나 이모지 여러 개는 받지 않는다."""
+        if emoji_data.EMOJI_DATA.get(value, {}).get("status") not in REACTION_STATUSES:
+            raise serializers.ValidationError("이모티콘 하나만 달 수 있어요.")
+        return value
 
 
 class ChatReactionResponseSerializer(serializers.Serializer):
