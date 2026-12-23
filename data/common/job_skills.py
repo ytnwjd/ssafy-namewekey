@@ -147,12 +147,75 @@ def explicit_alternative(fragment):
     return sorted(slugs)
 
 
+
+def _extract_matching_skills(text):
+    """Normalize matching candidates without changing ML detections."""
+    detected = extract_skills(text)
+
+    if "spring" not in detected or "spring-boot" not in detected:
+        return detected
+
+    masked = re.sub(
+        r"Spring\s+Framework\s*\(\s*Spring[\s-]*Boot\s*\)",
+        " ",
+        text,
+        flags=re.IGNORECASE,
+    )
+
+    masked = re.sub(
+        r"Spring[\s-]*Boot",
+        " ",
+        masked,
+        flags=re.IGNORECASE,
+    )
+
+    if "spring" not in extract_skills(masked):
+        return [slug for slug in detected if slug != "spring"]
+
+    return detected
+
+
+def _has_ambiguous_skill_list(text):
+    return bool(_ambiguous_skill_list_lines(text))
+
+
+def _ambiguous_skill_list_lines(text):
+    """Return only lines whose list semantics cannot be safely closed."""
+    ambiguous = []
+    for line in re.split(r"[\n;；]+", text):
+        line = line.strip()
+        if not line:
+            continue
+
+        if "/" in line:
+            parts = line.split("/")
+            if sum(bool(extract_skills(part)) for part in parts) >= 2:
+                ambiguous.append(line)
+                continue
+
+        for match in re.finditer(r"등(?:을|의|과|이나)?(?=\s|$)", line):
+            prefix = line[:match.start()]
+            if "," in prefix or "，" in prefix:
+                if len(extract_skills(prefix)) >= 2:
+                    ambiguous.append(line)
+                    break
+
+    return ambiguous
+
+
 def extract_job_skills(raw_text):
     """원문에서 후보를 계산하며 정답 파일에는 접근하지 않는다."""
     sections = split_job_sections(raw_text)
 
     detected_required = extract_skills(sections["required_text"])
     detected_preferred = extract_skills(sections["preferred_text"])
+
+    matching_required = _extract_matching_skills(
+        sections["required_text"]
+    )
+    matching_preferred = _extract_matching_skills(
+        sections["preferred_text"]
+    )
 
     reasons = set()
     evidence = []
@@ -169,6 +232,17 @@ def extract_job_skills(raw_text):
     for field in ("required", "preferred"):
         text = sections[f"{field}_text"]
 
+        ambiguous_lines = _ambiguous_skill_list_lines(text)
+        if ambiguous_lines:
+            reasons.add("AMBIGUOUS_SKILL_LIST_REVIEW_REQUIRED")
+            for ambiguous_line in ambiguous_lines:
+                evidence.append({
+                    "section": field,
+                    "text": ambiguous_line,
+                    "detected_skills": _extract_matching_skills(ambiguous_line),
+                    "reason_codes": ["AMBIGUOUS_SKILL_LIST_REVIEW_REQUIRED"],
+                })
+
         # 학력·경력 등과 기술 조건이 구분된 조각에서 검토한다.
         # 모든 자연어 조건을 해석하는 파서는 아니다.
         fragments = [
@@ -181,7 +255,7 @@ def extract_job_skills(raw_text):
             if not fragment:
                 continue
 
-            detected = extract_skills(fragment)
+            detected = _extract_matching_skills(fragment)
             if not detected:
                 continue
 
@@ -233,10 +307,10 @@ def extract_job_skills(raw_text):
         slug for item in evidence for slug in item["detected_skills"]
     } | grouped
     review_required_candidates = [
-        slug for slug in detected_required if slug not in ambiguous_slugs
+        slug for slug in matching_required if slug not in ambiguous_slugs
     ]
     review_preferred_candidates = [
-        slug for slug in detected_preferred
+        slug for slug in matching_preferred
         if slug not in ambiguous_slugs and slug not in set(detected_required)
     ]
 
@@ -247,10 +321,10 @@ def extract_job_skills(raw_text):
         required_candidates = []
         preferred_candidates = []
     else:
-        required_candidates = [slug for slug in detected_required if slug not in grouped]
+        required_candidates = [slug for slug in matching_required if slug not in grouped]
         required_set = set(required_candidates)
         preferred_candidates = [
-            slug for slug in detected_preferred
+            slug for slug in matching_preferred
             if slug not in required_set and slug not in grouped
         ]
 

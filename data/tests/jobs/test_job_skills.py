@@ -252,6 +252,71 @@ class JobSkillsTests(unittest.TestCase):
         self.assertEqual(result["required_skill_candidates"], [])
         self.assertEqual(result["review_only_required_candidates"], ["python"])
 
+    def test_spring_boot_does_not_require_parent_spring(self):
+        result = extract_job_skills("자격요건\nSpring Boot")
+        self.assertEqual(result["detected_required_skills"], ["spring", "spring-boot"])
+        self.assertEqual(result["required_skill_candidates"], ["spring-boot"])
+
+    def test_spring_framework_spring_boot_parent_is_not_double_scored(self):
+        result = extract_job_skills("자격요건\nSpring Framework(Spring Boot)")
+        self.assertEqual(result["detected_required_skills"], ["spring", "spring-boot"])
+        self.assertEqual(result["required_skill_candidates"], ["spring-boot"])
+
+    def test_independent_spring_and_spring_boot_requirements_are_preserved(self):
+        result = extract_job_skills("자격요건\nSpring과 Spring Boot")
+        self.assertEqual(result["required_skill_candidates"], ["spring", "spring-boot"])
+
+    def test_spring_data_jpa_remains_a_distinct_requirement(self):
+        result = extract_job_skills("자격요건\nSpring Data JPA")
+        self.assertEqual(
+            result["required_skill_candidates"],
+            ["spring", "spring-data-jpa", "jpa"],
+        )
+
+    def test_open_ended_language_list_is_held_for_review(self):
+        result = extract_job_skills(
+            "자격요건\nPython, TypeScript 등 하나 이상의 프로그래밍 언어"
+        )
+        self.assertTrue(result["review_required"])
+        self.assertIn("AMBIGUOUS_SKILL_LIST_REVIEW_REQUIRED", result["review_reasons"])
+        self.assertEqual(result["required_skill_candidates"], [])
+        self.assertEqual(result["alternative_skill_groups"], [])
+        self.assertTrue(any(
+            evidence["text"].startswith("Python, TypeScript")
+            and "AMBIGUOUS_SKILL_LIST_REVIEW_REQUIRED" in evidence["reason_codes"]
+            for evidence in result["review_evidence"]
+        ))
+
+    def test_open_ended_queue_and_cloud_lists_are_not_closed_or_groups(self):
+        for text, skills in (
+            ("Kafka, SQS, RabbitMQ 등 메시지 큐", ["kafka", "rabbitmq"]),
+            ("AWS, GCP 등 클라우드 환경", ["aws", "gcp"]),
+        ):
+            with self.subTest(text=text):
+                result = extract_job_skills(f"자격요건\n{text}")
+                self.assertTrue(result["review_required"])
+                self.assertIn("AMBIGUOUS_SKILL_LIST_REVIEW_REQUIRED", result["review_reasons"])
+                self.assertEqual(result["required_skill_candidates"], [])
+                self.assertEqual(result["alternative_skill_groups"], [])
+                self.assertEqual(result["detected_required_skills"], skills)
+
+    def test_slash_list_is_held_without_creating_an_or_group(self):
+        result = extract_job_skills("자격요건\nJavaScript / TypeScript")
+        self.assertTrue(result["review_required"])
+        self.assertIn("AMBIGUOUS_SKILL_LIST_REVIEW_REQUIRED", result["review_reasons"])
+        self.assertEqual(result["required_skill_candidates"], [])
+        self.assertEqual(result["alternative_skill_groups"], [])
+
+    def test_database_terms_are_not_treated_as_open_ended_lists(self):
+        for text, expected in (
+            ("MySQL 등 RDBMS", ["mysql"]),
+            ("PostgreSQL 등 관계형 데이터베이스", ["postgresql"]),
+        ):
+            with self.subTest(text=text):
+                result = extract_job_skills(f"자격요건\n{text}")
+                self.assertFalse(result["review_required"])
+                self.assertEqual(result["required_skill_candidates"], expected)
+
 
 
 
