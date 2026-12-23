@@ -12,14 +12,14 @@ from django.utils import timezone
 
 from apps.chat.models import ChatMessage, ChatMessageReaction, ChatRoom
 from apps.chat.reactions import REACTION_MAX
-from apps.chat.serializers import REACTION_EMOJIS
 from apps.chat.services import send_message
 from apps.chat.tests import test_consumer as ws
 from apps.chat.tests.test_rooms_messages import client_for, make_room, member, messages_url
 
 pytestmark = pytest.mark.django_db
 
-THUMB, HEART = REACTION_EMOJIS[:2]
+EMOJIS = "👍 ❤️ 😂 😮 😢 😭 😡 😍 🤔 👀 🎉 👏 🙏 💪 🔥".split()
+THUMB, HEART = EMOJIS[:2]
 
 
 def url(message_id):
@@ -77,26 +77,35 @@ def test_remove_keeps_other_users_reaction(classroom, me, message):
 
 
 def test_limit_is_ten_kinds_per_user_and_message(classroom, me, room, message):
-    for emoji in REACTION_EMOJIS[:REACTION_MAX]:
+    for emoji in EMOJIS[:REACTION_MAX]:
         assert add(me, message.pk, emoji).status_code == 200
 
-    over = add(me, message.pk, REACTION_EMOJIS[REACTION_MAX])
+    over = add(me, message.pk, EMOJIS[REACTION_MAX])
 
     assert REACTION_MAX == 10
     assert (over.status_code, over.json()["code"]) == (400, "CHAT_REACTION_LIMIT")
     # 이미 단 것은 다시 눌러도 막지 않고, 하나 떼면 다른 것을 달 수 있다
     assert add(me, message.pk, THUMB).status_code == 200
     remove(me, message.pk, THUMB)
-    assert add(me, message.pk, REACTION_EMOJIS[REACTION_MAX]).status_code == 200
+    assert add(me, message.pk, EMOJIS[REACTION_MAX]).status_code == 200
     # 제한은 사람 · 메시지마다 따로다
     assert add(member("친구", classroom), message.pk).status_code == 200
     assert add(me, send_message(me, room, "다음").pk).status_code == 200
 
 
-@pytest.mark.parametrize("emoji", ["", "👻", "글자", "👍👍"])
-def test_unknown_emoji_is_rejected(me, message, emoji):
+@pytest.mark.parametrize("emoji", ["", "글자", "a", "1", "👍👍", "❤"])
+def test_only_one_real_emoji_is_accepted(me, message, emoji):
     assert add(me, message.pk, emoji).status_code == 400
     assert not ChatMessageReaction.objects.exists()
+
+
+# 피부색 · 이어 붙인 이모지 · 국기 · 키캡 · 가장 긴 것
+@pytest.mark.parametrize("emoji", ["👻", "👍🏽", "👨‍👩‍👧‍👦", "🇰🇷", "1️⃣", "👩🏻‍❤️‍💋‍👨🏿", "🏴󠁧󠁢󠁥󠁮󠁧󠁿"])
+def test_any_unicode_emoji_can_be_used(me, message, emoji):
+    response = add(me, message.pk, emoji)
+
+    assert response.json()["data"]["reactions"] == [{"emoji": emoji, "user_ids": [me.pk]}]
+    assert remove(me, message.pk, emoji).json()["data"]["reactions"] == []
 
 
 @pytest.mark.parametrize("target", ["not_member", "other_class", "missing", "huge"])
@@ -161,9 +170,9 @@ def test_message_list_query_count_does_not_grow(me, room, django_assert_max_num_
 
 @pytest.mark.django_db(transaction=True, serialized_rollback=True)
 def test_concurrent_adds_do_not_exceed_the_limit(me, message):
-    for emoji in REACTION_EMOJIS[: REACTION_MAX - 1]:
+    for emoji in EMOJIS[: REACTION_MAX - 1]:
         add(me, message.pk, emoji)
-    candidates = REACTION_EMOJIS[REACTION_MAX : REACTION_MAX + 4]
+    candidates = EMOJIS[REACTION_MAX : REACTION_MAX + 4]
     barrier = Barrier(len(candidates))
 
     def attempt(emoji):
