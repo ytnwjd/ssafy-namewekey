@@ -188,23 +188,20 @@ docker compose -f docker-compose.yml -f docker-compose-kafka.yml -f docker-compo
 
 ### 실제 Bluesky 통합 실행
 
-서비스 PostgreSQL과 Django를 같은 DB로 사용하려면 repository root에서
-`docker-compose.yml`과 `docker-compose.bluesky.yml`을 함께 사용한다. 이 overlay는
-격리 검증용 기본 네트워크에 `10.200.0.0/24`를 지정하고, 기존 Docker 네트워크나
-볼륨을 삭제하지 않는다. 호스트/VPN과 겹치는 경우 `BLUESKY_VERIFY_SUBNET`과
-`BLUESKY_VERIFY_NETWORK`만 바꾼다.
+Bluesky는 뉴스 전용 data Compose가 아닌 저장소 루트에서 실행한다.
+기존 서비스와 같은 Compose 프로젝트명과 환경 파일을 사용한다.
 
 ```bash
-docker compose --profile bluesky -p wekey-bluesky-e2e \
-  -f docker-compose.yml -f docker-compose.bluesky.yml up -d --build
-docker compose --profile bluesky -p wekey-bluesky-e2e \
-  -f docker-compose.yml -f docker-compose.bluesky.yml run --rm bluesky-job-submit
+docker compose -f docker-compose.yml -f docker-compose.bluesky.yml \
+  --profile bluesky up -d --build
 ```
 
-`bluesky-kafka-init`은 `bluesky.raw`와 `bluesky.dlq`를 만들고, collector는
-`wss://jetstream2.us-east.bsky.network/subscribe`에 접속해 cursor를
-`bluesky-cursor` 볼륨에 유지한다. Flink의 `KAFKA_TOPIC_BLUESKY`와
-`KAFKA_CONSUMER_GROUP`은 collector와 submitter에서 동일해야 한다. 이 overlay는
-`ELASTICSEARCH_URL`을 비워 PostgreSQL sink만 사용하며, checkpoint는
-`bluesky-checkpoints`에 저장한다. ES를 사용하는 기존 경로는
-`data/docker-compose-elasticsearch.yml`을 별도로 합성한다.
+`bluesky-job-submit`이 초기 Job 제출을 담당하므로 별도의 `run --rm`
+명령을 실행하지 않는다. `bluesky-kafka-init`은 raw/DLQ topic을 생성한다.
+Collector의 raw topic과 Flink의 raw topic을 일치시키고 Flink consumer group을
+유지한다. PostgreSQL sink는 Django 서비스 DB를 사용하며 checkpoint와 cursor는
+named volume에 저장된다. 네트워크는 Compose 프로젝트의 기본 네트워크를
+사용한다. 이 overlay는 Elasticsearch sink를 활성화하지 않는다.
+
+재시작 정책과 체크포인트 복원 절차는
+[Bluesky 운영 안내](../README.md)를 참고한다.

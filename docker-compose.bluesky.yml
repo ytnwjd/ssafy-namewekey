@@ -5,6 +5,7 @@ services:
   bluesky-zookeeper:
     image: confluentinc/cp-zookeeper:7.6.1
     profiles: [bluesky]
+    restart: unless-stopped
     environment:
       ZOOKEEPER_CLIENT_PORT: 2181
       ZOOKEEPER_TICK_TIME: 2000
@@ -16,6 +17,7 @@ services:
   bluesky-kafka:
     image: confluentinc/cp-kafka:7.6.1
     profiles: [bluesky]
+    restart: unless-stopped
     depends_on: [bluesky-zookeeper]
     ports:
       - "127.0.0.1:${KAFKA_HOST_PORT:-9092}:9092"
@@ -80,6 +82,7 @@ services:
       dockerfile: consumer/Dockerfile
     image: wekey-bluesky-flink:1.19.3
     profiles: [bluesky]
+    restart: unless-stopped
     command: jobmanager
     user: "0:0"
     depends_on:
@@ -98,8 +101,8 @@ services:
         parallelism.default: 1
         state.checkpoints.dir: file:///opt/flink/checkpoints
         restart-strategy.type: fixed-delay
-        restart-strategy.fixed-delay.attempts: 10
-        restart-strategy.fixed-delay.delay: 5 s
+        restart-strategy.fixed-delay.attempts: 12
+        restart-strategy.fixed-delay.delay: 15 s
       KAFKA_BOOTSTRAP_SERVERS: bluesky-kafka:29092
       KAFKA_TOPIC_BLUESKY: ${KAFKA_TOPIC_BLUESKY:-bluesky.raw}
       KAFKA_TOPIC_BLUESKY_DLQ: ${KAFKA_TOPIC_BLUESKY_DLQ:-bluesky.dlq}
@@ -124,6 +127,7 @@ services:
   bluesky-taskmanager:
     image: wekey-bluesky-flink:1.19.3
     profiles: [bluesky]
+    restart: unless-stopped
     command: taskmanager
     user: "0:0"
     depends_on:
@@ -154,7 +158,9 @@ services:
       FLINK_PROPERTIES: |-
         jobmanager.rpc.address: bluesky-jobmanager
         rest.address: bluesky-jobmanager
-    command: [/opt/flink/bin/flink, run, -d, -py, /opt/flink/usrlib/consumer/run_bluesky_job.py]
+    command: [python3, /opt/flink/usrlib/consumer/bluesky_submit.py]
+    volumes:
+      - bluesky-checkpoints:/opt/flink/checkpoints:ro
     restart: "no"
     networks: [default]
 

@@ -1,9 +1,8 @@
 from django.db import migrations
 
-
 SQL = """
 CREATE TABLE IF NOT EXISTS bluesky_skill_mention (
-    skill_id bigint NOT NULL REFERENCES skill(id),
+    skill_id bigint NOT NULL,
     window_size text NOT NULL CHECK (window_size IN ('1m', '1h', '24h')),
     window_start timestamptz NOT NULL,
     mention_count bigint NOT NULL CHECK (mention_count >= 0),

@@ -38,6 +38,20 @@ class BlueskySocialSkillsTests(unittest.TestCase):
                     extract_bluesky_skills(text),
                 )
 
+    def test_golang_case_and_boundaries(self):
+        for text in ("golang", "GOLANG", "Golang", "#golang"):
+            with self.subTest(text=text):
+                self.assertIn("go", extract_bluesky_skills(text))
+
+        for text in ("golangish", "mygolang", "https://example.com/golang"):
+            with self.subTest(text=text):
+                self.assertNotIn("go", extract_bluesky_skills(text))
+
+        self.assertEqual(
+            extract_bluesky_skills("Golang golang GOLANG Go programming").count("go"), 1
+        )
+        self.assertEqual(make_skill_id_extractor({"go": "2"})("golang"), ["2"])
+
     def test_url_not_counted(self):
         text = "Read https://example.com/python.html"
         slugs = extract_bluesky_skills(text)

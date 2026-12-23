@@ -24,9 +24,11 @@ _C_CONTEXT = re.compile(
     r")"
 )
 
+_GOLANG_ALIAS = re.compile(r"(?<!\w)golang(?!\w)", re.IGNORECASE)
+
 _GO_CONTEXT = re.compile(
     r"(?<!\w)(?:"
-    r"Golang(?!\w)"
+    r"(?i:Golang)(?!\w)"
     r"|Go\s*언어"
     r"|고랭"
     r"|Go\s+(?i:language|programming|compiler|developer|module|code)\b"
@@ -40,6 +42,8 @@ def extract_bluesky_skills(text: str) -> list[str]:
     """Apply social-media-specific precision rules."""
     cleaned = _URL_PATTERN.sub(" ", text)
     slugs = extract_skills(cleaned)
+    if _GOLANG_ALIAS.search(cleaned) and "go" not in slugs:
+        slugs = [*slugs, "go"]
 
     return [
         slug for slug in slugs

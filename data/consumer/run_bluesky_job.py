@@ -53,10 +53,7 @@ def build_job(
     timed = attach_event_time(validated)
     filtered = attach_skill_filter(timed, extract)
     unique = attach_dedup(filtered)
-    windows = attach_windows(
-        unique,
-        timestamps_assigned=True,
-    )
+    windows = attach_windows(unique)
     outputs = attach_es_sinks(windows, es_endpoint) if es_endpoint else {}
 
     if pg_enabled:

@@ -87,7 +87,7 @@ def attach_event_time(validated_posts):
     )
 
 
-def attach_windows(unique_posts, *, timestamps_assigned=False):
+def attach_windows(unique_posts):
     from pyflink.common import Duration, Time, Types, WatermarkStrategy
     from pyflink.common.watermark_strategy import TimestampAssigner
     from pyflink.datastream import OutputTag
