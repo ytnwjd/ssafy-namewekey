@@ -250,5 +250,66 @@ class JobSectionsTests(unittest.TestCase):
         self.assertEqual(len(result["blocking_unknown_headings"]), 1)
 
 
+
+
+class ObservedHeadingRegressionTests(unittest.TestCase):
+
+    def test_required_capability_heading(self):
+        from data.common.job_sections import split_job_sections
+
+        result = split_job_sections(
+            chr(10).join(["[ 주요 역량 ]", "Python 개발 경험"])
+        )
+
+        self.assertEqual(result["required_heading_count"], 1)
+        self.assertEqual(result["required_text"], "Python 개발 경험")
+
+    def test_explicit_preferred_heading(self):
+        from data.common.job_sections import split_job_sections
+
+        result = split_job_sections(chr(10).join([
+            "자격요건", "Python",
+            "[우리는 이런 부분을 더 중요하게 봅니다]",
+            "Docker",
+        ]))
+
+        self.assertEqual(result["required_text"], "Python")
+        self.assertEqual(result["preferred_text"], "Docker")
+
+    def test_application_documents_are_not_skills(self):
+        from data.common.job_sections import split_job_sections
+
+        result = split_job_sections(chr(10).join([
+            "자격요건", "Python",
+            "[필수 제출서류]", "Java 프로젝트 포트폴리오",
+        ]))
+
+        self.assertEqual(result["required_text"], "Python")
+        self.assertFalse(result["blocking_unknown_headings"])
+
+    def test_generic_stack_inside_requirements_is_reviewed(self):
+        from data.common.job_sections import split_job_sections
+
+        for heading in ("[사용기술]", "[ Tech stack ]"):
+            with self.subTest(heading=heading):
+                result = split_job_sections(chr(10).join([
+                    "자격요건", "Python", heading, "Java",
+                ]))
+
+                self.assertEqual(result["required_text"], "Python")
+                self.assertTrue(result["blocking_unknown_headings"])
+
+    def test_current_stack_is_not_required(self):
+        from data.common.job_sections import split_job_sections
+
+        result = split_job_sections(chr(10).join([
+            "자격요건", "Python",
+            "[지금 우리가 쓰는 기술]", "Java",
+        ]))
+
+        self.assertEqual(result["required_text"], "Python")
+        self.assertFalse(result["blocking_unknown_headings"])
+
+
 if __name__ == "__main__":
     unittest.main()

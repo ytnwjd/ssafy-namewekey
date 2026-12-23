@@ -10,6 +10,7 @@ ALIASES = {
         "Requirements", "Qualifications",
         "Required Qualifications",
         "필수 자격", "필수 자격요건", "필수 기술",
+        "주요 역량",
     ),
     "preferred": (
         "우대사항", "우대요건",
@@ -22,6 +23,7 @@ ALIASES = {
         "이런 분이면 더욱 좋습니다", "이런 경험이 있다면 더 좋아요",
         "이런 분들을 환영해요(우대 조건)",
         "이런 경험은 더 잘 맞아요(우대 조건)",
+        "우리는 이런 부분을 더 중요하게 봅니다",
     ),
     "other": (
         "포지션 상세", "회사 소개", "팀 소개",
@@ -39,6 +41,11 @@ ALIASES = {
         "혜택 및 복지", "복리후생", "Benefits",
         "채용 전형", "전형절차", "채용절차",
         "근무 조건", "근무환경", "지원 안내", "지원방법",
+        "필수 제출서류", "전형 안내",
+        "지원시 참고사항", "지원 전 확인해주세요!",
+        "이력서 작성 방법", "근무 위치 안내",
+        "채용조건", "고용조건", "유의사항",
+        "원티드랩 더 자세히 확인하기",
     ),
 }
 
@@ -71,10 +78,19 @@ CANDIDATE_HEADINGS = {
     heading_key("이런 분과 함께 일하고 싶습니다"),
     heading_key("우리는 이런 동료를 찾아요"),
 }
-STACK_HEADINGS = {heading_key("이런 기술 스택을 사용해요")}
+STACK_HEADINGS = {
+    heading_key(value)
+    for value in (
+        "이런 기술 스택을 사용해요",
+        "지금 우리가 쓰는 기술",
+        "토스뱅크가 사용하는 툴",
+        "토스플레이스에서 사용하는 기술",
+    )
+}
 # Generic stack/environment labels may be mandatory inside qualifications.
 AMBIGUOUS_STACK_HEADINGS = {
     heading_key("기술 스택"), heading_key("개발 환경"),
+    heading_key("Tech stack"), heading_key("사용기술"),
 }
 
 
