@@ -9,6 +9,30 @@ from apps.chat.models import ChatMessage, ChatRoom
 from apps.common.permissions import MAX_BIGINT
 from apps.profiles.images import ProfileImageField
 
+# 달 수 있는 이모티콘. 화면의 선택 창(frontend/src/utils/chatReactions.js)과 같게 둔다
+REACTION_EMOJIS = [
+    "👍",
+    "❤️",
+    "😂",
+    "😮",
+    "😢",
+    "😭",
+    "😡",
+    "😍",
+    "🤔",
+    "👀",
+    "🎉",
+    "👏",
+    "🙏",
+    "💪",
+    "🔥",
+    "💯",
+    "✅",
+    "🚀",
+    "🍀",
+    "☕",
+]
+
 
 class ChatSenderSerializer(MaskedUserMixin, serializers.ModelSerializer):
     """보낸 사람. 탈퇴했거나 system 메시지면 null. 시연 마스킹이면 미동의 사용자를 가린다."""
@@ -27,12 +51,32 @@ def visible_content(message):
     return message.content
 
 
+class ChatReactionSerializer(serializers.Serializer):
+    """이모티콘 하나와 단 사람들. 화면은 user_ids로 개수와 내가 달았는지를 안다."""
+
+    emoji = serializers.CharField()
+    user_ids = serializers.ListField(child=serializers.IntegerField())
+
+
+def group_reactions(message):
+    """메시지의 반응을 이모티콘별로 묶는다. 먼저 달린 이모티콘부터."""
+    # 숨긴 · 삭제된 메시지는 본문처럼 반응도 보내지 않는다
+    if message.is_hidden or message.deleted_at is not None:
+        return []
+
+    grouped = {}
+    for reaction in sorted(message.reactions.all(), key=lambda reaction: reaction.pk):
+        grouped.setdefault(reaction.emoji, []).append(reaction.user_id)
+    return [{"emoji": emoji, "user_ids": user_ids} for emoji, user_ids in grouped.items()]
+
+
 class ChatMessageSerializer(serializers.ModelSerializer):
     """메시지 한 개."""
 
     content = serializers.SerializerMethodField()
     is_deleted = serializers.SerializerMethodField()
     sender = ChatSenderSerializer(read_only=True, allow_null=True)
+    reactions = serializers.SerializerMethodField()
 
     class Meta:
         model = ChatMessage
@@ -44,6 +88,7 @@ class ChatMessageSerializer(serializers.ModelSerializer):
             "is_hidden",
             "is_deleted",
             "sender",
+            "reactions",
             "created_at",
         ]
 
@@ -56,6 +101,11 @@ class ChatMessageSerializer(serializers.ModelSerializer):
     def get_is_deleted(self, message):
         """보낸 사람이 지운 메시지인지."""
         return message.deleted_at is not None
+
+    @extend_schema_field(ChatReactionSerializer(many=True))
+    def get_reactions(self, message):
+        """이모티콘별로 단 사람들."""
+        return group_reactions(message)
 
 
 class ChatLastMessageSerializer(serializers.ModelSerializer):
@@ -125,6 +175,19 @@ class ChatRoomBrowseSerializer(serializers.ModelSerializer):
     class Meta:
         model = ChatRoom
         fields = ["id", "name", "room_type", "description", "is_joined", "member_count"]
+
+
+class ChatReactionWriteSerializer(serializers.Serializer):
+    """이모티콘 달기 · 떼기 요청."""
+
+    emoji = serializers.ChoiceField(choices=REACTION_EMOJIS)
+
+
+class ChatReactionResponseSerializer(serializers.Serializer):
+    """달거나 뗀 뒤 이 메시지의 반응."""
+
+    message_id = serializers.IntegerField()
+    reactions = ChatReactionSerializer(many=True)
 
 
 class ChatReadSerializer(serializers.Serializer):

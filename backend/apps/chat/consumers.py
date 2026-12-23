@@ -3,6 +3,7 @@
 받는 이벤트: chat.send {content, client_id}
 보내는 이벤트: chat.ready {} (연결을 받아 줬을 때 한 번, 나만)
             chat.message {message, client_id} (방 전체)
+            chat.reaction {message_id, emoji, user_id, added} (방 전체, 이모티콘을 달거나 뗐을 때)
             chat.error {code, message, details, client_id} (보낸 사람만)
 
 권한은 연결할 때와 메시지를 보낼 때마다 확인한다. 연결 중에 비활성 · 승인 취소 ·
@@ -180,6 +181,18 @@ class ChatConsumer(JsonWebsocketConsumer):
         """방 그룹에 온 새 메시지를 이 연결로 보낸다."""
         self.send_json(
             {"type": "chat.message", "message": event["message"], "client_id": event["client_id"]}
+        )
+
+    def chat_reaction(self, event):
+        """방 그룹에 온 이모티콘 변경을 이 연결로 보낸다. 달기 · 떼기는 REST로 한다."""
+        self.send_json(
+            {
+                "type": "chat.reaction",
+                "message_id": event["message_id"],
+                "emoji": event["emoji"],
+                "user_id": event["user_id"],
+                "added": event["added"],
+            }
         )
 
     def send_error(self, error, client_id):
