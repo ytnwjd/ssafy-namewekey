@@ -2,9 +2,12 @@
 <script setup>
 import { ArrowLeft, Send } from '@lucide/vue'
 import Button from 'primevue/button'
+import { useToast } from 'primevue/usetoast'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 
+import { addChatReaction, removeChatReaction } from '@/api/chat'
+import ChatReactions from '@/components/chat/ChatReactions.vue'
 import { useChatMessages } from '@/composables/useChatMessages'
 import { useChatSocket } from '@/composables/useChatSocket'
 import { useAuthStore } from '@/stores/auth'
@@ -17,6 +20,7 @@ import {
   startsDay,
   startsGroup,
 } from '@/utils/chat'
+import { canReact } from '@/utils/chatReactions'
 import { formatDate, formatLongDate, formatTime } from '@/utils/date'
 
 const props = defineProps({
@@ -26,6 +30,7 @@ const props = defineProps({
 const emit = defineEmits(['message', 'read'])
 
 const auth = useAuthStore()
+const toast = useToast()
 const roomId = toRef(() => props.room.id)
 
 // 메시지 불러오기는 composable, 이 컴포넌트는 화면만 맡는다
@@ -40,6 +45,7 @@ const scroller = ref(null)
 
 const { status, send } = useChatSocket(roomId, {
   onMessage: receive,
+  onReaction: receiveReaction,
   onError: handleError,
   // 다시 연결되면 끊긴 동안 온 메시지를 채운다
   onOpen: () => {
@@ -77,6 +83,32 @@ async function scrollToBottom() {
 
   if (scroller.value) {
     scroller.value.scrollTop = scroller.value.scrollHeight
+  }
+}
+
+// 스크롤이 움직이면 이모티콘 선택 창이 닫힌다 → 열려 있는 동안은 미뤘다가 닫힐 때 내려간다
+// 다른 메시지의 창으로 바로 옮기면 새 창이 열린 뒤에 앞 창이 닫힌다 → 열린 수로 센다
+let openPickers = 0
+let followLater = false
+
+function followBottom() {
+  if (openPickers) {
+    followLater = true
+  } else {
+    scrollToBottom()
+  }
+}
+
+function openPicker() {
+  openPickers += 1
+}
+
+function closePicker() {
+  openPickers -= 1
+
+  if (!openPickers && followLater) {
+    followLater = false
+    scrollToBottom()
   }
 }
 
@@ -136,7 +168,59 @@ function receive(message, clientId) {
   emitRead()
 
   if (follow) {
-    scrollToBottom()
+    followBottom()
+  }
+}
+
+/** 이모티콘이 바뀌었다. 맨 아래를 보고 있었으면 새 줄이 가려지지 않게 따라 내려간다. */
+function applyReaction(change) {
+  const follow = isNearBottom()
+
+  history.react(change)
+
+  if (follow) {
+    followBottom()
+  }
+}
+
+// 응답을 기다리는 "메시지:이모티콘". 같은 것을 연달아 눌러도 한 번만 보낸다
+const reacting = new Set()
+
+// "메시지:이모티콘"마다 내 반응 알림을 받은 횟수.
+// 같은 계정의 다른 탭에서 바꾼 알림이 내 응답보다 먼저 올 수 있어서, 요청하는 동안 알림이 왔으면
+// 응답 대신 알림을 최신 상태로 본다
+const myReactionEvents = new Map()
+
+function receiveReaction(change) {
+  if (change.userId === auth.user?.id) {
+    const key = `${change.messageId}:${change.emoji}`
+    myReactionEvents.set(key, (myReactionEvents.get(key) ?? 0) + 1)
+  }
+
+  applyReaction(change)
+}
+
+async function toggleReaction(message, emoji, added) {
+  const key = `${message.id}:${emoji}`
+
+  if (reacting.has(key)) {
+    return
+  }
+
+  reacting.add(key)
+  const seen = myReactionEvents.get(key) ?? 0
+
+  try {
+    await (added ? addChatReaction : removeChatReaction)(message.id, emoji)
+
+    // 그사이 알림이 왔으면 이미 반영됐다. 알림이 끊겼을 때만 응답대로 바꾼다
+    if ((myReactionEvents.get(key) ?? 0) === seen) {
+      applyReaction({ messageId: message.id, emoji, userId: auth.user.id, added })
+    }
+  } catch (failure) {
+    toast.add({ severity: 'error', summary: failure.message, life: 5000 })
+  } finally {
+    reacting.delete(key)
   }
 }
 
@@ -261,7 +345,19 @@ watch(
               </template>
               <span class="bubble-row">
                 <span class="bubble">{{ messageText(message) }}</span>
-                <time class="time" :datetime="message.createdAt">
+                <ChatReactions
+                  v-if="canReact(message)"
+                  :reactions="message.reactions"
+                  :user-id="auth.user?.id"
+                  @toggle="(emoji, added) => toggleReaction(message, emoji, added)"
+                  @open="openPicker"
+                  @close="closePicker"
+                >
+                  <time class="time" :datetime="message.createdAt">
+                    {{ formatTime(message.createdAt) }}
+                  </time>
+                </ChatReactions>
+                <time v-else class="time" :datetime="message.createdAt">
                   {{ formatTime(message.createdAt) }}
                 </time>
               </span>

@@ -13,6 +13,7 @@ daphne==4.2.3
 django-environ==0.14.0
 psycopg[binary]==3.3.9
 PyYAML==6.0.3
+emoji==2.16.0  # 채팅 이모티콘이 실제 이모지인지 확인
 pillow==12.3.0
 confluent-kafka==2.16.2
 

@@ -188,20 +188,6 @@ docker compose -f docker-compose.yml -f docker-compose-kafka.yml -f docker-compo
 
 ### 실제 Bluesky 통합 실행
 
-Bluesky는 뉴스 전용 data Compose가 아닌 저장소 루트에서 실행한다.
-기존 서비스와 같은 Compose 프로젝트명과 환경 파일을 사용한다.
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.bluesky.yml \
-  --profile bluesky up -d --build
-```
-
-`bluesky-job-submit`이 초기 Job 제출을 담당하므로 별도의 `run --rm`
-명령을 실행하지 않는다. `bluesky-kafka-init`은 raw/DLQ topic을 생성한다.
-Collector의 raw topic과 Flink의 raw topic을 일치시키고 Flink consumer group을
-유지한다. PostgreSQL sink는 Django 서비스 DB를 사용하며 checkpoint와 cursor는
-named volume에 저장된다. 네트워크는 Compose 프로젝트의 기본 네트워크를
-사용한다. 이 overlay는 Elasticsearch sink를 활성화하지 않는다.
-
-재시작 정책과 체크포인트 복원 절차는
-[Bluesky 운영 안내](../README.md)를 참고한다.
+Bluesky는 뉴스 전용 data Compose가 아니라 저장소 루트의 `docker-compose.yml` + `docker-compose.bluesky.yml`로 실행한다.
+실행 명령, 토픽, 재시작 정책과 체크포인트 복원 절차는 [data/README.md의 Bluesky 실시간 기술 트렌드](../README.md#bluesky-실시간-기술-트렌드-서비스-db-통합)를 따른다.
+Collector가 쓰는 토픽과 Flink가 읽는 토픽(`KAFKA_TOPIC_BLUESKY`)이 같아야 하고, 재시작해도 같은 consumer group을 쓴다.

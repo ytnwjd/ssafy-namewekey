@@ -49,6 +49,7 @@ const flush = async () => {
 let scope
 let socket
 let onOpen
+let onReaction
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -61,8 +62,9 @@ beforeEach(() => {
   useAuthStore().setAccessToken('old-token')
   vi.mocked(refreshAccessToken).mockReset()
   onOpen = vi.fn()
+  onReaction = vi.fn()
   scope = effectScope()
-  socket = scope.run(() => useChatSocket(ref(7), { onOpen }))
+  socket = scope.run(() => useChatSocket(ref(7), { onOpen, onReaction }))
 })
 
 afterEach(() => {
@@ -90,6 +92,16 @@ describe('연결 성공', () => {
     expect(onOpen).toHaveBeenCalledOnce()
     expect(socket.send('안녕', 'c1')).toBe(true)
   })
+})
+
+it('이모티콘 변경 알림을 넘겨준다', () => {
+  const change = { type: 'chat.reaction', messageId: 3, emoji: '👍', userId: 2, added: true }
+  latest().open()
+  latest().ready()
+
+  latest().onmessage({ data: JSON.stringify(change) })
+
+  expect(onReaction).toHaveBeenCalledExactlyOnceWith(change)
 })
 
 describe('chat.ready를 못 받을 때', () => {

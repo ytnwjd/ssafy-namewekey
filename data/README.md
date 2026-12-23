@@ -1,8 +1,18 @@
-# data — 기업 뉴스 수집기
+# data — WeKey 데이터 파이프라인
 
-> SSAFY 관통 프로젝트 6회차. 관심 기업의 기업 뉴스를 주기적으로 수집·정제해 PostgreSQL에 저장한다.
-> 다음 회차에서 Kafka Producer / Flink 연동으로 확장될 예정이라 수집(collector)과 저장(storage)을 분리된 모듈로 구성한다.
-> 8회차 일별 배치(Airflow + Spark → `news_stat_daily` → PDF 리포트)는 아래 [8회차 일별 뉴스 배치](#8회차-일별-뉴스-배치-airflow-spark)에 정리했다.
+> WeKey 서비스가 쓰는 데이터를 수집·가공하는 모듈이다. 6회차 기업 뉴스 수집기에서 시작해 Kafka · Flink 스트림, Airflow · Spark 배치, 채용 공고, Bluesky · GitHub 트렌드로 확장했다.
+> 이 문서는 기업 뉴스 파이프라인을 중심으로 설명하고, 다른 파이프라인은 아래 링크에 정리했다.
+
+| 파이프라인 | 문서 |
+| --- | --- |
+| 기업 뉴스 수집 · 저장 (6회차) | 이 문서 처음부터 [검증 방법과 결과](#검증-방법과-결과)까지 |
+| 뉴스 스트림 처리 · 임베딩 (7회차, Kafka → Flink → pgvector) | [Kafka · Flink 실행 (B-01)](#kafka-flink-실행-b-01), [B-06 통합 검증](#b-06-통합-검증-및-유사-기사-조회), [`docs/stream-contract.md`](docs/stream-contract.md) |
+| 기업 뉴스 수집 DAG (Airflow → HDFS · Kafka) | [기업 뉴스 수집 DAG](#기업-뉴스-수집-dag-airflow-hdfs-kafka) |
+| 일별 뉴스 배치 · PDF 리포트 (8회차, Airflow + Spark) | [8회차 일별 뉴스 배치](#8회차-일별-뉴스-배치-airflow-spark), [`docs/batch-contract.md`](docs/batch-contract.md) |
+| 관련 뉴스 추천 (9회차) | [`docs/recommendation-contract.md`](docs/recommendation-contract.md) |
+| 채용 공고 (합성 Raw · Wanted 실제 데이터) | [합성 채용 공고 Raw 파이프라인](#합성-채용-공고-raw-파이프라인), [`docs/jobs-wanted-pipeline.md`](docs/jobs-wanted-pipeline.md) |
+| Bluesky 실시간 기술 트렌드 | [Bluesky 트렌드 파이프라인](#bluesky-트렌드-파이프라인) |
+| GitHub 공개 활동 (GH Archive) | [`GHARCHIVE.md`](GHARCHIVE.md) |
 
 ## 활용 목적
 
@@ -11,7 +21,7 @@
 - **서비스에서의 쓰임:** 사용자가 채용 공고나 관심 기업을 열면 그 기업에 연결된 최근 기사(`article_company`)를 조회해 요약·정리해 보여준다.
 - **관심 기업 범위:** `config/companies.yaml`의 IT 서비스·플랫폼, 금융 IT, 대기업 IT·SI, 모빌리티·제조 IT, 방산, 게임 기업 31곳. 별칭(영문명, 옛 사명 등)까지 매칭한다.
 - **데이터 품질 기준:** 같은 기사는 URL 기준 1건만 저장하고, 기사 하나에 언급된 기업은 모두 연결한다. 내용이 바뀐 기사만 갱신해 최신 상태를 유지하고, 실행마다 수집·저장 결과를 `collect_log`에 남겨 수집이 멈추거나 실패한 것을 확인할 수 있게 한다.
-- **다음 단계:** 다음 회차에 Kafka Producer / Flink 스트림 처리로 확장한다. 후보 기능은 기업별 뉴스 급증 감지, 뉴스 분류(채용·실적·투자 등), 사용자가 스크랩한 기업의 새 뉴스 알림이다. 수집(`collector`)과 저장(`storage`)을 분리해 두었으므로 `collect()` 결과를 Kafka로 보내는 쪽으로 바꿔 붙일 수 있다.
+- **현재 구조:** 수집(`collector`)과 저장(`storage`)을 분리해 두었다. `main.py`는 수집 결과를 DB에 바로 저장하고, `producer/`와 `news_collect` DAG는 같은 수집 결과를 Kafka `news.raw`로 보낸다. Flink Job(`consumer/job.py`)이 이 메시지를 분류·임베딩해 PostgreSQL(pgvector)에 저장한다.
 
 ## 수집원 · 주기
 
@@ -23,7 +33,7 @@
 | `rss_yna_industry` | 연합뉴스 산업 RSS | 최신 기사 120건 중 관심 기업이 언급된 기사 |
 
 - 기본 수집 주기: `COLLECT_INTERVAL_SECONDS` (기본 600초). `python main.py --interval N`으로 덮어쓸 수 있다.
-- Airflow로 돌릴 때는 `news_collect` DAG가 10분마다 수집해 HDFS `/raw/news`에 원본을 남기고 Kafka `news.raw`로 보낸다 ([기업 뉴스 수집 DAG](#기업-뉴스-수집-dag-airflow--hdfs--kafka)).
+- Airflow로 돌릴 때는 `news_collect` DAG가 10분마다 수집해 HDFS `/raw/news`에 원본을 남기고 Kafka `news.raw`로 보낸다 ([기업 뉴스 수집 DAG](#기업-뉴스-수집-dag-airflow-hdfs-kafka)).
 - 여러 기업 검색에 같은 기사가 걸리면 URL 기준으로 1건으로 합치고, 매칭 기업은 모두 연결한다.
 
 ### RSS 수집원
@@ -40,67 +50,46 @@
 
 ## 디렉터리 구조
 
-```
+```txt
 data/
-├── main.py                      # 진입점: seed → 수집원마다 collect() → save(), 주기 반복
-├── docker-compose.yml           # pgvector/PostgreSQL 16 + init.sql 자동 실행
-├── docker-compose-batch.yml     # 8회차: Airflow(webserver·scheduler·metadata DB) + Spark master·worker
-├── .env.example                 # 환경 변수 예시
+├── main.py                       # 뉴스 수집 진입점: seed → 수집원마다 collect() → save(), 주기 반복
 ├── requirements.txt
-├── config/
-│   ├── companies.yaml           # 관심 기업과 별칭
-│   ├── rss_feeds.yaml           # RSS 피드 목록
-│   ├── categories.yaml          # 카테고리 키워드 규칙 (7회차 enrich, 8회차 Spark · 리포트 순서)
-│   └── skills.yaml              # 스킬 사전 SSOT (130개)
-├── common/                      # 수집·저장 공통
-│   ├── models.py                # Article / CollectStats / SaveResult 데이터 계약
-│   ├── sources.py               # 수집원 목록 (naver_news + RSS 피드)
-│   ├── config.py                # .env 로딩
-│   ├── batch_window.py          # 8회차: 처리일 → KST 하루 범위(UTC) 계산
-│   ├── skill_dictionary.py      # 스킬 사전 구조·별칭·parent 검증 CLI
-│   └── logging_setup.py         # 콘솔 + 파일 로그
-├── airflow/                     # 8회차
-│   ├── Dockerfile               # Airflow 2.10.5 + Java 17 + JDBC + fonts-nanum
-│   ├── requirements.txt
-│   ├── dags/news_collect_dag.py # 기업 뉴스 수집 → HDFS /raw/news · Kafka news.raw (10분마다)
-│   └── dags/news_stat_daily.py  # check_input → aggregate_and_save → report
-├── spark/jobs/                  # 8회차
-│   ├── news_daily.py            # JDBC로 하루치 읽기 → 집계 → news_stat_daily 교체
-│   ├── skill_matcher.py         # 공통 Java 별칭 정규식과 한국어 조사 경계
-│   └── news_daily_db.py         # 처리 기간 · 입력 건수 조회 · 날짜 단위 트랜잭션
-├── report/                      # 8회차
-│   ├── daily_report.py          # news_stat_daily → PDF (CLI 진입점)
-│   ├── period_compare.py        # 전날 · 전주 비교, 14일 추이 (F806)
-│   └── commentary.py            # GMS Responses API AI 해설 (F806)
-├── collector/                   # 수집·정제
-│   ├── sources/
-│   │   ├── naver_news.py        # NAVER API HUB 뉴스 검색
-│   │   └── rss.py               # 언론사 RSS 피드
-│   ├── clean.py                 # HTML 제거, URL 정규화, 날짜 파싱, 검증
-│   ├── company_matcher.py       # 제목·요약 기준 기업 매칭
-│   └── collect.py               # collect(source) 진입점, CLI(--dry-run)
-├── storage/                     # 저장
-│   ├── db.py                    # 연결·트랜잭션, 일시적 오류 재시도
-│   ├── repository.py            # save(): upsert, 기업 연결, collect_log 기록
-│   └── seed.py                  # news_source / company 사전 데이터 동기화
+├── .env.example                  # 환경 변수 예시
+├── docker-compose.yml            # pgvector/PostgreSQL 16 (+ init.sql 자동 실행)
+├── docker-compose-kafka.yml      # ZooKeeper · Kafka · 토픽 생성(kafka-init)
+├── docker-compose-flink.yml      # 뉴스 스트림용 Flink JobManager · TaskManager
+├── docker-compose-hdfs.yml       # HDFS NameNode · DataNode
+├── docker-compose-batch.yml      # Airflow(webserver · scheduler · metadata DB) + Spark master · worker
+├── docker-compose-elasticsearch.yml  # 로컬 Elasticsearch(nori) · Kibana
+├── docker-compose.gharchive.yml  # GH Archive 배치용 Airflow 설정 추가
+├── docker-compose-verify.yml     # 격리 검증용 네트워크 · 볼륨 이름 override
+├── docker-compose-no-gms.yml     # 검증용: TaskManager의 GMS 키만 비움
+├── config/                       # 관심 기업 · RSS 피드 · 카테고리 · 스킬 사전(skills.yaml) · 기업 위키 시드
+├── common/                       # 공통 데이터 계약 · 설정 · 메시지 검증 · 채용 공고 정규화 · 스킬 사전 검증
+├── collector/                    # 수집: 뉴스(네이버 · RSS), 채용 공고(Work24 · Fixture · CSV), Bluesky Jetstream
+├── storage/                      # PostgreSQL 저장(upsert · collect_log) · 사전 데이터 seed · HDFS 업로드
+├── producer/                     # Kafka 발행: 뉴스(news.raw) · Bluesky(bluesky.raw)
+├── consumer/                     # PyFlink Job: 뉴스 가공 · 임베딩 · Sink, Bluesky 집계, 채팅 활동 집계
+├── airflow/                      # Airflow 이미지와 DAG (뉴스 수집 · 일별 배치 · 관련 뉴스 · 채용 공고 · GH Archive)
+├── spark/                        # Spark Job(뉴스 일별 집계 · 채용 공고 정제 · 직군 추론)과 ML 전처리
+├── report/                       # news_stat_daily → PDF 리포트, 기간 비교, AI 해설
+├── recommendation/               # 관련 뉴스 추천 계산과 결과 저장
+├── gharchive/                    # GH Archive 서버 단독 갱신용 이미지 · 실행 스크립트
+├── elasticsearch/                # ES 이미지(nori)와 Bluesky 인덱스 템플릿
+├── kibana/                       # 반 활동 대시보드 정의와 등록 스크립트
+├── datasets/jobs/raw/            # 채용 공고 원본 관리 파일(원본 CSV는 Git 제외)
 ├── postgres/
-│   ├── init.sql                 # 스키마
-│   ├── migrations/              # 기존 DB용 (002 enrichment, 003 news_stat_daily)
-│   └── fixtures/                # 검증 · 개발용 샘플 (news_stat_daily_*.sql 포함)
-├── scripts/
-│   ├── verify.sql               # 제출용 검증 쿼리
-│   └── verify_storage.py        # 저장 모듈 통합 검증 스크립트
-├── tests/                       # pytest (DB 통합 테스트는 RUN_DB_TESTS=1일 때만)
-│   └── batch/                   # 8회차: 컨테이너 안 통합 검증 스크립트 · 인수 기준 · 결과
-└── docs/
-    ├── verification.md          # 검증 시나리오 기록
-    ├── stream-contract.md       # 7회차 스트림 메시지 계약
-    └── batch-contract.md        # 8회차 배치 입출력 계약
+│   ├── init.sql                  # 새 DB 스키마
+│   ├── migrations/               # 기존 DB용 002 enrichment · 003 news_stat_daily · 004/005 related_news · 006 Bluesky(이전 방식)
+│   └── fixtures/                 # 검증 · 개발용 SQL
+├── scripts/                      # 토픽 생성, 테스트 메시지 발행, 임베딩 백필, 검증 SQL
+├── tests/                        # pytest (DB 통합 테스트는 RUN_DB_TESTS=1일 때만), batch/ 컨테이너 통합 검증
+└── docs/                         # 스트림 · 배치 · 추천 · 채용 공고 계약과 검증 기록
 ```
 
 ## 테이블 정의
 
-`postgres/init.sql`은 팀 ERD의 다섯 테이블을 다음과 같이 구현한다.
+`postgres/init.sql`은 테이블 8개를 만든다. 수집·저장용 다섯 테이블은 팀 ERD를 다음과 같이 구현한다.
 
 | 테이블 | 주요 컬럼과 키 | 역할 |
 | --- | --- | --- |
@@ -110,7 +99,15 @@ data/
 | `article_company` | `article_id` FK → `news_article.id`, `company_id` FK → `company.id`, 두 컬럼 복합 PK | 기사와 매칭된 기업의 다대다 연결. 참조 대상 삭제 시 연결 행도 삭제한다(`ON DELETE CASCADE`). |
 | `collect_log` | `id` PK, `source` TEXT | 수집 실행별 시작·종료 시각, 수집/저장 건수, 상태와 오류 요약을 기록한다. `source`는 수집원 이름을 담는 TEXT다. |
 
-`news_article`의 나머지 컬럼은 `title`, nullable `summary`, nullable `publisher`, `published_at`, `collected_at`, nullable `updated_at`, `content_hash`다. `news_source.type`에는 현재 `api` 또는 `rss` CHECK 제약이 있고, `updated_at`은 NULL을 허용한다. 두 세부 규칙은 팀 ERD에 명시되어 있지 않아 기존 SQL 동작을 유지하며, 팀과 검토할 항목이다.
+나머지 세 테이블은 배치와 추천 결과를 저장한다.
+
+| 테이블 | 주요 컬럼과 키 | 역할 |
+| --- | --- | --- |
+| `news_stat_daily` | `id` PK, (`stat_date`, `company_id`) UNIQUE | 8회차 일별 배치 결과. `company_id`가 NULL인 행이 그날 전체 합계다. |
+| `related_news_run` | (`base_article_id`, `evaluated_at`) PK | 관련 뉴스 추천 실행 기록. 결과가 0건이거나 입력 오류여도 한 행을 남긴다. |
+| `related_news` | (`base_article_id`, `evaluated_at`, `rank`) PK | 관련 뉴스 추천 결과와 항목별 점수. 실행 기록이 지워지면 함께 지워진다. |
+
+`news_article`의 나머지 컬럼은 `title`, nullable `summary`, nullable `publisher`, `published_at`, `collected_at`, nullable `updated_at`, `content_hash`와 7회차 가공 결과인 `category`(기본 `기타`), `keywords`(`TEXT[]`), `embedding`(`vector(1536)`, nullable), nullable `embedding_model`, `embedding_status`(`done`·`failed`·`pending`, 기본 `pending`)다. `news_source.type`에는 현재 `api` 또는 `rss` CHECK 제약이 있고, `updated_at`은 NULL을 허용한다. 두 세부 규칙은 팀 ERD에 명시되어 있지 않아 기존 SQL 동작을 유지하며, 팀과 검토할 항목이다.
 
 ERD와 SQL은 테이블·식별자·관계 및 핵심 컬럼에서 일치한다. SQL은 정수 PK를 `SERIAL`로 구현하고, ERD에 세부 규칙이 없는 NOT NULL/CHECK 제약, 기사 발행 시각 인덱스, 연결 테이블의 삭제 cascade를 추가로 둔다. `news_article.url`의 UNIQUE 제약은 정규화 URL 중복 방지를 위한 것이다. ERD에 없는 `content_hash`와 `updated_at`도 기존 변경 감지 정책을 위해 SQL에 정의되어 있다.
 
@@ -186,7 +183,7 @@ docker compose -f docker-compose.yml -f docker-compose-kafka.yml -f docker-compo
 docker compose -f docker-compose.yml -f docker-compose-kafka.yml -f docker-compose-flink.yml ps
 ```
 
-Compose 서비스명은 `postgres`, `kafka`, `kafka-init`, `jobmanager`, `taskmanager`다. 세 Compose 파일은 `news-pipeline` 네트워크를 공유하고 PostgreSQL 데이터는 기본 Compose의 `pgdata` named volume에 남는다. Flink JobManager는 Kafka healthcheck와 토픽 생성 서비스, PostgreSQL healthcheck가 끝난 뒤 시작한다. 컨테이너 간 접속은 Kafka `kafka:29092`, PostgreSQL `postgres:5432`를 사용하며 호스트에서 접속할 때는 Kafka `localhost:9092`, PostgreSQL `localhost:5432`다. Flink UI는 [http://localhost:8081](http://localhost:8081)에서 확인한다 (`FLINK_UI_PORT`로 호스트 포트를 바꿀 수 있다).
+Compose 서비스명은 `postgres`, `zookeeper`, `kafka`, `kafka-init`, `jobmanager`, `taskmanager`다. 세 Compose 파일은 `news-pipeline` 네트워크를 공유하고 PostgreSQL 데이터는 기본 Compose의 `pgdata` named volume에 남는다. Flink JobManager는 Kafka healthcheck와 토픽 생성 서비스, PostgreSQL healthcheck가 끝난 뒤 시작한다. 컨테이너 간 접속은 Kafka `kafka:29092`, PostgreSQL `postgres:5432`를 사용하며 호스트에서 접속할 때는 Kafka `localhost:9092`, PostgreSQL `localhost:5432`다. Flink UI는 [http://localhost:8081](http://localhost:8081)에서 확인한다 (`FLINK_UI_PORT`로 호스트 포트를 바꿀 수 있다).
 
 Job 진입점은 `consumer/job.py`다. 입력은 `KAFKA_TOPIC_NEWS`(기본 `news.raw`), DLQ는 `KAFKA_TOPIC_DLQ`(기본 `news.dlq`)를 사용한다. 새 consumer group은 최초 시작 때 기존 offset이 없으면 `latest`부터 읽고, 이후에는 checkpoint offset부터 이어 읽는다. `common.message.parse_message()`가 `MessageParseError`를 내면 `error_type=parse`, `MessageSchemaError`면 `error_type=schema`로 분류해 `common.message.dlq_message()` 형식의 JSON을 DLQ로 전송한다. 정상 메시지는 원문 JSON을 유지해 URL별 변경 감지·가공 단계로 넘긴다.
 
@@ -208,7 +205,7 @@ TaskManager 로그에서 B-03 결과 `created`, `unchanged`, `unchanged`, `conte
 docker compose -f docker-compose.yml -f docker-compose-kafka.yml -f docker-compose-flink.yml exec -T kafka kafka-console-consumer --bootstrap-server kafka:29092 --topic news.dlq --from-beginning | Select-String 'b02-smoke-demo-001'
 ```
 
-DLQ 토픽은 기존 `.env.example` 및 `scripts/create_topics.sh` 설정을 재사용한다. `summary`와 `publisher`의 null 허용 등 상세 검사 기준은 `common.message.parse_message()` 그대로다. B-03까지 PostgreSQL sink는 호출하지 않는다. Compose의 PostgreSQL healthcheck는 컨테이너의 `pg_isready`만 확인하므로 Flink에서 DB 인증·쿼리까지 성공하는 결과와는 구분한다. PostgreSQL 저장은 B-04에서 구현한다. Flink 서비스를 중지할 때 `down`에 `-v`를 붙이지 않는다.
+DLQ 토픽은 기존 `.env.example` 및 `scripts/create_topics.sh` 설정을 재사용한다. `summary`와 `publisher`의 null 허용 등 상세 검사 기준은 `common.message.parse_message()` 그대로다. PostgreSQL 저장은 아래 [B-04 Sink](#postgresql-pgvector-sink-b-04)가 맡는다. Compose의 PostgreSQL healthcheck는 컨테이너의 `pg_isready`만 확인하므로 Flink에서 DB 인증·쿼리까지 성공하는 결과와는 구분한다. Flink 서비스를 중지할 때 `down`에 `-v`를 붙이지 않는다.
 
 ### URL별 변경 감지 · 가공 (B-03)
 
@@ -224,7 +221,7 @@ DLQ 토픽은 기존 `.env.example` 및 `scripts/create_topics.sh` 설정을 재
 
 `enrich()` 실제 규칙은 카테고리 점수를 제목·요약으로만 계산하고, 키워드에는 입력 `companies`를 포함한다. 따라서 기업 연결만 바뀌면 기존 카테고리를 보존하고 키워드만 새 계산 결과로 교체한다. 수집 시각만 달라진 메시지는 제목·요약 해시가 같아 재임베딩하지 않는다. 임베딩은 A 모듈의 `embedding_text(title, summary)`와 `embed([text])`를 호출한다. 요약이 null이면 제목만 입력한다. `EmbeddingError`는 처리 결과의 `embedding_status=failed`, `embedding_error`에 남기며 Job을 중단하지 않는다.
 
-현재 A/B JSON 계약에는 별도 본문 필드가 없고 `summary`는 null을 허용한다. 따라서 이번 처리는 수신된 제목·요약만 사용하며, 요약이 없으면 임베딩에 제목만 넣는다. PDF의 텍스트 추출에서는 본문/요약의 필수 여부를 판독할 수 있는 명확한 필드 규칙을 확인하지 못했다. 계약이 달라져 본문 필수 조건이 확정되면 메시지 계약을 팀과 먼저 맞춰야 한다.
+현재 A/B JSON 계약에는 별도 본문 필드가 없고 `summary`는 null을 허용한다. 따라서 이번 처리는 수신된 제목·요약만 사용하며, 요약이 없으면 임베딩에 제목만 넣는다. 과제 명세서(PDF)만으로는 본문·요약이 필수인지 확인할 수 없었다. 계약이 달라져 본문 필수 조건이 확정되면 메시지 계약을 팀과 먼저 맞춰야 한다.
 
 B-04 Sink에 전달할 값은 JSON 문자열이다. 공통 필드(`article_id`, `url`, `source`, `title`, `summary`, `publisher`, `published_at`, `collected_at`, `companies`)에 `change_type`, `save_required`, `content_hash`, `added_companies`, `removed_companies`, `category`, `keywords`, `embedding`, `embedding_model`, `embedding_status`, `embedding_action`, `embedding_error`를 더한다. `embedding_action=replace`면 벡터/상태를 반영하고, `preserve`면 기존 벡터를 건드리지 않는다. Sink는 `save_required=true`만 저장해야 한다. `unchanged`도 관찰용 결과 스트림에는 나오지만 저장 대상은 아니다.
 
@@ -239,9 +236,9 @@ python -m scripts.send_test_messages --dry-run --b03-state-smoke --run-id local-
 
 ### PostgreSQL pgvector Sink (B-04)
 
-PostgreSQL uses `pgvector/pgvector:pg16`; the existing `pgdata` named volume is unchanged. A new database runs `postgres/init.sql` automatically and creates the `vector` extension, enrichment columns, and cosine HNSW index. The embedding contract is `text-embedding-3-small` with 1536 dimensions (`common.config` defaults and `consumer.embedding`); Compose passes the same `EMBEDDING_MODEL` and `EMBEDDING_DIM` to Flink. The sink rejects a dimension other than 1536 or a vector with non-finite/non-numeric values.
+PostgreSQL 이미지는 `pgvector/pgvector:pg16`이며 기존 `pgdata` named volume은 그대로 쓴다. 새 DB에서는 `postgres/init.sql`이 자동 실행되어 `vector` 확장, 가공 컬럼, cosine HNSW 인덱스를 만든다. 임베딩 계약은 `text-embedding-3-small`, 1536차원이다(`common.config` 기본값과 `consumer.embedding`). Compose는 같은 `EMBEDDING_MODEL`, `EMBEDDING_DIM`을 Flink에 넘긴다. Sink는 차원이 1536이 아니거나 숫자가 아닌 값·무한대가 든 벡터를 거부한다.
 
-For an existing database, first start the PostgreSQL service with the pgvector image, then apply the idempotent migration. This does not recreate or clear the database volume:
+기존 DB는 pgvector 이미지로 PostgreSQL 서비스를 먼저 시작한 뒤 여러 번 실행해도 안전한 migration을 적용한다. DB 볼륨을 다시 만들거나 비우지 않는다.
 
 ```powershell
 cd data
@@ -249,20 +246,20 @@ docker compose -f docker-compose.yml up -d postgres
 Get-Content -Raw postgres/migrations/002_enrichment.sql | docker compose -f docker-compose.yml exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 ```
 
-After migration, start the full stack and submit the B-03/B-04 job:
+migration 후 전체 스택을 시작하고 B-03/B-04 Job을 제출한다.
 
 ```powershell
 docker compose -f docker-compose.yml -f docker-compose-kafka.yml -f docker-compose-flink.yml up -d --build
 docker compose -f docker-compose.yml -f docker-compose-kafka.yml -f docker-compose-flink.yml exec jobmanager /opt/flink/bin/flink run -py /opt/flink/usrlib/consumer/job.py
 ```
 
-The sink persists only `save_required=true`. Each record's article UPSERT, enrichment fields, embedding state, and additive article–company links commit in one PostgreSQL transaction. `companies_changed` events do not delete old links: this follows `storage.repository.save()`, which only inserts links with `ON CONFLICT DO NOTHING`. Unknown company names are logged and skipped as in that repository. A repeated committed event is idempotent by unique normalized URL and `(article_id, company_id)` primary key.
+Sink는 `save_required=true`인 결과만 저장한다. 레코드마다 기사 UPSERT, 가공 필드, 임베딩 상태, 기업 연결 추가를 PostgreSQL 트랜잭션 하나로 커밋한다. `companies_changed` 이벤트도 기존 연결을 지우지 않는다. 연결을 `ON CONFLICT DO NOTHING`으로 추가만 하는 `storage.repository.save()`와 같은 방식이다. 등록되지 않은 기업명도 같은 방식으로 로그만 남기고 건너뛴다. 이미 커밋된 이벤트가 다시 들어와도 정규화 URL UNIQUE와 `(article_id, company_id)` PK 때문에 결과가 같다.
 
-`embedding_action=preserve` leaves an existing vector/model/status untouched; on a new row it stores a null vector with `pending` status so B-05 can find it. A successful `replace` stores the validated vector, model, and `done`. A failed `replace` stores `failed` and clears a stale vector if the content hash changed. If the failed result is a replay for the same content and a valid `done` vector already exists, the UPSERT keeps that vector/model/status.
+`embedding_action=preserve`는 기존 벡터·모델·상태를 건드리지 않는다. 새 행이면 벡터 NULL, 상태 `pending`으로 저장해 B-05 백필 대상이 되게 한다. 성공한 `replace`는 검증한 벡터, 모델, `done`을 저장한다. 실패한 `replace`는 `failed`를 저장하고, 내용 해시가 바뀌었으면 이전 벡터를 지운다. 같은 내용의 실패 결과가 재전달됐고 유효한 `done` 벡터가 이미 있으면 UPSERT가 그 벡터·모델·상태를 유지한다.
 
-The synchronous persistence map commits before returning. Flink checkpoints include source offsets and keyed state, but a DB commit is not itself a checkpoint commit. If a DB write fails, the exception escapes the Python map operator and fails the task/job; recovery replays from the prior checkpoint with the earlier URL state. If the DB commit succeeds before the checkpoint completes, recovery may replay it; URL UPSERT and unique company links make that safe. The Flink checkpoint directory is mounted on the `flink-checkpoints` volume. The PyFlink 1.19 runtime uses this Python map operator because its `SinkFunction` is a Java wrapper and cannot be subclassed as a Python user function. This path has no two-phase commit, so correctness relies on idempotent database writes and replay rather than cross-system atomic commit.
+저장은 동기 map 연산자에서 하며, 연산자는 커밋을 마친 뒤 반환한다. Flink checkpoint에는 source offset과 keyed state가 들어가지만 DB 커밋이 checkpoint 커밋은 아니다. DB 쓰기가 실패하면 예외가 Python map 연산자 밖으로 나가 task/Job이 실패하고, 직전 checkpoint의 URL 상태에서 다시 처리한다. checkpoint가 끝나기 전에 DB 커밋이 성공했다면 복구 때 같은 이벤트가 다시 처리될 수 있지만, URL UPSERT와 기업 연결 UNIQUE 때문에 안전하다. checkpoint 디렉터리는 `flink-checkpoints` 볼륨에 마운트한다. PyFlink 1.19의 `SinkFunction`은 Java 래퍼라 Python에서 상속할 수 없어 map 연산자를 쓴다. 2단계 커밋이 없으므로 시스템 간 원자적 커밋이 아니라 멱등한 DB 쓰기와 재처리로 정합성을 맞춘다.
 
-Useful checks after migration and a smoke run:
+migration과 스모크 실행 뒤 확인할 쿼리:
 
 ```sql
 SELECT extname FROM pg_extension WHERE extname = 'vector';
@@ -280,7 +277,7 @@ SELECT article_id, company_id, count(*) FROM article_company
 GROUP BY article_id, company_id HAVING count(*) > 1;
 ```
 
-Expected: extension exists, embedding column is `vector(1536)`, successful rows have `embedding_status='done'` and `embedding_dim=1536`, failed rows have null embeddings and `failed`, and both duplicate queries return no rows. `pg_isready` only establishes server readiness; successful `psql` migration/query and a Flink sink write are separate checks of authentication and SQL execution.
+기대 결과: 확장이 있고, embedding 컬럼은 `vector(1536)`이다. 성공 행은 `embedding_status='done'`, `embedding_dim=1536`이고, 실패 행은 embedding NULL과 `failed`다. 두 중복 쿼리는 0행이어야 한다. `pg_isready`는 서버 준비 상태만 확인한다. 인증과 SQL 실행은 `psql` migration·쿼리 성공과 Flink Sink 쓰기로 따로 확인한다.
 
 ### 임베딩 백필 (B-05)
 
@@ -414,15 +411,6 @@ result = save(articles, stats)
 
 기사 행과 기업 연결은 배치 전체를 하나의 트랜잭션으로 저장한다. URL 중복 시 제목·요약 해시가 달라진 경우에만 제목·요약·해시·`updated_at`을 갱신한다. 같은 내용이면 기사는 변경하지 않되 새 기업 연결을 추가한다. `source_id`, 최초 `collected_at`, `publisher`, `published_at`은 URL 충돌 시 기존 값을 유지한다.
 
-## 시간대 · 누락 값 처리 기준
-
-- DB에는 `timestamptz`(UTC)로 저장한다.
-- 원본 날짜에 시간대 정보가 없으면 KST(Asia/Seoul)로 간주한다.
-- 화면/조회 표시는 KST로 변환한다.
-- `published_at`이 없으면 `collected_at`으로 대체한다.
-- `summary`, `publisher`가 없으면 `NULL`로 저장한다.
-
-
 ## 중복 · 변경 처리 정책 (F604)
 
 저장기는 URL을 자체 정규화하지 않고 A가 전달한 정규화 URL을 UNIQUE 기준으로 사용한다. 제목과 nullable 요약의 JSON 표현에 SHA-256을 계산한다. 해시가 바뀔 때만 기사 제목·요약·해시와 `updated_at`을 갱신하고, 같으면 `updated_at`을 유지한다. 같은 URL이 다른 수집원에서 들어오면 최초 `source_id`와 최초 수집 시각을 보존한다. 기업 연결은 매 저장마다 `ON CONFLICT DO NOTHING`으로 추가하므로 기존 연결을 중복 생성하지 않는다.
@@ -502,106 +490,112 @@ python -m scripts.verify_storage
 
 `scripts/verify.sql` 전체를 검증 DB에서 실행했다. 결과에는 `naver_news` 기사와 두 기업 연결, 발행 시각 `2026-11-06 17:40:25.018540` KST 및 갱신 시각이 표시됐고, 강제 오류 로그가 최상단에 `failed=2`로 나왔다. URL 중복과 기사–기업 연결 중복은 각각 0행이었다. 실행 스크립트의 전체 assertion도 통과했다. 당시 Python 테스트 결과는 `51 passed`였다. 2026-11-13 저장 모듈 upsert·`collect_log` 구현 후 다시 실행했을 때도 `verify_storage`의 21개 확인 항목이 모두 통과했다.
 
-시나리오별 상세 기록은 [`docs/verification.md`](docs/verification.md)에 정리한다.
-
 ## B-06 통합 검증 및 유사 기사 조회
 
 ### 격리된 환경과 기존 스키마 migration
 
-검증은 별도 Compose 프로젝트 news-b06-verify를 사용한다. docker-compose-verify.yml은 생산 네트워크와 분리된 네트워크를 지정하고, Compose 프로젝트명은 news-b06-verify_pgdata 같은 독립 named volume을 만든다. POSTGRES_INIT_SQL에 postgres/fixtures/pre_b04_init.sql을 지정해 B-04 이전 스키마를 새 검증 볼륨에 초기화하고, scripts/b06_legacy_row.sql로 migration 전 보존 확인용 기사 한 건을 넣는다. 기존 기본 pgdata는 대상이 아니다.
+검증은 별도 Compose 프로젝트 `news-b06-verify`에서 한다. `docker-compose-verify.yml`은 운영 네트워크와 분리된 `news-b06-verify-network`를 쓰고, PostgreSQL 볼륨 이름을 `B06_PGDATA_VOLUME`(기본 `news-b06-verify_pgdata`)으로 정한다. 프로젝트명을 따로 지정하면 `news-b06-verify_pgdata`처럼 별도 named volume이 생기므로 기본 `pgdata`는 건드리지 않는다. 2026-11-13 검증은 이전 스키마 전용 볼륨 `news-b06-verify_legacy_pgdata`를 썼고, 아래 명령도 같은 값을 지정한다.
 
-검증 전용 data/.env를 준비하고 DB 자격 증명은 검증 DB 값으로 설정한다. 다음 명령은 호스트 포트와 초기화 SQL을 지정하고, 실제 컨테이너를 만들기 전에 해석된 DB volume/network 이름을 출력한다. 출력 이름이 news-b06-verify로 시작하는 격리 이름인지 확인한 뒤 진행한다.
+`POSTGRES_INIT_SQL`에 `postgres/fixtures/pre_b04_init.sql`을 지정해 B-04 이전 스키마로 새 검증 볼륨을 초기화하고, `postgres/fixtures/b06_legacy_row.sql`로 migration 전 보존 확인용 기사 한 건을 넣는다.
 
-    cd data
-    $env:POSTGRES_PORT = '55432'
-    $env:KAFKA_HOST_PORT = '19092'
-    $env:FLINK_UI_PORT = '18081'
-    $env:POSTGRES_HOST = 'localhost'
-    $env:KAFKA_BOOTSTRAP_SERVERS = 'localhost:19092'
-    $env:POSTGRES_INIT_SQL = './postgres/fixtures/pre_b04_init.sql'
-    $compose = @('-p', 'news-b06-verify', '--env-file', '.env', '-f', 'docker-compose.yml', '-f', 'docker-compose-kafka.yml', '-f', 'docker-compose-flink.yml', '-f', 'docker-compose-verify.yml')
-    $resolved = docker compose @compose config --format json | ConvertFrom-Json
-    $resolved.volumes.pgdata.name
-    $resolved.networks.news-pipeline.name
-    docker compose @compose up -d postgres
-    Get-Content -Raw postgres/fixtures/b06_legacy_row.sql | docker compose @compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
-    Get-Content -Raw postgres/migrations/002_enrichment.sql | docker compose @compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
-    # 멱등성 확인: 같은 migration을 다시 적용한다.
-    Get-Content -Raw postgres/migrations/002_enrichment.sql | docker compose @compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
-    docker compose @compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT url, embedding_status, embedding IS NULL AS vector_is_null FROM news_article WHERE url = ''https://pipeline-test.invalid/b06/migration-survivor'';"'
+검증 전용 `data/.env`를 준비하고 DB 자격 증명은 검증 DB 값으로 설정한다. 다음 명령은 호스트 포트와 초기화 SQL을 지정하고, 컨테이너를 만들기 전에 해석된 DB volume·network 이름을 출력한다. 출력 이름이 `news-b06-verify`로 시작하는지 확인한 뒤 진행한다.
 
-migration 전 스키마로 만들어진 survivor 행이 남고, migration 후 embedding_status=pending, 벡터 NULL이어야 한다. 이는 기존 스키마 migration 확인이다. 신규 DB의 postgres/init.sql 자동 초기화는 별도 빈 볼륨에서 검증해야 하며 두 결과를 구분해 기록한다.
+```powershell
+cd data
+$env:POSTGRES_PORT = '55432'
+$env:KAFKA_HOST_PORT = '19092'
+$env:FLINK_UI_PORT = '18081'
+$env:POSTGRES_HOST = 'localhost'
+$env:KAFKA_BOOTSTRAP_SERVERS = 'localhost:19092'
+$env:POSTGRES_INIT_SQL = './postgres/fixtures/pre_b04_init.sql'
+$env:B06_PGDATA_VOLUME = 'news-b06-verify_legacy_pgdata'
+$compose = @('-p', 'news-b06-verify', '--env-file', '.env', '-f', 'docker-compose.yml', '-f', 'docker-compose-kafka.yml', '-f', 'docker-compose-flink.yml', '-f', 'docker-compose-verify.yml')
+$resolved = docker compose @compose config --format json | ConvertFrom-Json
+$resolved.volumes.pgdata.name
+$resolved.networks.news-pipeline.name
+docker compose @compose up -d postgres
+Get-Content -Raw postgres/fixtures/b06_legacy_row.sql | docker compose @compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+Get-Content -Raw postgres/migrations/002_enrichment.sql | docker compose @compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+# 멱등성 확인: 같은 migration을 다시 적용한다.
+Get-Content -Raw postgres/migrations/002_enrichment.sql | docker compose @compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+docker compose @compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT url, embedding_status, embedding IS NULL AS vector_is_null FROM news_article WHERE url = ''https://pipeline-test.invalid/b06/migration-survivor'';"'
+```
+
+migration 전 스키마로 만든 survivor 행이 남아 있고, migration 후 `embedding_status=pending`, 벡터 NULL이어야 한다. 이것은 기존 스키마 migration 확인이다. 새 DB의 `postgres/init.sql` 자동 초기화는 별도 빈 볼륨에서 검증해야 하며 두 결과를 구분해 기록한다.
 
 ### Flink/Kafka/PostgreSQL 시나리오
 
-migration 후 시드, 전체 검증 스택 시작, Job 제출, RUNNING 확인 순서로 진행한다. Job의 Kafka source가 최초에는 latest부터 읽으므로 RUNNING 전에는 테스트 메시지를 발행하지 않는다.
+migration 후 시드, 전체 검증 스택 시작, Job 제출, RUNNING 확인 순서로 진행한다. Job의 Kafka source는 처음에 `latest`부터 읽으므로 RUNNING 전에는 테스트 메시지를 발행하지 않는다.
 
-    python -m storage.seed
-    docker compose @compose up -d --build
-    docker compose @compose exec jobmanager /opt/flink/bin/flink run -d -py /opt/flink/usrlib/consumer/job.py
-    do { $overview = Invoke-RestMethod http://localhost:18081/jobs/overview; Start-Sleep -Seconds 2 } until (($overview.jobs | Where-Object state -eq 'RUNNING').Count -gt 0)
-    $overview.jobs | Select-Object name, state, jid
-    $jobId = ($overview.jobs | Where-Object state -eq 'RUNNING' | Select-Object -First 1).jid
-    do { $checkpoints = Invoke-RestMethod "http://localhost:18081/jobs/$jobId/checkpoints"; if ($checkpoints.counts.completed -lt 1) { Start-Sleep -Seconds 2 } } until ($checkpoints.counts.completed -gt 0)
-    $checkpoints.counts
-    python -m scripts.send_test_messages --b06-phase baseline --run-id verify-001
-    docker compose @compose exec -T kafka kafka-console-consumer --bootstrap-server kafka:29092 --topic news.dlq --from-beginning --timeout-ms 5000 | Select-String 'b06-verify-001'
-    docker compose @compose logs --since 3m taskmanager | Select-String 'pipeline-test.invalid/b06/verify-001|article_id'
+```powershell
+python -m storage.seed
+docker compose @compose up -d --build
+docker compose @compose exec jobmanager /opt/flink/bin/flink run -d -py /opt/flink/usrlib/consumer/job.py
+do { $overview = Invoke-RestMethod http://localhost:18081/jobs/overview; Start-Sleep -Seconds 2 } until (($overview.jobs | Where-Object state -eq 'RUNNING').Count -gt 0)
+$overview.jobs | Select-Object name, state, jid
+$jobId = ($overview.jobs | Where-Object state -eq 'RUNNING' | Select-Object -First 1).jid
+do { $checkpoints = Invoke-RestMethod "http://localhost:18081/jobs/$jobId/checkpoints"; if ($checkpoints.counts.completed -lt 1) { Start-Sleep -Seconds 2 } } until ($checkpoints.counts.completed -gt 0)
+$checkpoints.counts
+python -m scripts.send_test_messages --b06-phase baseline --run-id verify-001
+docker compose @compose exec -T kafka kafka-console-consumer --bootstrap-server kafka:29092 --topic news.dlq --from-beginning --timeout-ms 5000 | Select-String 'b06-verify-001'
+docker compose @compose logs --since 3m taskmanager | Select-String 'pipeline-test.invalid/b06/verify-001|article_id'
+```
 
-baseline은 깨진 JSON, 필수 title 누락, 정상 기사, 같은 URL/내용 반복을 보낸다. DLQ에서 parse/schema 오류 원본이 각각 확인되고 정상 기사는 한 행이어야 한다. scripts/verify.sql에서 baseline embedding_fingerprint를 기록한 다음 기업 추가를 실행한다. 삼성전자·카카오 연결이 각각 한 건이고, 성공한 임베딩 fingerprint는 유지되어야 한다. 유사도 후보 6개도 보낸다.
+baseline은 깨진 JSON, 필수 `title` 누락, 정상 기사, 같은 URL·내용 반복을 보낸다. DLQ에서 parse/schema 오류 원본이 각각 확인되고 정상 기사는 한 행이어야 한다. `scripts/verify.sql`로 baseline `embedding_fingerprint`를 기록한 다음 기업 추가를 실행한다. 삼성전자·카카오 연결이 각각 한 건이고, 성공한 임베딩 fingerprint는 유지되어야 한다. 유사도 후보 6개도 보낸다.
 
-    python -m scripts.send_test_messages --b06-phase company-add --run-id verify-001
-    python -m scripts.send_test_messages --b06-phase similarity-candidates --run-id verify-001
+```powershell
+python -m scripts.send_test_messages --b06-phase company-add --run-id verify-001
+python -m scripts.send_test_messages --b06-phase similarity-candidates --run-id verify-001
+```
 
-임베딩 실패 분기는 baseline에 실제 GMS 임베딩이 성공해 벡터가 있는 경우 확인한다. docker-compose-no-gms.yml은 검증 TaskManager만 GMS 키를 비우는 override다. 이를 적용해 TaskManager를 재생성하고 Job 복구 뒤 내용 변경을 보낸다. 기사 내용은 갱신되고 이전 vector/model은 NULL, 상태는 failed여야 한다. 이후 기본 Compose 설정으로 TaskManager를 복구한다.
+임베딩 실패 분기는 baseline에서 실제 GMS 임베딩이 성공해 벡터가 있을 때 확인한다. `docker-compose-no-gms.yml`은 검증 TaskManager의 GMS 키만 비우는 override다. 이를 적용해 TaskManager를 다시 만들고 Job이 복구된 뒤 내용 변경을 보낸다. 기사 내용은 갱신되고 이전 vector/model은 NULL, 상태는 `failed`여야 한다. 확인 후 기본 Compose 설정으로 TaskManager를 되돌린다.
 
-    $composeNoGms = $compose + @('-f', 'docker-compose-no-gms.yml')
-    docker compose @composeNoGms up -d --force-recreate taskmanager
-    do { $overview = Invoke-RestMethod http://localhost:18081/jobs/overview; Start-Sleep -Seconds 2 } until (($overview.jobs | Where-Object state -eq 'RUNNING').Count -gt 0)
-    python -m scripts.send_test_messages --b06-phase content-update --run-id verify-001
-    docker compose @compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT title, embedding_status, embedding IS NULL AS vector_is_null, embedding_model FROM news_article WHERE url = ''https://pipeline-test.invalid/b06/verify-001/state'';"'
-    docker compose @compose up -d --force-recreate taskmanager
+```powershell
+$composeNoGms = $compose + @('-f', 'docker-compose-no-gms.yml')
+docker compose @composeNoGms up -d --force-recreate taskmanager
+do { $overview = Invoke-RestMethod http://localhost:18081/jobs/overview; Start-Sleep -Seconds 2 } until (($overview.jobs | Where-Object state -eq 'RUNNING').Count -gt 0)
+python -m scripts.send_test_messages --b06-phase content-update --run-id verify-001
+docker compose @compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT title, embedding_status, embedding IS NULL AS vector_is_null, embedding_model FROM news_article WHERE url = ''https://pipeline-test.invalid/b06/verify-001/state'';"'
+docker compose @compose up -d --force-recreate taskmanager
+```
 
-DB 복구 분기는 테스트 URL만 SQLSTATE 40001로 실패시키는 scripts/b06_install_transient_failure.sql을 사용한다. 메시지 전에 Flink REST checkpoint 통계에서 완료 checkpoint를 확인한다. db-recovery 메시지를 보내고 로그의 transient failure/restart를 확인한 즉시 trigger를 제거한다. Job이 RUNNING으로 복귀한 뒤 메시지를 다시 발행하지 않아도 URL 행 하나가 저장됐는지 확인한다.
+DB 복구 분기는 테스트 URL에서만 SQLSTATE `40001`을 일으키는 `scripts/b06_install_transient_failure.sql`을 쓴다. 메시지를 보내기 전에 Flink REST checkpoint 통계에서 완료 checkpoint를 확인한다. db-recovery 메시지를 보내고 로그에서 transient failure와 재시작을 확인하면 바로 trigger를 제거한다. Job이 RUNNING으로 돌아온 뒤, 메시지를 다시 보내지 않아도 URL 행 하나가 저장됐는지 확인한다.
 
-    Get-Content -Raw scripts/b06_install_transient_failure.sql | docker compose @compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
-    python -m scripts.send_test_messages --b06-phase db-recovery --run-id verify-001
-    docker compose @compose logs --since 2m taskmanager | Select-String 'B-06 temporary sink failure|Restarting|checkpoint'
-    Get-Content -Raw scripts/b06_remove_transient_failure.sql | docker compose @compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
-    docker compose @compose exec jobmanager sh -c 'curl -fsS http://localhost:8081/jobs/overview'
+```powershell
+Get-Content -Raw scripts/b06_install_transient_failure.sql | docker compose @compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+python -m scripts.send_test_messages --b06-phase db-recovery --run-id verify-001
+docker compose @compose logs --since 2m taskmanager | Select-String 'B-06 temporary sink failure|Restarting|checkpoint'
+Get-Content -Raw scripts/b06_remove_transient_failure.sql | docker compose @compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+docker compose @compose exec jobmanager sh -c 'curl -fsS http://localhost:8081/jobs/overview'
+```
 
-검증 DB 백필은 전체 실행하지 않는다. dry-run으로 실제 대상 수를 확인하고, GMS가 준비된 경우에만 --limit 5를 실행한다. GMS가 없으면 DB dry-run과 fake-client 단위 테스트를 구분해 기록한다. scripts/verify.sql로 잔여 수를 확인한다. 유사 기사 SQL은 기준 기사를 제외하고 같은 embedding_model이며 embedding_status=done인 기사에서 embedding <=> 기준.embedding 오름차순 상위 5개를 조회한다. 후보가 부족하면 실제 반환 건수를 기록한다.
+검증 DB 백필은 전체 실행하지 않는다. dry-run으로 실제 대상 수를 확인하고, GMS가 준비된 경우에만 `--limit 5`를 실행한다. GMS가 없으면 DB dry-run과 fake-client 단위 테스트를 구분해 기록한다. 잔여 수는 `scripts/verify.sql`로 확인한다. 유사 기사 SQL은 기준 기사를 제외하고, 같은 `embedding_model`이면서 `embedding_status=done`인 기사 중 `embedding <=> 기준.embedding` 오름차순 상위 5개를 조회한다. 후보가 부족하면 실제 반환 건수를 기록한다.
 
-    python -m scripts.backfill_embeddings --dry-run
-    python -m scripts.backfill_embeddings --limit 5
-    # scripts/verify.sql에서 B-06 run id로 바꿔 잔여 수와 유사 기사 SQL을 실행한다.
+```powershell
+python -m scripts.backfill_embeddings --dry-run
+python -m scripts.backfill_embeddings --limit 5
+# scripts/verify.sql에서 B-06 run id로 바꿔 잔여 수와 유사 기사 SQL을 실행한다.
+```
 
 ### 실행 결과와 F701~F705
 
-2026-11-13 환경 확인: Docker Engine은 npipe:////./pipe/docker_engine 접근 거부로 연결되지 않았다. data/.env가 없고 PostgreSQL 검증 자격 증명과 GMS API key도 설정되지 않은 것을 값 노출 없이 확인했다. 격리 Compose의 실제 DB volume/network를 daemon에서 확인할 수 없어 안전을 위해 서비스 시작, migration, DB 쓰기, Kafka 발행, Flink 제출, GMS 호출을 하지 않았다. 따라서 DLQ/DB/벡터/checkpoint 복구/백필/유사도 반환 건수는 미실행이다.
+실제 격리 통합 실행 결과는 아래 두 절에 정리했다. 요구사항별 최종 판정은 F701·F702가 [2026-11-13 실제 격리 통합 실행 결과](#2026-11-13-실제-격리-통합-실행-결과), F703~F705가 [2026-11-13 GMS 임베딩 검증 결과](#2026-11-13-gms-임베딩-검증-결과)의 표다.
 
-| 요구사항 | 코드 상태 | 이번 B-06 실제 결과 |
-| --- | --- | --- |
-| F701 Producer 공통 JSON·Kafka 전송 | 공통 스키마/Producer 경로 구현 | 미실행: Kafka 발행·소비 확인 대기 |
-| F702 Flink 수신·오류 DLQ·정상 전달 | news.raw 수신, parse/schema DLQ, Sink 구현 | 미실행: Job/DLQ/DB 확인 대기 |
-| F703 검증·가공·임베딩 | validation/enrich/embed 경로 구현 | 부분 충족: PDF의 본문 필수와 A의 nullable summary 차이 및 임베딩 실패 시 failed/backfill 정책에 대한 요구사항 조정 필요 |
-| F704 PostgreSQL 저장·중복/변경 | pgvector migration, URL UPSERT, 링크 중복 방지 구현 | 미실행: migration 및 실제 쿼리 확인 대기 |
-| F705 실행 환경·통합 검증 | 격리 Compose와 재현 절차 문서화 | 미실행: Docker/GMS 준비 대기 |
+명세(PDF)에서 본문이 필수인지는 확인하지 못했고, A 계약은 summary null을 허용한다. 이 차이와 임베딩 실패 처리 방식(failed 후 backfill)을 팀과 맞춰야 한다.
 
-로컬에서 실제 실행한 결과:
+Docker 실행 전에 로컬에서 확인한 결과:
 
 - 관련 pytest 55개 통과 (backfill, B-04 Sink, embedding, B-02 routing, B-03 state).
-- B-06 baseline/company-add/similarity-candidates/content-update/db-recovery 메시지 생성기를 각각 dry-run으로 실행했고 예상 parse/schema/정상 분류를 확인했다. Kafka에는 발행하지 않았다.
-- 격리 Compose 설정 검사는 exit 0이며, 정적 해석된 named volume은 news-b06-verify_pgdata, network는 news-b06-verify-network였다. Docker daemon에서 컨테이너/볼륨 실체는 확인하지 못했다.
-- Python compile 및 git diff --check 통과. 최초 실행 시점의 미검증 기록이며, 실제 실행 결과는 아래 갱신 기록을 참조한다.
+- B-06 baseline/company-add/similarity-candidates/content-update/db-recovery 메시지 생성기를 각각 dry-run으로 실행해 parse/schema/정상 분류를 확인했다.
+- 격리 Compose 설정 검사(`docker compose config`)는 exit 0이었다.
 
 ### 2026-11-13 실제 격리 통합 실행 결과
 
-이 기록은 위의 초기 미실행 상태를 갱신한다. Compose 프로젝트는 `news-b06-verify`, 전용 네트워크는 `news-b06-verify-network`, PostgreSQL 호스트 포트는 `55432`, Flink UI는 `18081`, Kafka 호스트 포트는 `19092`였다. Compose 해석 결과 PostgreSQL은 전용 `news-b06-verify_legacy_pgdata` 볼륨을 사용했다. 기존 저장소 `pgdata`는 보존했다. 이전 시도에서 생성된 별도 `news-b06-verify_pgdata` 볼륨도 미사용 상태로 남겨 두고 삭제하지 않았다. 테스트 `.env`의 비밀값은 출력하지 않았다.
+Compose 프로젝트는 `news-b06-verify`, 전용 네트워크는 `news-b06-verify-network`, PostgreSQL 호스트 포트는 `55432`, Flink UI는 `18081`, Kafka 호스트 포트는 `19092`였다. PostgreSQL은 `B06_PGDATA_VOLUME`으로 지정한 전용 볼륨 `news-b06-verify_legacy_pgdata`를 사용했다. 기존 저장소 `pgdata`는 보존했다. 이전 시도에서 만들어진 `news-b06-verify_pgdata` 볼륨은 쓰지 않고 삭제하지도 않았다. 테스트 `.env`의 비밀값은 출력하지 않았다.
 
 이전 스키마 DB에서 migration-survivor fixture 1행을 확인하고 `002_enrichment.sql`을 두 번 적용했다. 두 번 모두 성공했고, 두 번째 실행은 기존 vector 확장·컬럼·인덱스를 건너뛰었다. fixture 행은 계속 존재하고 `embedding_status=pending`, vector NULL이었다. Flink 컨테이너에서 PostgreSQL 인증과 `current_database()`, 사용자, vector 확장 조회도 성공했다. 이는 신규 DB init 성공과 구분되는 기존 스키마 migration 결과다.
 
-Flink 최초 Job 제출은 전용 checkpoint volume의 소유권 문제로 실패했다. 격리 volume의 소유권을 Flink 사용자로 맞춘 뒤 Job `d2cdce86349912bacdba2ed9ecf693f5`를 제출해 `RUNNING`과 첫 완료 checkpoint를 확인했다. B-06 Job은 PyFlink `SinkFunction` 하위 클래스 대신 DB 저장을 실행하는 동기 map 연산자를 사용한다. PostgreSQL 저장 오류는 연산자 밖으로 전파되어 Flink 재시작을 유발한다.
+Flink 최초 Job 제출은 전용 checkpoint volume의 소유권 문제로 실패했다. 격리 volume의 소유권을 Flink 사용자로 맞춘 뒤 Job `d2cdce86349912bacdba2ed9ecf693f5`를 제출해 `RUNNING`과 첫 완료 checkpoint를 확인했다. B-06 Job은 PyFlink `SinkFunction` 하위 클래스 대신 DB 저장을 실행하는 동기 map 연산자를 사용한다. PostgreSQL 저장 오류는 연산자 밖으로 전파되어 Flink 재시작을 일으킨다.
 
 | 단계 | 실제 결과 |
 | --- | --- |
@@ -612,22 +606,22 @@ Flink 최초 Job 제출은 전용 checkpoint volume의 소유권 문제로 실�
 
 최종 SQL에서 state URL 1행, recovery URL 1행, 전체 중복 URL 0개, 중복 기업 연결 0개를 확인했다. GMS 키가 없어서 두 기사 모두 `failed`와 NULL vector였다. 컨테이너에서 `python -m scripts.backfill_embeddings --dry-run` 결과는 `target_at_start=3`, `scheduled=3`, `remaining=3`이었다. API 호출을 피하려고 `--limit 5`는 실행하지 않았다. 완료 벡터는 0개였고 동일 모델 cosine 거리 쿼리는 기준 vector가 없어 실제 반환 0행이었다. 따라서 실제 임베딩 생성, 기존 vector 유지·초기화, 백필 저장, 유사도 순위는 미검증이다. SQL 재현 파일은 `scripts/b06_actual_results.sql`이다.
 
-재현 메시지는 PowerShell 문자열 파이프의 재인코딩을 피하도록 `scripts/publish_b06_phase.py`가 원시 bytes를 Docker stdin으로 보낸다. 검증 환경을 다시 구성한 뒤 다음 명령을 사용한다.
+재현 메시지는 PowerShell 문자열 파이프의 재인코딩을 피하도록 `scripts/publish_b06_phase.py`가 원시 bytes를 Docker stdin으로 보낸다. 검증 환경을 다시 구성한 뒤 같은 PowerShell 세션(`$compose` 정의 후)에서 다음 명령을 사용한다.
 
-    python -m scripts.publish_b06_phase --phase baseline --run-id verify-001
-    python -m scripts.publish_b06_phase --phase company-add --run-id verify-001
-    python -m scripts.publish_b06_phase --phase content-update --run-id verify-001
-    python -m scripts.publish_b06_phase --phase db-recovery --run-id verify-001
-    docker cp scripts/b06_actual_results.sql news-b06-verify-postgres-1:/tmp/b06_actual_results.sql
-    docker exec news-b06-verify-postgres-1 psql -U b06_verify -d news_b06_verify -v ON_ERROR_STOP=1 -f /tmp/b06_actual_results.sql
+```powershell
+python -m scripts.publish_b06_phase --phase baseline --run-id verify-001
+python -m scripts.publish_b06_phase --phase company-add --run-id verify-001
+python -m scripts.publish_b06_phase --phase content-update --run-id verify-001
+python -m scripts.publish_b06_phase --phase db-recovery --run-id verify-001
+Get-Content -Raw scripts/b06_actual_results.sql | docker compose @compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```
 
-| 요구사항 | 갱신된 상태 |
+| 요구사항 | 최종 판정 |
 | --- | --- |
 | F701 | 충족: 격리 Kafka에 테스트 메시지를 발행하고 DLQ 결과를 확인했다. |
 | F702 | 충족: Flink RUNNING, parse/schema DLQ, 정상 DB 저장, URL UPSERT, 회사 연결, checkpoint 복구를 확인했다. |
-| F703 | 부분 충족: 내용 변경과 임베딩 실패 결과를 확인했다. GMS 부재로 성공 벡터와 기존 벡터 교체는 미실행이다. |
-| F704 | 부분 충족: 기존 스키마 migration 2회, PostgreSQL 인증·쿼리, 기사·연결 중복 방지를 확인했다. 벡터 저장/갱신은 미실행이다. |
-| F705 | 부분 충족: 격리 Docker/Kafka/Flink/PostgreSQL 통합과 DB 오류 후 재처리를 확인했다. GMS 기반 백필·유사도 검증은 미실행이다. |
+
+이 실행에는 GMS 키가 없어 F703~F705는 확인하지 못했다. 이 세 항목의 최종 판정은 아래 GMS 임베딩 검증 결과의 표다.
 
 재현 가능한 런타임 문제도 해결했다. Flink 이미지에 `python-is-python3`를 추가해 `python` 명령을 제공했고, 오래된 pip에서 지원하지 않는 pip 옵션을 제거했다. checkpoint 오류는 검증 volume의 소유권을 Flink UID로 조정해 해결했다. 기존 pgdata와 다른 Compose 프로젝트는 수정하지 않았다.
 
@@ -647,7 +641,7 @@ Flink 최초 Job 제출은 전용 checkpoint volume의 소유권 문제로 실�
 
 실제 SQL 재현 파일은 `scripts/b06_actual_results.sql`이다. 백필은 시작 시점의 실제 대상 4건만 처리했으며 기존 기사 전체 백필은 실행하지 않았다. 후보 추가 후 전체 완료 vector는 같은 모델 10건, 잔여 대상은 0건이었다.
 
-요약이 없는 기사에 대한 명세 해석은 임베딩 성공 결과와 별도로 둔다. 현재 A 계약에는 별도 본문 필드가 없고 `summary=null`을 허용한다. 따라서 본문이 없는 메시지를 파싱·처리할 수 있으며 `embedding_text(title, summary)`는 제목을 대체 입력으로 사용한다. PDF 텍스트에서 본문/요약 필수 필드 규칙은 명확히 판독되지 않았다는 기존 검토를 유지한다. 이번 GMS 검증 메시지는 요약이 있는 기사였으므로 제목 대체 임베딩 자체를 실측한 것은 아니다.
+요약이 없는 기사에 대한 명세 해석은 임베딩 성공 결과와 별도로 둔다. 현재 A 계약에는 별도 본문 필드가 없고 `summary=null`을 허용한다. 따라서 본문이 없는 메시지를 파싱·처리할 수 있으며 `embedding_text(title, summary)`는 제목을 대체 입력으로 사용한다. 과제 명세서(PDF)만으로는 본문·요약이 필수인지 확인할 수 없었다는 판단은 그대로다. 이번 GMS 검증 메시지는 요약이 있는 기사였으므로 제목 대체 임베딩 자체를 실측한 것은 아니다.
 
 | 요구사항 | 갱신 판정 |
 | --- | --- |
@@ -685,10 +679,10 @@ Airflow news_collect (10분마다)
 - 모든 수집원 실패, HDFS 저장 실패, Kafka 연결 · 전송 실패는 태스크 실패로 끝나고 2분 뒤 최대 2번 재시도한다.
 - 재시도는 다시 수집하지 않는다. 같은 실행 시각의 HDFS 원본이 있으면 그 파일의 줄을 그대로 다시 보내므로, 한 실행에서 Kafka로 나간 메시지는 항상 HDFS 원본과 같다 (XCom `reused_raw: true`). 원본이 깨져 있으면 덮어쓰지 않고 실패한다.
 - 원본은 같은 폴더의 임시 파일(`.news_HHMMSS.jsonl.tmp-*`)에 다 쓴 뒤 최종 경로로 rename한다. WebHDFS 업로드가 중간에 끊기면 그때까지 받은 내용으로 파일이 닫혀 남을 수 있는데, 이 파일은 임시 경로에만 남는다. 그래서 재시도가 잘린 원본을 완성본으로 알고 재사용하지 않고, 원본이 없으니 새로 수집한다. 실패한 임시 파일은 지우고, 지우지 못해도 점으로 시작해 읽히지 않는다. rename 때 최종 경로에 이미 파일이 있으면 덮어쓰지 않고 실패한다 (다음 재시도가 그 파일을 재사용).
-- 전송은 at-least-once다. 재시도하면 이미 전달된 메시지도 다시 보낸다. 메시지 key가 `article_id`이고 Flink Sink가 URL 기준 upsert · 기업 연결 `ON CONFLICT DO NOTHING`으로 저장해서 DB에 중복이 생기지 않는다 (위 "오류 처리 정책").
+- 전송은 at-least-once다. 재시도하면 이미 전달된 메시지도 다시 보낸다. 메시지 key가 `article_id`이고 Flink Sink가 URL 기준 upsert · 기업 연결 `ON CONFLICT DO NOTHING`으로 저장해서 DB에 중복이 생기지 않는다 ([B-04 Sink](#postgresql-pgvector-sink-b-04)).
 - 운영 서버의 `news-collector`(루트 compose `news` 프로필, DB 직접 저장)와 같은 네이버 키로 함께 켜면 네이버 호출량이 두 배가 된다.
 
-**실행 순서.** 위 [실행 순서](#실행-순서)의 1~4단계(.env · 네트워크 · Airflow 시작)에 더해 HDFS와 Kafka를 띄운다.
+**실행 순서.** 아래 8회차 배치의 [실행 순서](#실행-순서) 1~4단계(`.env` · 뉴스 DB · 네트워크 · Airflow 시작)에 더해 HDFS와 Kafka를 띄운다.
 
 ```bash
 docker compose -f docker-compose-hdfs.yml up -d
@@ -713,7 +707,7 @@ docker compose -f docker-compose-hdfs.yml exec namenode hdfs dfs -ls -R /raw/new
 
 - **서비스에서의 쓰임:** 기업 페이지에 보여 줄 "최근 뉴스 동향"(기사 수, 카테고리 비중, 자주 나온 키워드)의 원천 데이터다. 지원자는 관심 기업이 요즘 실적·채용·투자 중 어떤 이유로 기사에 나오는지를 숫자로 확인할 수 있다.
 - **집계 결과:** `news_stat_daily` 한 테이블. 날짜마다 전체 합계 1행(`company_id` NULL)과 기사가 있는 기업마다 1행을 저장한다. 값은 기사 수, 카테고리별 기사 수, 반복 키워드 상위 10개, 스킬 언급 상위 10개다.
-- **리포트:** 날짜별 PDF 한 개. 1쪽은 그날 집계(표 + 차트)와 입력·결과 대조이고, 2쪽은 전날·전주 비교와 GMS AI 해설이다(F806).
+- **리포트:** 날짜별 PDF 한 개. 앞부분은 그날 집계(표 + 차트)와 입력·결과 대조이고, 새 쪽에서 시작하는 뒷부분은 전날·전주 비교와 GMS AI 해설이다(F806). 전체 쪽 수는 내용 양에 따라 달라진다.
 - **범위:** 입력 테이블(`news_article`, `article_company`, `company`)은 읽기만 한다. 배치는 기사 데이터를 고치거나 지우지 않는다.
 
 ### 처리 흐름
@@ -749,7 +743,7 @@ Airflow DAG news_stat_daily (매일 01:00 KST, 전날 하루 처리)
 | 계약 문서 | `docs/batch-contract.md` |
 | 통합 검증 | `tests/batch/` (인수 기준, 결과, 컨테이너 안 검증 스크립트, 격리 fixture compose) |
 
-컨테이너에서는 `report/`, `common/`, `storage/`, `config/categories.yaml`을 `/opt/news-batch/data` 아래에 읽기 전용으로 마운트한다. PDF는 named volume `batch-reports`(`/opt/airflow/reports`)에 저장한다.
+컨테이너에서는 `report/`, `common/`, `storage/`, `config/categories.yaml` 등 배치에 필요한 주요 모듈을 `/opt/news-batch/data` 아래에 읽기 전용으로 마운트한다. 전체 목록은 `docker-compose-batch.yml`의 `volumes`에 있다. PDF는 named volume `batch-reports`(`/opt/airflow/reports`)에 저장한다.
 
 ### 실행 순서
 
@@ -826,15 +820,15 @@ done
 
 | 샘플 | 날짜 | 확인할 것 |
 | --- | --- | --- |
-| `news_stat_daily_sample.sql` | 11/20 정상, 11/21 빈 입력 | 1쪽 표 · 차트, "수집된 기사가 없습니다" |
-| `news_stat_daily_period_sample.sql` | 11/07~11/19, 11/12 없음 | 2쪽 전날 · 전주 비교, 11/12가 "데이터 없는 날"로 빠지는지 |
+| `news_stat_daily_sample.sql` | 11/20 정상, 11/21 빈 입력 | 그날 집계 표 · 차트, "수집된 기사가 없습니다" |
+| `news_stat_daily_period_sample.sql` | 11/07~11/19, 11/12 없음 | 기간 비교의 전날 · 전주 비교, 11/12가 "데이터 없는 날"로 빠지는지 |
 
 ### 리포트 구성
 
-| 쪽 | 내용 |
+| 부분 | 내용 |
 | --- | --- |
-| 1 | 처리 기간, 요약, 입력·결과 대조(일치/불일치), 카테고리별 기사 수, 기업별 상위 10곳, 반복 키워드, 스킬 언급 |
-| 2 | 14일 기사 수 추이, 전날 대비(전체 · 카테고리), 전주 대비 하루 평균(전체 · 카테고리 · 변화 큰 기업 5곳), 키워드 순위 진입 · 이탈, AI 해설 |
+| 그날 집계 (첫 쪽부터) | 처리 기간, 요약, 입력·결과 대조(일치/불일치), 카테고리별 기사 수, 기업별 상위 10곳, 반복 키워드, 스킬 언급 |
+| 기간 비교 (새 쪽부터) | 14일 기사 수 추이, 전날 대비(전체 · 카테고리), 전주 대비 하루 평균(전체 · 카테고리 · 변화 큰 기업 5곳), 키워드 순위 진입 · 이탈, AI 해설 |
 
 - 배치가 돌지 않은 날(합계 행 없음)은 0으로 치지 않고 평균에서 뺀다. 기사가 0건인 날은 0으로 센다.
 - 대조가 맞지 않으면 PDF에 빨간색 "불일치"로 표시하고 경고 로그를 남긴다. 작업 자체는 성공으로 끝난다.
@@ -851,7 +845,7 @@ done
 | `REPORT_FONT_PATH` | 자동 탐색 | 한글 TTF. 비우면 NanumGothic(Linux) → Windows 나눔고딕 · 맑은고딕 순. 컨테이너는 `fonts-nanum`을 쓰므로 `.env`에 Windows 경로를 넣지 않는다 |
 
 - 모델에는 비교 결과 숫자만 JSON으로 넘긴다(기사 원문 없음). 리포트 1번에 GMS 1번 호출, 출력 상한 1,200토큰이다.
-- 키 없음, 꺼짐, timeout, API 오류, 잘린 응답이면 2쪽에 이유만 적고 리포트는 성공한다. timeout · 429 · 5xx만 한 번 더 시도한다.
+- 키 없음, 꺼짐, timeout, API 오류, 잘린 응답이면 기간 비교 부분에 이유만 적고 리포트는 성공한다. timeout · 429 · 5xx만 한 번 더 시도한다.
 - Airflow 실행에서는 `docker-compose-batch.yml`이 `.env`의 `GMS_*`, `REPORT_COMMENTARY`를 컨테이너로 넘긴다. `.env`를 바꾼 뒤에는 `docker compose -f docker-compose-batch.yml up -d`로 컨테이너를 다시 만들어야 반영된다.
 
 ### 검증 방법과 결과
@@ -869,6 +863,8 @@ python -m pytest -q tests/test_batch_window.py tests/test_daily_report.py tests/
 **컨테이너 통합 검증** (격리 compose 프로젝트와 fixture DB 사용. 기본 `pgdata`는 건드리지 않음)
 
 ```bash
+# 배치 compose에 fixture DB를 붙인 별도 프로젝트로 시작한다
+docker compose -p wekey-batch-integration -f docker-compose-batch.yml -f tests/batch/compose.fixture.yml up -d --build
 docker exec wekey-batch-integration-airflow-scheduler-1 python /opt/news-batch/tests/verify_news_daily.py
 docker exec -e NEWS_BATCH_INTEGRATION_VERIFY=1 wekey-batch-integration-airflow-scheduler-1 \
   python /opt/news-batch/tests/verify_pdf_integration.py
@@ -885,8 +881,8 @@ docker exec -e NEWS_BATCH_INTEGRATION_VERIFY=1 wekey-batch-integration-airflow-s
 
 **기간 비교 · AI 해설 실제 실행** (2026-11-27, 로컬 DB에 두 샘플을 넣고 `--run-date 2026-11-20`)
 
-- PDF 3쪽 생성, 11/12가 데이터 없는 날로 표시되고 전주 평균에서 빠졌다.
-- GMS `gpt-6-luna` 호출 1번: 입력 718토큰, 출력 451토큰(약 3 크레딧). 해설에 인용된 숫자가 2쪽 표의 값과 모두 일치했고, 표에 없는 원인 · 전망은 없었다.
+- PDF는 3쪽으로 생성됐다. 11/12는 데이터 없는 날로 표시되고 전주 평균에서 빠졌다.
+- GMS `gpt-6-luna` 호출 1번: 입력 718토큰, 출력 451토큰(약 3 크레딧). 해설에 인용된 숫자가 기간 비교 표의 값과 모두 일치했고, 표에 없는 원인 · 전망은 없었다.
 
 ### 스킬 사전과 검증
 
@@ -930,108 +926,74 @@ Spark는 기술별 `aliases` 패턴을 독립적으로 평가하고 기술마다
 
 ## 합성 채용 공고 Raw 파이프라인
 
-CSV 원본 보존 수집, 배치 무결성 검증, 격리 HDFS 적재 및
-공통 날짜·경력·본문 구역·스킬 모듈을 추가했다.
+채용 공고 CSV를 원본 그대로 Raw JSONL 배치로 수집하고(`collector/collect_jobs_csv.py`), 배치 무결성을 검증한 뒤 HDFS에 올린다(`collector/upload_jobs_raw.py`). 날짜·경력·본문 구역·스킬 정규화는 `common/job_*.py` 공통 모듈이 맡는다.
 
 - [Raw 입력·배치·업로드 계약](docs/jobs-raw-contract.md)
-- [검증 결과와 미완료 범위](docs/jobs-raw-verification.md)
+- [합성 Raw 검증 기록](docs/jobs-raw-verification.md)
 
-기존 Work24·Fixture용 jobs_daily.py 및 jobs_pipeline_daily와는
-입력 구조가 다르며 아직 연결하지 않았다.
-Spark 정제·Parquet·Airflow·서비스 반영까지 완료한 상태는 아니다.
+이 Raw 경로는 Wanted 실제 공고 DAG `wekey_wanted_jobs_pipeline`(`airflow/dags/jobs_wanted_pipeline.py`)에 연결되어 있다. DAG는 manifest 검증 → CSV 수집·HDFS 적재 → Spark 정제(`jobs_process.py`) → 직군 추론(`jobs_predict.py`) → Export·검증 순서로 실행하며, 서비스 DB에는 자동으로 적재하지 않는다. 자세한 내용은 [`docs/jobs-wanted-pipeline.md`](docs/jobs-wanted-pipeline.md), 원본 데이터 관리는 [`datasets/jobs/raw/wanted/README.md`](datasets/jobs/raw/wanted/README.md)에 있다. Work24·Fixture 수집 DAG `jobs_collect_daily`와 fixture DB 전용 검증 DAG `jobs_pipeline_daily`(`spark/jobs/jobs_daily.py`)는 이 경로와 별개다.
 
 ## Bluesky 트렌드 파이프라인
 
+Bluesky Jetstream 게시글에서 기술 언급을 뽑아 1분 · 1시간 · 24시간 단위로 집계한다. 수집기(`collector/run_bluesky.py`)가 Kafka `bluesky.raw`로 보내고, Flink Job(`consumer/run_bluesky_job.py`)이 서비스 PostgreSQL의 `bluesky_skill_mention`에 집계를 쓴다. 실행 방법은 아래 [Bluesky 실시간 기술 트렌드](#bluesky-실시간-기술-트렌드-서비스-db-통합)에 있다.
+
 ### Kafka 토픽
 
-data/scripts/create_topics.sh에서 다음 토픽을 생성한다.
+`data/scripts/create_topics.sh`는 다음 토픽을 만든다. 저장소 루트의 `docker-compose.bluesky.yml`로 실행하면 `bluesky-kafka-init`이 같은 토픽을 만든다.
 
 | 토픽 | 파티션 | 복제 수 |
 |---|---:|---:|
 | bluesky.raw | 3 | 1 |
 | bluesky.dlq | 1 | 1 |
 
-data 디렉터리에서 Kafka 토픽 초기화를 실행한다.
+`data/`의 Kafka로 확인할 때는 다음 명령으로 토픽을 만든다.
 
-    docker compose -f docker-compose-kafka.yml run --rm kafka-init
+```bash
+docker compose -f docker-compose-kafka.yml run --rm kafka-init
+```
 
-기존 토픽은 유지한다. 기존 파티션 수는 초기화 명령으로 변경되지 않는다.
+이미 있는 토픽은 그대로 두며, 기존 파티션 수도 바뀌지 않는다.
 
 ### PostgreSQL 실행 대상
 
-Bluesky Job의 POSTGRES_* 환경변수는 서비스 DB를 가리켜야 한다.
-load_skill_ids()는 서비스 DB의 skill 테이블을 조회한다.
+Bluesky Job의 `POSTGRES_*` 환경 변수는 서비스 DB를 가리켜야 한다. `load_skill_ids()`가 서비스 DB의 `skill` 테이블에서 스킬 ID를 읽기 때문이다. 운영 적용 전에 서비스 DB의 스킬 사전을 동기화하고, DB 접속 정보는 환경 변수나 비밀 관리 시스템으로 전달한다.
 
-data/postgres/migrations/006_bluesky_mentions.sql은
-skill 테이블이 존재하는 서비스 DB에 적용한다.
-뉴스 전용 DB에는 적용하지 않는다.
+`bluesky_skill_mention` 테이블은 Django 마이그레이션이 관리한다. `backend/apps/trends/migrations/0001_bluesky_skill_mention.py`가 테이블을 만들고, `0002_drop_bluesky_skill_fk.py`가 `skill` FK를 제거한다. `data/postgres/migrations/006_bluesky_mentions.sql`은 Django 마이그레이션 이전에 쓰던 SQL로, 이것을 적용했던 DB도 0002가 FK를 제거해 같은 상태가 된다. 뉴스 전용 DB에는 적용하지 않는다.
 
-bluesky_skill_mention은 현재 SQL로 관리하는 집계 테이블이다.
-Django 모델로 편입할 때 기존 테이블과 제약 조건을 확인하고
-마이그레이션 소유권을 전환한다.
-
-운영 적용 전에 서비스 DB의 skill 데이터를 동기화한다.
-DB 접속 정보는 환경변수 또는 비밀 관리 시스템으로 전달한다.
 ### Elasticsearch 템플릿 적용
 
-Bluesky 인덱스 생성 전에 템플릿을 Elasticsearch에 등록한다.
+Elasticsearch 색인은 선택 기능이다. Job은 `ELASTICSEARCH_URL`이 있을 때만 ES에 쓰며, 운영 overlay(`docker-compose.bluesky.yml`)는 이 값을 빈 문자열로 두어 PostgreSQL에만 집계한다. 로컬에서 Kibana로 확인할 때처럼 ES를 쓸 때만 인덱스를 만들기 전에 템플릿을 등록한다.
 
-템플릿 파일은
-`data/elasticsearch/templates/bluesky-tech-mentions.json`이다.
+템플릿 파일은 `data/elasticsearch/templates/bluesky-tech-mentions.json`이다. Elasticsearch 접근 권한이 있는 환경에서 이 JSON 파일 내용을 본문으로 다음 요청을 보낸다.
 
-Elasticsearch 접근 권한이 있는 환경에서 다음 요청을 실행한다.
+```http
+PUT /_index_template/bluesky-tech-mentions
+```
 
-    PUT /_index_template/bluesky-tech-mentions
-
-요청 본문에는 위 JSON 파일의 내용을 사용한다.
-기존 인덱스의 필드 타입은 템플릿 등록으로 변경되지 않는다.
-기존 인덱스에 잘못된 매핑이 있다면 별도 재색인이 필요하다.
+템플릿을 등록해도 이미 있는 인덱스의 필드 타입은 바뀌지 않는다. 기존 인덱스의 매핑이 잘못됐다면 따로 재색인해야 한다.
 
 ### PostgreSQL 연결 수명주기
 
-Flink PG 연산자는 첫 쓰기 때 연결하고 이후 연결을 재사용한다.
-정상 종료 시 close()에서 연결을 정리한다.
-쓰기 실패 시 연결을 닫고 예외를 전파한다.
-프로세스 강제 종료 시 close() 호출은 보장되지 않는다.
+Flink PG 연산자는 첫 쓰기 때 연결하고 이후 그 연결을 재사용한다. 정상 종료 시 `close()`에서 연결을 정리하고, 쓰기에 실패하면 연결을 닫고 예외를 전파한다. 프로세스가 강제 종료되면 `close()` 호출은 보장되지 않는다.
 
 ## Bluesky 실시간 기술 트렌드 (서비스 DB 통합)
 
-Bluesky의 지원 실행 경로는 저장소 루트의 `docker-compose.yml` +
-`docker-compose.bluesky.yml`이다. `data/docker-compose-flink.yml`은 뉴스용
-세션 클러스터이므로 Bluesky 집계 Job을 제출하지 않는다. 뉴스 DB에는 Django
-스킬 사전이 없으며 뉴스 TaskManager의 슬롯은 1개다.
+Bluesky는 저장소 루트의 `docker-compose.yml` + `docker-compose.bluesky.yml`로 실행한다. 뉴스 Flink 클러스터(`data/docker-compose-flink.yml`)는 슬롯이 1개이고(Bluesky Job은 3개 필요) 뉴스 DB에는 스킬 사전 테이블이 없어, Bluesky Job은 이 클러스터에 제출하지 않는다.
 
-저장소 루트에서 기존 서비스와 같은 Compose 프로젝트명 및 환경 파일을 사용한다.
-별도의 검증용 고정 subnet 또는 network 변수는 요구하지 않는다.
+저장소 루트에서 기존 서비스와 같은 Compose 프로젝트명과 환경 파일로 실행한다.
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.bluesky.yml \
   --profile bluesky up -d --build
 ```
 
-초기 기동 시 `bluesky-job-submit`이 Job을 한 번 제출한다. 컨테이너를 추가로
-`run`하지 않는다. 제출기는 활성 Job을 확인하고 중복 제출을 건너뛰며, 사용 가능한
-슬롯 3개를 기다린다. 이미 체크포인트가 있는데 활성 Job이 없으면 새 Job으로
-시작하지 않고 명시적인 복원을 요구한다. 수동 제출을 동시에 실행하지 않는다.
+처음 시작할 때 `bluesky-job-submit`이 Job을 한 번 제출하므로 컨테이너를 따로 `run`하지 않는다. 제출기는 활성 Job이 있으면 중복 제출을 건너뛰고, 사용 가능한 슬롯 3개를 기다린다. 체크포인트가 있는데 활성 Job이 없으면 새 Job으로 시작하지 않고 명시적인 복원을 요구한다. 수동 제출을 동시에 실행하지 않는다.
 
-Collector와 Flink의 raw topic은 동일한 `KAFKA_TOPIC_BLUESKY`를 사용한다.
-Flink consumer group은 `KAFKA_CONSUMER_GROUP`(기본 `flink-bluesky-trends`),
-DLQ는 `KAFKA_TOPIC_BLUESKY_DLQ`(기본 `bluesky.dlq`)다. 운영 overlay는
-Elasticsearch 없이 서비스 PostgreSQL에 집계한다. Django 마이그레이션을
-먼저 완료한다. `bluesky_skill_mention`은 Flink가 관리하는 집계 테이블로,
-스킬 ID를 사전에서 조회해 기록하되 DB FK는 두지 않는다. 기존 FK만 제거하며
-PK/CHECK 제약과 집계 데이터는 유지한다.
+Collector와 Flink는 같은 raw 토픽 `KAFKA_TOPIC_BLUESKY`를 쓴다. Flink consumer group은 `KAFKA_CONSUMER_GROUP`(기본 `flink-bluesky-trends`), DLQ는 `KAFKA_TOPIC_BLUESKY_DLQ`(기본 `bluesky.dlq`)다. 운영 overlay는 Elasticsearch 없이 서비스 PostgreSQL에 집계하므로 Django 마이그레이션을 먼저 완료한다. `bluesky_skill_mention`은 Flink가 쓰는 집계 테이블로, 스킬 ID를 사전에서 조회해 기록하지만 DB FK는 두지 않는다. Django 마이그레이션 0002는 skill FK만 제거하고, PK·CHECK 제약과 기존 집계 데이터는 그대로 둔다.
 
-윈도우 집계(1m/1h/24h)는 Jetstream의 이벤트 시각(occurred_at)을 사용한다.
-게시글의 created_at이나 수집 재처리 시각으로 버킷을 재배치하지 않는다.
-Bluesky에 한해 URL을 기술 추출에서 제외하고, 모호한 C/Go 표현은 기술 문맥을
-검사한다. golang은 대소문자와 무관하게 독립된 기술명일 때 Go로 연결하며
-공통 기술 사전 자체는 수정하지 않는다.
+윈도우 집계(1m/1h/24h)는 Jetstream 이벤트 시각(`occurred_at`)을 기준으로 한다. 게시글의 `created_at`이나 재처리 시각으로 버킷을 옮기지 않는다. Bluesky에서는 URL을 기술 추출에서 제외하고, 모호한 C/Go 표현은 기술 문맥인지 검사한다. `golang`은 대소문자와 관계없이 독립된 단어일 때 Go로 연결하며, 공통 기술 사전 자체는 수정하지 않는다.
 
-Kafka/ZooKeeper, collector cursor, Flink 체크포인트는 named volume에 남는다.
-ZooKeeper, Kafka, JobManager, TaskManager, Collector는 `unless-stopped`로
-재시작한다. Job 내부 장애 복구는 12회, 15초 간격으로 설정되어 있다.
-컨테이너 재기동이 세션 Job의 자동 복원까지 보장하지는 않는다.
+Kafka/ZooKeeper, collector cursor, Flink 체크포인트는 named volume에 남는다. ZooKeeper, Kafka, JobManager, TaskManager, Collector는 `unless-stopped`로 재시작한다. Job 내부 장애 복구는 15초 간격으로 12회까지 시도한다. 컨테이너가 다시 떠도 세션 Job이 자동으로 복원되지는 않는다.
 
 ### Docker/JobManager 재시작 후 복원
 
@@ -1047,9 +1009,7 @@ docker compose -f docker-compose.yml -f docker-compose.bluesky.yml \
   find /opt/flink/checkpoints -name _metadata -type f
 ```
 
-3. 활성 Job이 없고 호환되는 완료 체크포인트가 확인되면, 같은 Job 코드,
-   Kafka topic/group, 서비스 DB로 복원한다. 아래 경로는 확인한 실제
-   체크포인트 디렉터리로 변경한다(`_metadata` 파일 자체가 아니다).
+3. 활성 Job이 없고 호환되는 완료 체크포인트가 확인되면, 같은 Job 코드, Kafka topic/group, 서비스 DB로 복원한다. 아래 경로는 확인한 실제 체크포인트 디렉터리로 바꾼다(`_metadata` 파일이 아니라 그 디렉터리다).
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.bluesky.yml \
@@ -1058,9 +1018,6 @@ docker compose -f docker-compose.yml -f docker-compose.bluesky.yml \
   --restore /opt/flink/checkpoints/JOB_ID/chk-N
 ```
 
-4. 활성 Job 1개, RUNNING 상태, 복원 및 신규 완료 체크포인트, Kafka 소비,
-   PostgreSQL 최신 집계 버킷의 지속적인 갱신을 확인한다.
+4. 활성 Job 1개, RUNNING 상태, 복원 후 새로 완료된 체크포인트, Kafka 소비, PostgreSQL 최신 집계 버킷이 계속 갱신되는지 확인한다.
 
-체크포인트가 없거나 상태 호환성이 불명확하면 임의로 초기 offset부터 재처리하지
-않는다. 운영 데이터와 Kafka offset을 보존하고 별도 복구 계획을 수립한다.
-재시작 시 `down -v`, volume 삭제, offset reset을 사용하지 않는다.
+체크포인트가 없거나 상태 호환성이 불분명하면 초기 offset부터 임의로 재처리하지 않는다. 운영 데이터와 Kafka offset을 보존하고 별도 복구 계획을 세운다. 재시작할 때 `down -v`, volume 삭제, offset reset을 사용하지 않는다.

@@ -115,7 +115,7 @@ WHERE collected_at >= :start   -- 포함
 - 사전: `config/skills.yaml`의 `slug`와 별칭. 영문 별칭은 단어 단위로만 맞춘다 (`categories.yaml`과 같은 규칙, `Java`가 `JavaScript` 안에서 잡히지 않게).
 - `count` = 그 스킬이 언급된 **기사 수**.
 - 상위 10개. 정렬은 `count` 내림차순, 같으면 `slug` 오름차순.
-- **이번 회차는 `slug`만 저장한다.** data DB에는 아직 `skill` 테이블이 없어서 `skill_id`는 Django 쪽 스킬 사전이 생긴 뒤 채운다.
+- **이번 회차는 `slug`만 저장한다.** data DB에는 `skill` 테이블이 없어 `skill_id`를 저장하지 않는다. Django 스킬 사전은 `sync_skills` 명령으로 서비스 DB에 동기화되므로, `skill_id`는 서비스 DB와 연동할 때 `slug`로 찾아 채운다.
 - `skills.yaml`이 비어 있으면 `top_skills`는 빈 배열이다 (오류 아님).
 
 ## 출력: `news_stat_daily`
@@ -268,5 +268,6 @@ AI 해설
 | 환경 변수 | 뉴스 DB `POSTGRES_*`, Airflow 필수 `NEWS_BATCH_METADATA_PASSWORD` · `NEWS_BATCH_WEBSERVER_SECRET_KEY`, AI 해설 `GMS_*` · `REPORT_COMMENTARY`. 모두 `data/.env`에서 읽는다 (`.env.example` 참고) |
 
 - 컨테이너 안 코드 위치: DAG `/opt/airflow/dags`, Spark Job `/opt/news-batch/jobs`, 리포트와 공통 코드 `/opt/news-batch/data` (`report/`, `common/`, `storage/`, `config/categories.yaml`). 모두 읽기 전용 마운트라 코드를 고치면 이미지를 다시 빌드하지 않아도 다음 실행에 반영된다.
+- `NEWS_BATCH_SKILLS_FILE`은 마운트할 사전 파일을 고르는 호스트 쪽 Compose 변수이고, `NEWS_BATCH_SKILLS_PATH`(`/opt/news-batch/config/skills.yaml`)는 Spark Job이 그 파일을 읽는 컨테이너 환경변수다.
 - 실행 순서와 명령은 `README.md`의 "8회차 일별 뉴스 배치"를 따른다.
 

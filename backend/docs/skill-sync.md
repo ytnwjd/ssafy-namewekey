@@ -22,4 +22,5 @@ MISSING을 출력한다. 요약은 YAML 스킬 수와 결과별 개수, dry-run 
 검증 또는 DB 저장에 실패하면 ERROR와 비정상 종료 코드를 반환한다. DB 저장 실패 시
 동기화 트랜잭션 전체가 롤백된다.
 
-격리 PostgreSQL 테스트 재현 명령은 [결과 보고서](skill-sync-output-report.md)에 있다.
+동기화 인수 테스트는 `backend/apps/profiles/tests/test_sync_skills.py`에 있고, PostgreSQL 접속 정보를
+설정한 뒤 `backend`에서 `python -m pytest -q apps/profiles/tests/test_sync_skills.py`로 실행한다.

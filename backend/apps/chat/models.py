@@ -1,4 +1,4 @@
-"""채팅방 · 참여자 · 메시지 · Kafka 발행 대기열.
+"""채팅방 · 참여자 · 메시지 · 이모티콘 반응 · Kafka 발행 대기열.
 
 채팅방은 반마다 따로 있고, 메시지는 방 참여자만 읽고 쓴다.
 메시지를 저장할 때 같은 트랜잭션에서 outbox에 Kafka 이벤트를 넣는다 (Transactional Outbox).
@@ -141,6 +141,35 @@ class ChatMessage(models.Model):
         verbose_name = verbose_name_plural = "채팅 메시지"
         indexes = [
             models.Index(fields=["room", "created_at"], name="ix_chat_message_room_created"),
+        ]
+
+
+class ChatMessageReaction(models.Model):
+    """메시지에 단 이모티콘 하나. 한 사람이 한 메시지에 같은 이모티콘은 한 번만 단다."""
+
+    message = models.ForeignKey(
+        ChatMessage,
+        verbose_name="메시지",
+        on_delete=models.CASCADE,
+        db_index=False,  # uq_chat_reaction_message_user_emoji가 대신한다
+        related_name="reactions",
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="단 사람",
+        on_delete=models.CASCADE,
+        related_name="chat_reactions",
+    )
+    emoji = models.CharField("이모티콘", max_length=16)
+    created_at = models.DateTimeField("단 시각", auto_now_add=True)
+
+    class Meta:
+        db_table = "chat_message_reaction"
+        verbose_name = verbose_name_plural = "채팅 이모티콘 반응"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["message", "user", "emoji"], name="uq_chat_reaction_message_user_emoji"
+            )
         ]
 
 
