@@ -11,7 +11,7 @@
 ### 1. 공고 매칭
 
 - 보유 기술 숙련도와 희망 직군을 공고의 필수 · 우대 기술과 비교해 **0~100점**과 그 이유(맞는 기술 · 부족한 기술)를 보여 줍니다.
-- 수집한 공고는 매일 다시 매칭하고, 관심 있는 공고는 스크랩해 모아 둡니다.
+- 관심 있는 공고는 스크랩해 모아 둡니다.
 
 ### 2. AI 준비 플랜
 
@@ -48,6 +48,8 @@
 
 ### 데이터 흐름
 
+데이터 스택(`data/`) 기준입니다. 운영 서버에는 웹 스택과 뉴스 수집 · 검색 · Bluesky · GH Archive 집계만 올라가고, 공고는 로컬에서 처리한 결과를 적재합니다.
+
 ```txt
 채용 공고 ── Airflow ── HDFS ── Spark(정제 · 직군 분류 ML · 기술 추출) ── 매일 매칭 ── PostgreSQL
 기업 뉴스 ── Airflow ── Kafka ── Flink ── PostgreSQL ── 관련 뉴스 추천
@@ -73,6 +75,8 @@ root/
 - [docs/erd/erd.dbml](docs/erd/erd.dbml): ERD
 - [data/README.md](data/README.md): 기업 뉴스 수집 · 배치
 - [data/GHARCHIVE.md](data/GHARCHIVE.md): GH Archive 집계
+- [data/docs/jobs-wanted-pipeline.md](data/docs/jobs-wanted-pipeline.md): 채용 공고 파이프라인
+- [frontend/README.md](frontend/README.md): 프론트엔드 개발
 
 ## 협업 규칙
 

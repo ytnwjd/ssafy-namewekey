@@ -5,7 +5,7 @@ Vue 3 + Vite. Node 24 이상이 필요하다.
 ```bash
 npm ci
 npm run dev     # http://localhost:5173, /api · /ws는 백엔드(127.0.0.1:8000)로 전달
-npm test        # 유틸 테스트 (서버 불필요)
+npm test        # 단위 · 화면 테스트 (서버 불필요)
 npm run lint
 npm run format
 npm run build
