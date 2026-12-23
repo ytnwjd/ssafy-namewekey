@@ -230,6 +230,7 @@ def test_message_fields(me, room):
         "is_hidden": False,
         "is_deleted": False,
         "sender": {"id": me.pk, "name": "나", "profile_image": ""},
+        "reactions": [],
         "created_at": result["created_at"],
     }
 

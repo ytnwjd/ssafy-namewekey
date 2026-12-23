@@ -15,6 +15,12 @@ urlpatterns = [
     ),
     # POST 참여
     path("chat-rooms/<int:pk>/members/", views.ChatRoomJoinView.as_view(), name="chat-room-join"),
+    # POST 이모티콘 달기 · DELETE ?emoji= 떼기
+    path(
+        "chat-messages/<int:pk>/reactions/",
+        views.ChatReactionView.as_view(),
+        name="chat-message-reactions",
+    ),
     # PUT 읽음 처리
     path("chat-rooms/<int:pk>/read/", views.ChatRoomReadView.as_view(), name="chat-room-read"),
 ]

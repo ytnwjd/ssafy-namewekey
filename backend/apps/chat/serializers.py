@@ -1,5 +1,6 @@
 """채팅 serializer. WebSocket chat.message의 message도 ChatMessageSerializer 모양이다."""
 
+import emoji as emoji_data
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
@@ -27,12 +28,32 @@ def visible_content(message):
     return message.content
 
 
+class ChatReactionSerializer(serializers.Serializer):
+    """이모티콘 하나와 단 사람들. 화면은 user_ids로 개수와 내가 달았는지를 안다."""
+
+    emoji = serializers.CharField()
+    user_ids = serializers.ListField(child=serializers.IntegerField())
+
+
+def group_reactions(message):
+    """메시지의 반응을 이모티콘별로 묶는다. 먼저 달린 이모티콘부터."""
+    # 숨긴 · 삭제된 메시지는 본문처럼 반응도 보내지 않는다
+    if message.is_hidden or message.deleted_at is not None:
+        return []
+
+    grouped = {}
+    for reaction in sorted(message.reactions.all(), key=lambda reaction: reaction.pk):
+        grouped.setdefault(reaction.emoji, []).append(reaction.user_id)
+    return [{"emoji": emoji, "user_ids": user_ids} for emoji, user_ids in grouped.items()]
+
+
 class ChatMessageSerializer(serializers.ModelSerializer):
     """메시지 한 개."""
 
     content = serializers.SerializerMethodField()
     is_deleted = serializers.SerializerMethodField()
     sender = ChatSenderSerializer(read_only=True, allow_null=True)
+    reactions = serializers.SerializerMethodField()
 
     class Meta:
         model = ChatMessage
@@ -44,6 +65,7 @@ class ChatMessageSerializer(serializers.ModelSerializer):
             "is_hidden",
             "is_deleted",
             "sender",
+            "reactions",
             "created_at",
         ]
 
@@ -56,6 +78,11 @@ class ChatMessageSerializer(serializers.ModelSerializer):
     def get_is_deleted(self, message):
         """보낸 사람이 지운 메시지인지."""
         return message.deleted_at is not None
+
+    @extend_schema_field(ChatReactionSerializer(many=True))
+    def get_reactions(self, message):
+        """이모티콘별로 단 사람들."""
+        return group_reactions(message)
 
 
 class ChatLastMessageSerializer(serializers.ModelSerializer):
@@ -125,6 +152,33 @@ class ChatRoomBrowseSerializer(serializers.ModelSerializer):
     class Meta:
         model = ChatRoom
         fields = ["id", "name", "room_type", "description", "is_joined", "member_count"]
+
+
+# 표준 표기(fully_qualified)와 피부색 같은 낱개 조각(component)만 받는다.
+# "❤"처럼 덜 갖춰진 표기까지 받으면 같은 그림이 두 개로 갈라진다
+REACTION_STATUSES = {
+    emoji_data.STATUS["component"],
+    emoji_data.STATUS["fully_qualified"],
+}
+
+
+class ChatReactionWriteSerializer(serializers.Serializer):
+    """이모티콘 달기 · 떼기 요청. 유니코드 이모지 하나면 모두 된다."""
+
+    emoji = serializers.CharField(max_length=16)
+
+    def validate_emoji(self, value):
+        """이모지 한 개인지. 글자나 이모지 여러 개는 받지 않는다."""
+        if emoji_data.EMOJI_DATA.get(value, {}).get("status") not in REACTION_STATUSES:
+            raise serializers.ValidationError("이모티콘 하나만 달 수 있어요.")
+        return value
+
+
+class ChatReactionResponseSerializer(serializers.Serializer):
+    """달거나 뗀 뒤 이 메시지의 반응."""
+
+    message_id = serializers.IntegerField()
+    reactions = ChatReactionSerializer(many=True)
 
 
 class ChatReadSerializer(serializers.Serializer):

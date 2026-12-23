@@ -23,6 +23,16 @@ export function fetchChatMessages(roomId, { cursor, signal } = {}) {
   })
 }
 
+/** 메시지에 이모티콘을 단다. 이미 달았어도 성공한다. */
+export function addChatReaction(messageId, emoji) {
+  return client.post(`/chat-messages/${messageId}/reactions/`, { emoji })
+}
+
+/** 단 이모티콘을 뗀다. */
+export function removeChatReaction(messageId, emoji) {
+  return client.delete(`/chat-messages/${messageId}/reactions/`, { params: { emoji } })
+}
+
 /** 읽음 처리. messageId까지 읽었다고 기록하고 { unreadCount }를 받는다. */
 export function markChatRead(roomId, messageId) {
   return client.put(`/chat-rooms/${roomId}/read/`, { messageId })

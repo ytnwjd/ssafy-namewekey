@@ -24,7 +24,7 @@ export const READY_TIMEOUT = 10_000
  *
  * status: idle | connecting | open | reconnecting | forbidden | unauthorized
  */
-export function useChatSocket(roomId, { onMessage, onError, onOpen } = {}) {
+export function useChatSocket(roomId, { onMessage, onReaction, onError, onOpen } = {}) {
   const auth = useAuthStore()
   const status = ref('idle')
 
@@ -126,6 +126,8 @@ export function useChatSocket(roomId, { onMessage, onError, onOpen } = {}) {
         onOpen?.()
       } else if (data.type === 'chat.message') {
         onMessage?.(data.message, data.clientId)
+      } else if (data.type === 'chat.reaction') {
+        onReaction?.(data)
       } else if (data.type === 'chat.error') {
         onError?.(data)
       }

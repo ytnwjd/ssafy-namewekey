@@ -8,12 +8,16 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.chat.models import ChatMessage, ChatRoom
+from apps.chat.reactions import set_reaction
 from apps.chat.serializers import (
     ChatMessageSerializer,
+    ChatReactionResponseSerializer,
+    ChatReactionWriteSerializer,
     ChatReadResponseSerializer,
     ChatReadSerializer,
     ChatRoomBrowseSerializer,
     ChatRoomSerializer,
+    group_reactions,
 )
 from apps.chat.services import (
     browse_rooms,
@@ -109,7 +113,39 @@ class ChatMessageListView(generics.ListAPIView):
         if room is None:
             raise NotFound()
 
-        return ChatMessage.objects.filter(room=room).select_related("sender")
+        return (
+            ChatMessage.objects.filter(room=room)
+            .select_related("sender")
+            .prefetch_related("reactions")
+        )
+
+
+class ChatReactionView(APIView):
+    """메시지에 이모티콘 달기 · 떼기. 바뀌면 방 전체에 chat.reaction으로 알린다."""
+
+    @extend_schema(request=ChatReactionWriteSerializer, responses=ChatReactionResponseSerializer)
+    def post(self, request, pk):
+        """단다. 이미 달았으면 그대로 200, 한 메시지에 10개를 넘으면 400."""
+        return self._respond(request.user, pk, request.data, added=True)
+
+    @extend_schema(
+        parameters=[ChatReactionWriteSerializer], responses=ChatReactionResponseSerializer
+    )
+    def delete(self, request, pk):
+        """뗀다. 단 적이 없으면 그대로 200."""
+        return self._respond(request.user, pk, request.query_params, added=False)
+
+    def _respond(self, user, pk, data, added):
+        """참여 중인 방의 메시지만 (아니면 404)."""
+        serializer = ChatReactionWriteSerializer(data=data)
+        serializer.is_valid(raise_exception=True)
+
+        emoji = serializer.validated_data["emoji"]
+        message = set_reaction(user, pk, emoji, added) if pk <= MAX_BIGINT else None
+        if message is None:
+            raise NotFound()
+
+        return Response({"message_id": message.pk, "reactions": group_reactions(message)})
 
 
 class ChatRoomJoinView(APIView):
