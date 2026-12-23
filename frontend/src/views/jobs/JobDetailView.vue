@@ -13,9 +13,10 @@ import JobMatchReasons from '@/components/jobs/JobMatchReasons.vue'
 
 import { fetchJobPosting, createJobScrap, deleteJobScrap } from '@/api/jobs'
 
-import { careerLabel, deadlineLabel, hasMatchScore, jobTab, normalizeJobInfo } from '@/utils/jobs'
+import { careerLabel, deadlineLabel, hasMatchScore, normalizeJobInfo } from '@/utils/jobs'
 
 import { formatDate } from '@/utils/date'
+import { readJobsQuery, writeJobsQuery } from '@/utils/jobsNavigation'
 
 const route = useRoute()
 const toast = useToast()
@@ -131,7 +132,7 @@ onScopeDispose(() => {
     <RouterLink
       :to="{
         name: 'jobs',
-        query: jobTab(route.query.tab) === 'all' ? {} : { tab: route.query.tab },
+        query: writeJobsQuery(readJobsQuery(route.query)),
       }"
       class="back-link"
     >

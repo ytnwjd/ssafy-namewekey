@@ -126,6 +126,18 @@ def attr(text):
     return text.replace('"', "'").replace("<", "(").replace(">", ")")
 
 
+# 태그를 여는 꺾쇠. "< 200ms"처럼 숫자를 비교하는 부등호는 뜻이 바뀌지 않게 둔다
+TAG_OPEN = re.compile(r"<(?!\s*[\d=<-])")
+
+
+def plain(text):
+    """재료 본문. 본문에 쓴 태그가 재료 블록을 닫고 지시처럼 읽히지 않게 여는 꺾쇠를 바꾼다.
+
+    기업 위키는 누구나, 개인 위키는 반 친구도 고칠 수 있어서 본문을 그대로 믿지 않는다.
+    """
+    return TAG_OPEN.sub("(", text)
+
+
 def full_text(title, answer):
     """복사해서 낼 글: "[소제목]" 줄 + 본문. 소제목이 없으면 본문만."""
     return f"[{title}]\n{answer}" if title else answer
@@ -174,7 +186,7 @@ def build_messages(
         roles = ", ".join(f"{rank}지망 {name}" for rank, name in enumerate(desired_roles, 1))
         my_blocks.append(f"<desired_roles>{attr(roles)}</desired_roles>")
     for section in wiki_sections:
-        body = clip(section.body, min(SECTION_CHARS, max(budget, 0)))
+        body = plain(clip(section.body, min(SECTION_CHARS, max(budget, 0))))
         budget -= len(body)
         if budget < 0:
             break
@@ -189,7 +201,7 @@ def build_messages(
 
     company_blocks = []
     for section in company_sections:
-        body = clip(section.body, min(SECTION_CHARS, max(budget, 0)))
+        body = plain(clip(section.body, min(SECTION_CHARS, max(budget, 0))))
         budget -= len(body)
         if budget < 0:
             break
@@ -220,7 +232,7 @@ def build_messages(
     user_prompt = "\n\n".join(
         [
             f"지원 기업: {company.name}\n지원 직무: {job_title}"
-            + (f"\n지원 공고: {posting.title}" if posting else ""),
+            + (f"\n지원 공고: {attr(posting.title)}" if posting else ""),
             job_block,
             "<my_materials>\n" + ("\n".join(my_blocks) or "(없음)") + "\n</my_materials>",
             "<company_materials>\n"
