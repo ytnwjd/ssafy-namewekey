@@ -261,6 +261,36 @@ def test_excerpt_is_cut():
     assert make_excerpt("가" * 200) == "가" * 120 + "…"
 
 
+@pytest.mark.parametrize("unit", ["**a ", "*a ", "~~a ", "[", " "])
+def test_excerpt_of_max_length_body_is_fast(unit):
+    """닫지 않은 기호가 반복되는 5만 자 글도 바로 끝난다 (전체를 처리하면 5초 넘게 걸렸다)."""
+    body = (unit * 50000)[:50000]
+
+    started = time.perf_counter()
+    make_excerpt(body)
+
+    assert time.perf_counter() - started < 1
+
+
+@pytest.mark.parametrize("url", [LIST_URL, "/api/v1/main/community/"])
+def test_list_reads_only_the_head_of_body(users, url):
+    """목록 · 메인은 5만 자 본문을 DB에서 다 가져오지 않는다."""
+    make_post(users["author"], body="## 긴 글\n" + "가" * 40000, source_text="재료" * 10000)
+    client = client_for(users["friend"])
+
+    with CaptureQueriesContext(connection) as queries:
+        response = client.get(url)
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    [item] = data["results"] if "results" in data else data["recent_posts"]
+    assert item["excerpt"].startswith("긴 글 가가") and len(item["excerpt"]) == 121
+    head = 'LEFT("post"."body", 2000)'
+    [sql] = [query["sql"] for query in queries if head in query["sql"]]
+    rest = sql.replace(head, "")
+    assert '"post"."body"' not in rest and '"post"."source_text"' not in rest
+
+
 # 상세
 
 

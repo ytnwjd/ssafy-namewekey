@@ -71,7 +71,11 @@ class PostListCreateView(APIView):
         params = params.validated_data
         user = request.user
 
-        posts = Post.objects.select_related("author", "company").filter(deleted_at__isnull=True)
+        posts = (
+            Post.objects.for_list()
+            .select_related("author", "company")
+            .filter(deleted_at__isnull=True)
+        )
 
         if params["status"] == Post.Status.DRAFT:
             posts = posts.filter(status=Post.Status.DRAFT, author=user).order_by("-updated_at")
