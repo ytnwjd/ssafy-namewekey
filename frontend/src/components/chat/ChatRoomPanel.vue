@@ -8,8 +8,15 @@ import { RouterLink } from 'vue-router'
 import { useChatMessages } from '@/composables/useChatMessages'
 import { useChatSocket } from '@/composables/useChatSocket'
 import { useAuthStore } from '@/stores/auth'
-import { draftError, MESSAGE_MAX, messageText, senderName, startsGroup } from '@/utils/chat'
-import { formatTime } from '@/utils/date'
+import {
+  draftError,
+  MESSAGE_MAX,
+  messageText,
+  senderName,
+  startsDay,
+  startsGroup,
+} from '@/utils/chat'
+import { formatDate, formatLongDate, formatTime } from '@/utils/date'
 
 const props = defineProps({
   room: { type: Object, required: true },
@@ -216,26 +223,31 @@ watch(
         <p v-if="!messages.length && !pending.length" class="center">첫 메시지를 보내 보세요.</p>
 
         <ol class="list">
-          <li
-            v-for="(message, index) in messages"
-            :key="message.id"
-            class="message"
-            :class="{
-              mine: message.sender?.id === auth.user?.id,
-              system: message.messageType === 'system',
-              muted: message.isHidden || message.isDeleted,
-            }"
-          >
-            <span v-if="startsGroup(messages[index - 1], message)" class="sender">
-              {{ senderName(message) }}
-            </span>
-            <span class="bubble-row">
-              <span class="bubble">{{ messageText(message) }}</span>
-              <time class="time" :datetime="message.createdAt">
-                {{ formatTime(message.createdAt) }}
+          <template v-for="(message, index) in messages" :key="message.id">
+            <li v-if="startsDay(messages[index - 1], message)" class="day">
+              <time :datetime="formatDate(message.createdAt).replaceAll('.', '-')">
+                {{ formatLongDate(message.createdAt) }}
               </time>
-            </span>
-          </li>
+            </li>
+            <li
+              class="message"
+              :class="{
+                mine: message.sender?.id === auth.user?.id,
+                system: message.messageType === 'system',
+                muted: message.isHidden || message.isDeleted,
+              }"
+            >
+              <span v-if="startsGroup(messages[index - 1], message)" class="sender">
+                {{ senderName(message) }}
+              </span>
+              <span class="bubble-row">
+                <span class="bubble">{{ messageText(message) }}</span>
+                <time class="time" :datetime="message.createdAt">
+                  {{ formatTime(message.createdAt) }}
+                </time>
+              </span>
+            </li>
+          </template>
 
           <li v-for="item in pending" :key="item.clientId" class="message mine pending">
             <span class="bubble-row">
@@ -348,6 +360,25 @@ h2 {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.day {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0 4px;
+  color: var(--color-text-sub);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+/* 날짜 양옆의 구분선 */
+.day::before,
+.day::after {
+  flex: 1;
+  height: 1px;
+  background: var(--color-border);
+  content: '';
 }
 
 .message {
