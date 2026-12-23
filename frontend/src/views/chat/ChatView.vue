@@ -1,15 +1,24 @@
-<!-- 채팅. 왼쪽 내 채팅방 목록, 오른쪽 고른 방. 모바일은 목록과 방을 한 화면씩 보여 준다. -->
+<!-- 채팅. 왼쪽 채팅방 목록(내 채팅방 · 전체), 오른쪽 고른 방. 모바일은 목록과 방을 한 화면씩 보여 준다. -->
 <script setup>
 import Button from 'primevue/button'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 import { fetchChatRooms, markChatRead } from '@/api/chat'
+import ChatRoomBrowser from '@/components/chat/ChatRoomBrowser.vue'
 import ChatRoomList from '@/components/chat/ChatRoomList.vue'
 import ChatRoomPanel from '@/components/chat/ChatRoomPanel.vue'
 import { bumpRoom, mergeUnread, setUnread } from '@/utils/chat'
 
+const TABS = [
+  { value: 'mine', label: '내 채팅방' },
+  { value: 'all', label: '전체' },
+]
+
 const route = useRoute()
+const router = useRouter()
+
+const tab = ref('mine')
 
 const rooms = ref([])
 const isLoading = ref(true)
@@ -39,6 +48,13 @@ async function load() {
   } finally {
     isLoading.value = false
   }
+}
+
+// 새로 참여한 방을 내 목록에 넣고 바로 들어간다
+async function handleJoined(roomId) {
+  tab.value = 'mine'
+  await load()
+  router.push({ name: 'chat', params: { roomId } })
 }
 
 function handleMessage(message) {
@@ -94,7 +110,23 @@ onBeforeUnmount(() => controller?.abort())
   <div class="chat" :class="{ 'has-room': showsRoom }">
     <aside class="side">
       <h1>채팅</h1>
-      <div v-if="error" class="notice" role="alert">
+      <nav class="tabs" aria-label="채팅방 분류">
+        <button
+          v-for="item in TABS"
+          :key="item.value"
+          type="button"
+          class="tab"
+          :class="{ active: tab === item.value }"
+          :aria-pressed="tab === item.value"
+          @click="tab = item.value"
+        >
+          {{ item.label }}
+          <span v-if="item.value === 'mine' && rooms.length" class="num">{{ rooms.length }}</span>
+        </button>
+      </nav>
+
+      <ChatRoomBrowser v-if="tab === 'all'" @joined="handleJoined" />
+      <div v-else-if="error" class="notice" role="alert">
         <p>{{ error.message }}</p>
         <Button label="다시 시도" size="small" @click="load" />
       </div>
@@ -127,9 +159,15 @@ onBeforeUnmount(() => controller?.abort())
 <style scoped>
 .chat {
   display: grid;
-  grid-template-columns: 280px minmax(0, 1fr);
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 16px;
   height: calc(100vh - 140px);
   min-height: 480px;
+}
+
+/* 목록과 대화창은 나란한 카드 두 개다 */
+.side,
+.main {
   overflow: hidden;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-card);
@@ -140,15 +178,51 @@ onBeforeUnmount(() => controller?.abort())
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-right: 1px solid var(--color-border);
 }
 
 h1 {
   margin: 0;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--color-border);
+  padding: 16px 16px 12px;
   font-size: 18px;
   line-height: 24px;
+}
+
+.tabs {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  margin: 0 16px 8px;
+  padding: 4px;
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--color-border) 45%, transparent);
+}
+
+.tab {
+  flex: 1;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text-sub);
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.tab:hover,
+.tab.active {
+  color: var(--color-primary-strong);
+}
+
+.tab.active {
+  background: var(--color-card);
+  font-weight: 600;
+}
+
+.tab:focus-visible {
+  outline: 2px solid var(--color-primary-strong);
+  outline-offset: -2px;
 }
 
 .notice {
@@ -191,10 +265,6 @@ h1 {
   .chat {
     grid-template-columns: minmax(0, 1fr);
     height: calc(100vh - 120px);
-  }
-
-  .side {
-    border-right: 0;
   }
 
   .chat.has-room .side,
