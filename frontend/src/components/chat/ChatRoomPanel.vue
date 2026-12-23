@@ -45,7 +45,7 @@ const scroller = ref(null)
 
 const { status, send } = useChatSocket(roomId, {
   onMessage: receive,
-  onReaction: applyReaction,
+  onReaction: receiveReaction,
   onError: handleError,
   // 다시 연결되면 끊긴 동안 온 메시지를 채운다
   onOpen: () => {
@@ -186,6 +186,20 @@ function applyReaction(change) {
 // 응답을 기다리는 "메시지:이모티콘". 같은 것을 연달아 눌러도 한 번만 보낸다
 const reacting = new Set()
 
+// "메시지:이모티콘"마다 내 반응 알림을 받은 횟수.
+// 같은 계정의 다른 탭에서 바꾼 알림이 내 응답보다 먼저 올 수 있어서, 요청하는 동안 알림이 왔으면
+// 응답 대신 알림을 최신 상태로 본다
+const myReactionEvents = new Map()
+
+function receiveReaction(change) {
+  if (change.userId === auth.user?.id) {
+    const key = `${change.messageId}:${change.emoji}`
+    myReactionEvents.set(key, (myReactionEvents.get(key) ?? 0) + 1)
+  }
+
+  applyReaction(change)
+}
+
 async function toggleReaction(message, emoji, added) {
   const key = `${message.id}:${emoji}`
 
@@ -194,10 +208,15 @@ async function toggleReaction(message, emoji, added) {
   }
 
   reacting.add(key)
+  const seen = myReactionEvents.get(key) ?? 0
 
   try {
     await (added ? addChatReaction : removeChatReaction)(message.id, emoji)
-    applyReaction({ messageId: message.id, emoji, userId: auth.user.id, added })
+
+    // 그사이 알림이 왔으면 이미 반영됐다. 알림이 끊겼을 때만 응답대로 바꾼다
+    if ((myReactionEvents.get(key) ?? 0) === seen) {
+      applyReaction({ messageId: message.id, emoji, userId: auth.user.id, added })
+    }
   } catch (failure) {
     toast.add({ severity: 'error', summary: failure.message, life: 5000 })
   } finally {
