@@ -10,7 +10,7 @@ ARG FLINK_VERSION=1.19.3
 ARG KAFKA_CONNECTOR_VERSION=3.2.0-1.19
 RUN python3 -m pip install --no-cache-dir "apache-flink==${FLINK_VERSION}" \
     && python3 -m pip install --no-cache-dir \
-       requests python-dotenv PyYAML "psycopg[binary]" \
+       requests python-dotenv PyYAML "psycopg[binary]" confluent-kafka \
     && curl -fL "https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-kafka/${KAFKA_CONNECTOR_VERSION}/flink-sql-connector-kafka-${KAFKA_CONNECTOR_VERSION}.jar" \
        -o /opt/flink/lib/flink-sql-connector-kafka-${KAFKA_CONNECTOR_VERSION}.jar
 

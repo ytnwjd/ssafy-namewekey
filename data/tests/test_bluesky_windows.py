@@ -25,7 +25,7 @@ class BlueskyEnrichedWindowTests(unittest.TestCase):
             "cid": "bafyfirst123",
             "text": "Kafka, Flink, Kafka",
             "created_at": "2026-12-21T01:30:45Z",
-        }))
+        }, occurred_at="2026-12-21T01:30:45Z"))
 
     def test_all_skill_window_pairs_preserved(self):
         rows = list(enriched_contribution_rows(
