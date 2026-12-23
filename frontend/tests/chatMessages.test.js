@@ -23,6 +23,19 @@ beforeEach(() => {
   chat = scope.run(() => useChatMessages(roomId))
 })
 
+it('이모티콘 변경은 그 메시지에만 반영하고, 없는 메시지면 넘어간다', async () => {
+  get.mockResolvedValue(page([2, 1]))
+  await chat.loadLatest()
+
+  chat.react({ messageId: 2, emoji: '👍', userId: 5, added: true })
+  chat.react({ messageId: 99, emoji: '👍', userId: 5, added: true })
+
+  expect(chat.messages.value.map((item) => item.reactions)).toEqual([
+    undefined,
+    [{ emoji: '👍', userIds: [5] }],
+  ])
+})
+
 describe('최근 메시지', () => {
   it('오래된 것부터 쌓고 다음 cursor를 기억한다', async () => {
     get.mockResolvedValue(page([3, 2, 1], '/api/v1/chat-rooms/7/messages/?cursor=abc'))

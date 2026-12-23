@@ -11,15 +11,9 @@ import {
 } from 'chart.js'
 import { fetchBlueskyMentions, fetchBlueskyRising } from '@/api/trends'
 import { risingEmptyText } from '@/utils/skillComparison'
-import BaseCard from '@/components/common/BaseCard.vue'
 import WidgetState from '@/components/main/WidgetState.vue'
 import { useWidgetData } from '@/composables/useWidgetData'
-import {
-  buildMentionSeries,
-  rankMentionSkills,
-  selectMentionSkills,
-  PERIODS,
-} from '@/utils/blueskyTrends'
+import { buildMentionSeries, rankMentionSkills, selectMentionSkills } from '@/utils/blueskyTrends'
 
 ChartJS.register(CategoryScale, LinearScale, LineElement, PointElement, Tooltip)
 
@@ -37,7 +31,9 @@ const { data, isLoading, error, reload } = useWidgetData(fetchBlueskyRising, {
   immediate: false,
 })
 const rows = computed(() => data.value?.results ?? [])
-const period = ref('24h')
+const period = defineModel('period', { default: '24h' })
+const expandedRanking = ref(false)
+const visibleRows = computed(() => (expandedRanking.value ? rows.value : rows.value.slice(0, 6)))
 const search = ref('')
 const manualIds = ref(null)
 const {
@@ -100,7 +96,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => clearInterval(refreshTimer))
 
-const colors = ['#637c3d', '#406faa', '#b57432', '#8056a0', '#16847d']
+const colors = ['#76834c', '#eb961e', '#a9bd70', '#547aa0', '#8e709e']
 const series = computed(() =>
   selectedIds.value.map((id, index) => ({
     id,
@@ -122,7 +118,7 @@ const chartData = computed(() => ({
     borderColor: row.color,
     backgroundColor: row.color,
     borderWidth: 2,
-    pointRadius: period.value === '7d' ? 1.5 : 2.5,
+    pointRadius: 2,
     pointHoverRadius: 5,
     spanGaps: false,
   })),
@@ -143,30 +139,17 @@ const chartOptions = {
     y: { beginAtZero: true, ticks: { precision: 0, maxTicksLimit: 5 }, grid: { color: '#e9eadf' } },
   },
 }
-const maximum = computed(() =>
-  Math.max(1, ...rows.value.flatMap((row) => [row.mentionCount, row.previousCount])),
-)
-const width = (value) => `${(value / maximum.value) * 100}%`
 </script>
 
 <template>
-  <BaseCard as="section" title="Bluesky 급상승 기술" title-tag="h2" class="bluesky-card">
-    <template #actions>
-      <button type="button" class="refresh" :disabled="isLoading || seriesLoading" @click="refresh">
-        ↻ 새로고침
-      </button>
-    </template>
-
-    <div class="source-line">
-      <span><span class="source-dot"></span> Bluesky 게시글 · 최근 1시간 / 직전 1시간 비교</span>
-      <span v-if="data?.asOf">집계 기준 {{ formatTime(data.asOf) }} KST · 5분 지연</span>
-      <span v-if="data?.latestBucket">마지막 집계 {{ formatTime(data.latestBucket) }} KST</span>
-      <span v-if="data?.status === 'stale'">최근 집계 지연</span>
-    </div>
-
+  <section class="bluesky-card" aria-label="Bluesky 기술 트렌드">
     <div class="bluesky-grid">
       <div class="ranking">
-        <h3 class="section-title">급상승 기술 TOP 10</h3>
+        <div class="ranking-heading">
+          <h2 class="section-title">실시간 급상승 키워드</h2>
+          <span v-if="data?.status === 'available' && rows.length" class="live">LIVE</span>
+        </div>
+        <p class="source-note">Bluesky · 최근 1시간 / 직전 1시간 비교</p>
         <WidgetState
           :is-loading="isLoading && !data"
           :error="error"
@@ -174,9 +157,8 @@ const width = (value) => `${(value / maximum.value) * 100}%`
           :empty-text="risingEmptyText(data)"
           @retry="reload"
         >
-          <div class="list-head"><span>기술 키워드</span><span>언급량</span><span>증감</span></div>
           <ol class="keyword-list">
-            <li v-for="row in rows" :key="row.skillId">
+            <li v-for="row in visibleRows" :key="row.skillId">
               <button
                 type="button"
                 class="keyword"
@@ -187,50 +169,51 @@ const width = (value) => `${(value / maximum.value) * 100}%`
               >
                 <span class="keyword-label">
                   <span class="rank">{{ row.rank }}</span>
-                  <span class="keyword-body">
-                    <strong>{{ row.name }}</strong>
-                    <span class="bars" aria-hidden="true">
-                      <span class="track"><i :style="{ width: width(row.mentionCount) }"></i></span>
-                      <span class="track previous"
-                        ><i :style="{ width: width(row.previousCount) }"></i
-                      ></span>
-                    </span>
-                  </span>
+                  <strong class="keyword-name">{{ row.name }}</strong>
                 </span>
-                <span class="amount">
-                  <strong>{{ format(row.mentionCount) }}</strong>
-                  <small>직전 {{ format(row.previousCount) }}</small>
-                </span>
-                <span class="growth">
-                  <strong>{{ row.isNew ? 'NEW' : `+${row.growthRate}%` }}</strong>
-                  <small>+{{ format(row.changeCount) }}건</small>
-                </span>
+                <span class="amount" :title="`직전 ${format(row.previousCount)}건`">{{
+                  format(row.mentionCount)
+                }}</span>
+                <span class="growth" :title="`증가 ${format(row.changeCount)}건`">{{
+                  row.isNew ? 'NEW' : `▲ ${row.growthRate}%`
+                }}</span>
               </button>
             </li>
           </ol>
-          <p class="key">
-            <span><i></i> 최근 1시간</span><span><i></i> 직전 1시간</span>
-          </p>
+          <button
+            v-if="rows.length > 6"
+            class="refresh"
+            type="button"
+            :aria-expanded="expandedRanking"
+            @click="expandedRanking = !expandedRanking"
+          >
+            {{ expandedRanking ? '상위 6개만 보기' : `전체 ${rows.length}개 보기` }}
+          </button>
         </WidgetState>
+        <p class="source-note ranking-note">
+          <span v-if="data?.latestBucket"
+            >마지막 집계 {{ formatTime(data.latestBucket) }} KST ·
+          </span>
+          <span v-if="data?.status === 'stale'">최근 집계 지연 · </span>
+          증가 건수 기준
+        </p>
       </div>
       <div class="detail">
         <div class="detail-header">
           <div>
-            <p class="detail-label">기술별 언급량 추이</p>
-            <h3>{{ manualIds === null ? '언급량 TOP 5' : '선택 기술 비교' }}</h3>
+            <h2 class="section-title">키워드 언급량 추이</h2>
+            <p class="detail-label">
+              {{ manualIds === null ? '언급량 TOP 5' : '선택 기술 비교' }}
+            </p>
           </div>
-          <div class="period-buttons" role="group" aria-label="조회 기간">
-            <button
-              v-for="item in PERIODS"
-              :key="item.value"
-              type="button"
-              :aria-pressed="period === item.value"
-              :class="{ active: period === item.value }"
-              @click="period = item.value"
-            >
-              {{ item.label }}
-            </button>
-          </div>
+          <button
+            type="button"
+            class="refresh"
+            :disabled="isLoading || seriesLoading"
+            @click="refresh"
+          >
+            ↻ 새로고침
+          </button>
         </div>
 
         <WidgetState
@@ -240,30 +223,6 @@ const width = (value) => `${(value / maximum.value) * 100}%`
           :empty-text="seriesEmptyText"
           @retry="reloadSeries"
         >
-          <div class="compare-controls">
-            <div class="compare-toolbar">
-              <input v-model="search" aria-label="기술명 검색" placeholder="기술명 검색" />
-              <button type="button" class="refresh" @click="resetSelection">TOP 5 초기화</button>
-            </div>
-            <p class="selection-count">비교 기술 {{ selectedIds.length }}/5개</p>
-            <div class="skill-options" role="group" aria-label="비교 기술 선택">
-              <label
-                v-for="skill in filteredSkills"
-                :key="skill.id"
-                :class="{ chosen: selectedIds.includes(skill.id) }"
-              >
-                <input
-                  type="checkbox"
-                  :checked="selectedIds.includes(skill.id)"
-                  :disabled="!canToggle(skill.id)"
-                  @change="toggle(skill.id)"
-                />
-                {{ skill.name }} · {{ format(skill.total) }}건
-              </label>
-              <p v-if="!filteredSkills.length" class="chart-note">검색 결과가 없어요.</p>
-            </div>
-          </div>
-
           <div v-if="hasPoints">
             <div class="series-legend" aria-label="비교 기술과 그래프 색상">
               <span v-for="row in series" :key="row.id">
@@ -281,6 +240,32 @@ const width = (value) => `${(value / maximum.value) * 100}%`
             </div>
           </div>
           <p v-else class="chart-note">비교할 기술을 한 개 이상 선택해 주세요.</p>
+          <details class="compare-settings">
+            <summary>비교 기술 선택 · {{ selectedIds.length }}/5개</summary>
+            <div class="compare-controls">
+              <div class="compare-toolbar">
+                <input v-model="search" aria-label="기술명 검색" placeholder="기술명 검색" />
+                <button type="button" class="refresh" @click="resetSelection">TOP 5 초기화</button>
+              </div>
+              <p class="selection-count">비교 기술 {{ selectedIds.length }}/5개</p>
+              <div class="skill-options" role="group" aria-label="비교 기술 선택">
+                <label
+                  v-for="skill in filteredSkills"
+                  :key="skill.id"
+                  :class="{ chosen: selectedIds.includes(skill.id) }"
+                >
+                  <input
+                    type="checkbox"
+                    :checked="selectedIds.includes(skill.id)"
+                    :disabled="!canToggle(skill.id)"
+                    @change="toggle(skill.id)"
+                  />
+                  {{ skill.name }} · {{ format(skill.total) }}건
+                </label>
+                <p v-if="!filteredSkills.length" class="chart-note">검색 결과가 없어요.</p>
+              </div>
+            </div>
+          </details>
           <p class="chart-note">
             집계 기준 {{ formatTime(current.asOf) }} KST · 빈 구간은 집계 기록 없음이며 0건으로
             간주하지 않아요.
@@ -288,239 +273,179 @@ const width = (value) => `${(value / maximum.value) * 100}%`
         </WidgetState>
       </div>
     </div>
-    <p class="source-note">
-      급상승 순위는 최근 1시간의 증가 건수 기준, 그래프는 선택 기간의 실제 집계 언급량 기준이에요.
-    </p>
-  </BaseCard>
+  </section>
 </template>
 
 <style scoped>
 .bluesky-card {
-  gap: 12px;
-}
-.source-line {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 6px 14px;
-  color: var(--color-text-sub);
-  font-size: 12px;
-  line-height: 1.5;
-}
-.source-dot {
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #587caa;
-  margin-right: 5px;
+  min-width: 0;
 }
 .bluesky-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.38fr);
-  gap: 20px;
-  align-items: start;
+  grid-template-columns: minmax(0, 36fr) minmax(0, 64fr);
+  gap: 16px;
+  align-items: stretch;
 }
 .ranking,
 .detail {
-  min-width: 0;
-}
-.list-head,
-.keyword {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 75px 66px;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
+  min-width: 0;
+  min-height: 340px;
+  padding: 20px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-card);
+}
+.ranking-heading,
+.detail-header {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  text-align: right;
+  gap: 8px;
+  justify-content: space-between;
 }
-.list-head {
-  padding: 6px 10px;
-  color: var(--color-text-sub);
-  font-size: 11px;
+.ranking-heading {
+  justify-content: flex-start;
 }
-.list-head span:first-child {
-  text-align: left;
+.section-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+.live {
+  background: #f4a51e;
+  color: #302416;
+  font-size: 10px;
+  border-radius: 10px;
+  padding: 2px 7px;
+  font-weight: 700;
 }
 .keyword-list {
   list-style: none;
-  margin: 0;
   padding: 0;
-  display: grid;
-  gap: 3px;
+  margin: 6px 0;
 }
 .keyword {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 55px 66px;
+  gap: 8px;
   width: 100%;
+  align-items: center;
+  border: 0;
+  border-bottom: 1px solid var(--color-border);
+  padding: 11px 0;
   background: transparent;
-  border: 1px solid transparent;
-  border-radius: 9px;
   color: var(--color-text);
   font: inherit;
-  padding: 8px 9px;
+  text-align: right;
   cursor: pointer;
 }
 .keyword:not(:disabled):hover,
 .keyword.active {
-  background: #f2f4ea;
-  border-color: #dce1cc;
+  background: #f6f7ef;
 }
 .keyword:disabled {
   cursor: default;
 }
-.section-title {
-  font-size: 14px;
-  margin: 0 0 6px;
-}
 .keyword-label {
   display: flex;
+  gap: 10px;
   align-items: center;
-  gap: 8px;
   min-width: 0;
   text-align: left;
 }
-.rank {
-  text-align: center;
-  font-size: 12px;
-  color: var(--color-text-sub);
-  width: 19px;
-  flex: none;
-  font-weight: 600;
-}
-.keyword-body {
-  display: grid;
-  gap: 5px;
-  flex: 1;
-  min-width: 0;
-}
-.keyword-body strong {
+.keyword-name {
   font-size: 13px;
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
-.bars {
-  display: grid;
-  gap: 3px;
-}
-.track {
-  background: #e8eadf;
-  border-radius: 6px;
-  height: 5px;
-  overflow: hidden;
-  display: block;
-}
-.track i {
-  display: block;
-  height: 100%;
-  background: #76894d;
-  border-radius: 6px;
-}
-.track.previous i {
-  background: #b4b9a4;
+.rank {
+  color: var(--color-primary-strong);
+  width: 15px;
+  flex: none;
+  font-size: 12px;
+  font-weight: 700;
 }
 .amount,
 .growth {
-  display: grid;
-  gap: 3px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.amount strong,
-.growth strong {
   font-size: 12px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
-.amount small,
-.growth small {
-  font-size: 10px;
+.amount {
   color: var(--color-text-sub);
 }
-.growth strong {
-  color: #39734f;
+.growth {
+  color: #657b43;
+  font-weight: 600;
 }
-.key {
-  display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin: 9px 0 0 10px;
+.detail-label,
+.chart-note,
+.source-note {
   color: var(--color-text-sub);
   font-size: 11px;
-}
-.key i {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
-  background: #76894d;
-  margin-right: 3px;
-}
-.key span + span i {
-  background: #b4b9a4;
-}
-.detail {
-  border: 1px solid var(--color-border);
-  border-radius: 12px;
-  padding: 16px;
-  background: #fafbf7;
-  min-height: 285px;
-}
-.detail-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-.detail-label {
-  font-size: 12px;
-  color: var(--color-text-sub);
-  margin: 0 0 3px;
-}
-.detail h3 {
   margin: 0;
-  font-size: 20px;
-  overflow-wrap: anywhere;
+  line-height: 1.5;
 }
-.period-buttons {
-  display: flex;
-  gap: 3px;
-  background: #e9ebdf;
-  padding: 3px;
-  border-radius: 8px;
-}
-.period-buttons button,
-.refresh {
-  border: 1px solid transparent;
-  font: inherit;
-  font-size: 12px;
-  color: var(--color-text-sub);
-  background: transparent;
-  padding: 6px 9px;
-  border-radius: 6px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.period-buttons button.active {
-  background: white;
-  color: var(--color-primary-strong);
-  font-weight: 600;
-  border-color: #e0e3d8;
+.ranking-note {
+  margin-top: auto;
 }
 .refresh {
   color: var(--color-primary-strong);
   border: 1px solid var(--color-border);
+  border-radius: 6px;
   background: var(--color-card);
+  padding: 5px 8px;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
 }
 .refresh:disabled {
   opacity: 0.6;
   cursor: default;
 }
 .keyword:focus-visible,
-.period-buttons button:focus-visible,
-.refresh:focus-visible {
+.refresh:focus-visible,
+summary:focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
+}
+.series-legend {
+  display: flex;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  margin: 8px 0 10px;
+  font-size: 12px;
+}
+.series-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.series-legend i {
+  width: 12px;
+  height: 3px;
+  border-radius: 2px;
+}
+.chart {
+  position: relative;
+  height: 244px;
+}
+.compare-settings {
+  font-size: 12px;
+  margin: 8px 0;
+  color: var(--color-text-sub);
+}
+.compare-settings summary {
+  cursor: pointer;
 }
 .compare-controls {
   display: grid;
   gap: 8px;
-  margin: 16px 0;
+  margin: 10px 0;
 }
 .compare-toolbar {
   display: flex;
@@ -530,23 +455,21 @@ const width = (value) => `${(value / maximum.value) * 100}%`
 .compare-toolbar input {
   flex: 1;
   min-width: 100px;
-  padding: 8px 10px;
   border: 1px solid var(--color-border);
   border-radius: 6px;
-  font: inherit;
-  font-size: 12px;
+  padding: 6px;
   background: var(--color-card);
   color: var(--color-text);
+  font: inherit;
 }
 .selection-count {
   margin: 0;
-  color: var(--color-text-sub);
-  font-size: 12px;
+  font-size: 11px;
 }
 .skill-options {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
   max-height: 110px;
   overflow-y: auto;
 }
@@ -554,11 +477,11 @@ const width = (value) => `${(value / maximum.value) * 100}%`
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 5px 7px;
+  padding: 4px 6px;
   border: 1px solid var(--color-border);
   border-radius: 6px;
-  background: var(--color-card);
-  font-size: 12px;
+  color: var(--color-text);
+  font-size: 11px;
   cursor: pointer;
 }
 .skill-options label.chosen {
@@ -573,51 +496,26 @@ const width = (value) => `${(value / maximum.value) * 100}%`
   color: var(--color-text-sub);
   cursor: default;
 }
-.series-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 14px;
-  margin: 0 0 10px;
-  font-size: 12px;
-}
-.series-legend span {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-.series-legend i {
-  width: 12px;
-  height: 4px;
-  border-radius: 2px;
-}
-.chart {
-  position: relative;
-  height: 256px;
-}
-.chart-note,
-.source-note {
-  margin: 0;
-  font-size: 11px;
-  color: var(--color-text-sub);
-  line-height: 1.5;
-}
-.chart-note {
-  margin-top: 10px;
-}
-@media (max-width: 960px) {
+@media (max-width: 850px) {
   .bluesky-grid {
     grid-template-columns: minmax(0, 1fr);
-    gap: 16px;
+  }
+  .ranking,
+  .detail {
+    min-height: 0;
   }
 }
 @media (max-width: 420px) {
-  .list-head,
+  .ranking,
+  .detail {
+    padding: 14px;
+  }
   .keyword {
-    grid-template-columns: minmax(0, 1fr) 58px 60px;
+    grid-template-columns: minmax(0, 1fr) 49px 57px;
     gap: 5px;
   }
-  .detail {
-    padding: 12px;
+  .chart {
+    height: 220px;
   }
 }
 </style>

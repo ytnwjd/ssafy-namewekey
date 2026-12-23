@@ -1,8 +1,9 @@
 # 운영 배포
 
-웹 스택(postgres · redis · backend · web)을 운영 서버 한 대에 Docker Compose로 띄운다.
-기업 뉴스 수집은 `news` 프로필로 같이 띄울 수 있다 ([기업 뉴스 수집](#기업-뉴스-수집-news-프로필)).
-나머지 데이터 파이프라인(Kafka · Flink · Airflow, `data/`)은 이 문서 범위 밖이다.
+웹 스택(postgres · redis · backend-init · backend · web)을 운영 서버 한 대에 Docker Compose로 띄운다.
+기업 뉴스 수집은 `news` 프로필로 ([기업 뉴스 수집](#기업-뉴스-수집-news-프로필)), 통합 검색은 `search` 프로필로
+([통합 검색](#통합-검색-search-프로필)) 같이 띄울 수 있다.
+Airflow · HDFS 배치 파이프라인은 범위 밖이고, 서버에서 따로 띄우는 Bluesky 집계 · GH Archive 갱신 · 공고 적재 절차는 아래에 있다.
 
 ```
 브라우저 ──https── Cloudflare (Proxied) ──https── 서버 nginx(web) ── backend(daphne) ── postgres · redis
@@ -10,7 +11,7 @@
 
 | 항목 | 값 |
 | --- | --- |
-| 서버 | GCP Compute Engine, 서울(`asia-northeast3`), e2-medium 이상, Ubuntu 24.04 LTS, 디스크 30GB |
+| 서버 | GCP Compute Engine, 서울(`asia-northeast3`), 웹 스택만이면 e2-medium(4GB) 이상, 트렌드 기능(Bluesky · GH Archive)까지 켜면 메모리 8GB(e2-standard-2) 이상. Ubuntu 24.04 LTS, 디스크 30GB |
 | 도메인 | Cloudflare DNS의 A 레코드, **Proxied(주황 구름)** |
 | HTTPS | Cloudflare SSL/TLS **Full (strict)** + **Origin 인증서** (15년, 갱신 없음) |
 | 배포 브랜치 | `master` |
@@ -88,6 +89,7 @@ nano .env
 | `CSRF_TRUSTED_ORIGINS` | `https://wekey.<도메인>` |
 | `COOKIE_SECURE` | `true` (refresh 쿠키도 Secure. HTTPS가 아니면 새로고침 때 로그아웃) |
 | `POSTGRES_PASSWORD` | 강한 무작위 값. **DB 볼륨이 만들어진 뒤 바꾸면 접속 실패** |
+| `GMS_API_KEY` | SSAFY GMS 키. 비우면 AI 기능(준비 플랜, 자기소개서, 자료 AI 초안 · 태그 추천)만 막히고 나머지는 그대로 |
 | `COMPOSE_FILE` | 주석 풀기: `docker-compose.yml:docker-compose.prod.yml` |
 | `CERT_DIR` | 기본 `/etc/wekey/certs`면 그대로 |
 
@@ -106,7 +108,8 @@ bash scripts/deploy.sh
 docker compose exec backend python manage.py createsuperuser   # 루트 계정
 ```
 
-관리자 화면에서 반(16기 대전 5반)을 만들고, 반 채팅방이 생겼는지 확인한다.
+반(16기 대전 5반)은 마이그레이션(`backend/apps/accounts/migrations/0002_seed_initial_classroom.py`)이 만든다.
+관리자 화면에서 반과 반 채팅방이 있는지 확인한다.
 팀원 가입 → 관리자 승인 흐름을 한 번 돌려 본다.
 
 운영 계정 규칙: 루트 계정은 공유하지 않고 사람마다 따로 만든다.
@@ -159,7 +162,8 @@ cd ~/wekey && bash scripts/deploy.sh
   따옴표 · 주석 · `${변수}`를 compose와 똑같이 해석한 값이라 컨테이너가 받는 값과 어긋나지 않는다.
 - **배포 기록**: `backups/deploy-history.tsv`에 배포마다 고유한 **배포 ID**(`<시각>-<무작위 6자리>`)로 줄을 남긴다.
   시각은 초 단위(`YYYYmmdd-HHMMSS`), 무작위 6자리는 `/dev/urandom` 3바이트를 16진수로 바꾼 값이다(`$RANDOM` 아님).
-  배포는 잠금 때문에 한 번에 하나만 돌아서 같은 초에 두 배포가 시작될 수 없고, 같은 초라도 1,600만분의 1 확률로만 겹친다.
+  잠금 때문에 배포는 한 번에 하나만 돈다. 앞 배포가 바로 끝나 같은 초에 다음 배포가 시작되더라도 ID가 겹칠 확률은
+  약 1,680만분의 1(2^24)이다.
   `start`(롤백 기준 커밋 · 배포 직전 백업) → 성공하면 `ok`, 백업 이후 어느 단계에서든 실패하면 `failed`,
   배포는 성공했는데 정리만 실패하면 `cleanup_failed`.
   칸: 시각 · 상태 · 롤백 기준 커밋(서비스 중이던 이미지) · 배포 직전 백업 · 배포 커밋 · 배포 ID · 배포 전 git HEAD.
@@ -185,6 +189,7 @@ cd ~/wekey && bash scripts/deploy.sh
 - [ ] `/django-admin`, `/api/docs/` 는 관리자만
 - [ ] 브라우저 콘솔 에러 없음
 - [ ] (news 프로필을 켰으면) 기업 상세 '최근 뉴스'에 기사가 보임
+- [ ] (search 프로필을 켰으면) 통합 검색에 위키 · 자료 · 공고 결과가 나옴
 
 ## 기업 뉴스 수집 (news 프로필)
 
@@ -216,34 +221,63 @@ docker compose logs --tail=5 news-sync          # "최근 30일 기사 N건 → 
 - 사용자가 기업을 추가하면 다음 `news-sync` 때 뉴스 DB에 들어가고, 그다음 수집부터 기사가 잡힌다 (최대 20분쯤). 기업이 늘면 네이버 API 호출도 늘어난다 (기업 수 × 하루 144회).
 - 이 경로는 Flink를 거치지 않아 기사 분류(`category`)가 모두 '기타'로 들어간다.
 
+## 통합 검색 (search 프로필)
+
+`.env`의 `COMPOSE_PROFILES`에 `search`를 넣으면(뉴스도 쓰면 `news,search`) 배포 때 아래 두 서비스가 같이 뜬다.
+
+| 서비스 | 하는 일 |
+| --- | --- |
+| `elasticsearch` | 검색 엔진. nori 한국어 분석기가 든 이미지(`data/elasticsearch`)로 빌드한다. 바깥 포트는 열지 않는다 (볼륨 `esdata`) |
+| `search-sync` | backend 이미지로 `rebuild_search_index`(위키 · 자료 · 공고 인덱스)와 `sync_activity_index`(반 활동 인덱스)를 돌린다. 시작할 때 한 번, 그 뒤 `SEARCH_REINDEX_INTERVAL_SECONDS`(기본 3600초)마다 반복하고, 실패해도 다음 주기에 다시 한다 |
+
+평소 변경은 backend가 저장할 때 바로 인덱스에 반영한다. `search-sync`는 SQL로 들어온 공고나 빠진 변경을 맞춘다.
+
+처음 켤 때 서버 `.env`에 넣을 값 (`.env.example` 참고):
+
+```bash
+COMPOSE_PROFILES=search                         # 뉴스도 쓰면 news,search
+ELASTICSEARCH_URL=http://elasticsearch:9200
+SEARCH_ES_HEAP=512m                             # ES 힙 크기 (기본 512m)
+SEARCH_REINDEX_INTERVAL_SECONDS=3600            # 전체 재색인 주기(초, 기본 3600)
+```
+
+`ELASTICSEARCH_URL`을 비우면 검색 API만 503(`SEARCH_UNAVAILABLE`)을 돌려주고 나머지 기능은 그대로다.
+그다음 평소처럼 `bash scripts/deploy.sh`. 확인:
+
+```bash
+docker compose logs --tail=10 search-sync      # "wiki: N건 색인" 같은 종류별 요약
+docker compose exec elasticsearch curl -fsS 'http://localhost:9200/_cat/indices/wekey-*?v'
+```
+
+- 검색 인덱스는 배포 전 백업 대상이 아니다. 지워져도 다음 `search-sync` 때 서비스 DB에서 다시 만든다.
+
 ## 채용 공고 적재 (Wanted 실제 데이터)
 
-운영 서버에는 Spark가 없다. 로컬 데이터 스택에서
-`wekey_wanted_jobs_pipeline`으로 수집, 정제, 직군 추론 및
-Export 검증을 수행한다.
+Spark는 로컬 데이터 스택에만 있다. 수집 · 정제 · 직군 추론 · Export 검증은 로컬 Airflow DAG
+`wekey_wanted_jobs_pipeline`으로 한다. 운영 서버에는 로컬에서 검증한 Export만 넘긴다.
 
-`service_import_approved=false`인 데이터는 운영 서비스 DB에
-자동 적재하지 않는다. 데이터 이용 및 공유 권한도 별도로 확인한다.
+`service_import_approved=false`인 데이터는 운영 서비스 DB에 자동으로 넣지 않는다. 데이터 이용 · 공유 권한도 따로 확인한다.
+
+아래 명령의 기대 건수(`--expect-jobs` · `--expect-relations`)는 현재 Wanted v001 검증 배치 기준이다.
+격리 검증은 공고 160건 · 기술 관계 149개, 운영 적재는 적재 대상 153건 · 기술 관계 145개(5-2)다.
+다른 배치를 넣을 때는 그 배치에서 검증한 값으로 바꾼다.
 
 ### 1. 로컬 Export
 
-`data/docs/jobs-wanted-pipeline.md`에 따라 DAG를 실행한다.
-마지막 `export_and_verify` 태스크 로그의 `PREDICTION_PATH:`를
-사용해 Spark 실행 환경에서 결과를 내보낸다.
+`data/docs/jobs-wanted-pipeline.md`에 따라 DAG를 실행한다. 마지막 `export_and_verify` 태스크 로그의
+`PREDICTION_PATH:` 값(HDFS 예측 경로)을 `PREDICTION_PATH` 환경 변수에 넣고, Spark 실행 환경에서 결과를 내보낸다.
 
 ```bash
+PREDICTION_PATH=<export_and_verify 로그의 HDFS 경로>
 spark-submit data/spark/jobs/jobs_export.py --mode export --input "$PREDICTION_PATH" > jobs_export.txt
 ```
 
-실행 전 PREDICTION_PATH 환경변수에 실제 HDFS 예측 경로를 설정한다.
+`JOB_RECORD=` 줄 수와 `EXPORT_COMPLETE=` 건수가 같아야 한다 (현재 배치는 160건).
 
-`JOB_RECORD=` 건수와 `EXPORT_COMPLETE=` 건수가 일치해야 한다.
-현재 Wanted v001 검증 배치의 기대 건수는 160건이다.
+넘길 파일은 세 개다.
 
-전달 산출물은 다음 세 파일로 구성한다.
-
-- `jobs_export.txt`: 채용 공고 정제 및 직군 추론 결과
-- `role_model.json`: 추론에 사용한 모델 메타데이터
+- `jobs_export.txt`: 정제 · 직군 추론을 마친 채용 공고
+- `role_model.json`: 추론에 쓴 모델 메타데이터. 실제로 추론에 쓴 모델과 같아야 한다
 - `SHA256SUMS.txt`: 두 파일의 SHA256 체크섬
 
 ```bash
@@ -251,82 +285,66 @@ sha256sum jobs_export.txt role_model.json > SHA256SUMS.txt
 sha256sum -c SHA256SUMS.txt
 ```
 
-모델 메타데이터는 실제 추론에 사용한 모델과 일치해야 한다.
+원본 CSV는 커밋하지 않는다.
 
 ### 2. 격리 DB 검증
 
-Wanted 전용 검증 DB에 연결된 Django 환경에서만 실행한다.
+Wanted 전용 검증 DB에 연결된 Django 환경에서만 실행한다. 운영 backend 컨테이너에서는 실행하지 않는다.
 
-- PostgreSQL DB: `wekey_jobs_demo`
-- PostgreSQL 사용자: `wekey_jobs`
-- dry-run과 save 모두 `--isolated` 필수
-- 실제 연결의 DB 이름과 사용자도 검사한다.
-
-DB 이름과 사용자 검사 외에 실제 접속 대상과 계정 권한이
-운영 DB와 분리되어 있는지 확인해야 한다.
-
-다음 명령은 전용 격리 DB 설정 및 마이그레이션이 완료된
-백엔드 환경에서 실행한다. 운영 backend 컨테이너에서는 실행하지 않는다.
+- PostgreSQL DB `wekey_jobs_demo`, 사용자 `wekey_jobs`. 명령이 실제 연결의 DB 이름과 사용자도 검사한다
+- 이름 검사와 별개로, 실제 접속 대상과 계정 권한이 운영 DB와 분리돼 있는지 직접 확인한다
+- 전용 DB 설정과 마이그레이션을 마친 backend 환경에서 실행한다
+- dry-run과 저장 모두 `--isolated`를 붙인다
 
 ```bash
 python manage.py import_job_postings jobs_export.txt --isolated --expect-jobs 160 --expect-relations 149
 ```
 
-dry-run은 트랜잭션 안에서 적재를 검증하고 롤백한다.
-
-기존 Wanted 공고가 없는 격리 DB에서 검증한 결과는 다음과 같다.
+dry-run은 트랜잭션 안에서 적재를 검증한 뒤 롤백한다. 기존 Wanted 공고가 없는 격리 DB에서는 다음처럼 나온다.
 
 ```text
 input=160 inserted=160 existing=0 skipped=0 roles_filled=0 relations_inserted=149 relations_total=149 saved=False
 ```
 
-격리 DB에 실제 저장할 필요가 있을 때만 `--save`를 추가한다.
+격리 DB에 실제로 저장해야 할 때만 `--save`를 붙인다.
 
 ```bash
 python manage.py import_job_postings jobs_export.txt --isolated --expect-jobs 160 --expect-relations 149 --save
 ```
 
-160건과 149개 관계는 현재 검증 배치의 기대값이다.
-다른 배치에는 해당 배치의 검증된 기대값을 사용한다.
-
 ### 3. 적재 정책 (격리 검증 전용)
 
-이 절의 정책은 `--isolated`를 지정한 경우에만 적용한다.
-운영 적재 정책은 5번 절을 따른다.
+`--isolated`를 붙였을 때만 적용한다. 운영 적재 정책은 5-1을 본다.
 
 | 항목 | 기준 |
 | --- | --- |
-| 적재 대상 | `posting_import_allowed` 정책을 따른다 |
-| 게시일 | 원본에 없으면 null로 보존한다 |
-| 경력 조건 | 해석할 수 없으면 null로 보존한다 |
-| 품질 검토 | `review_required`를 보존하며 공고 적재 여부와 분리한다 |
-| 스킬 | 검증된 후보만 저장하며 DB에 없는 slug가 있으면 전체 실패 |
+| 입력 기록 | `source=wanted` · `data_origin=real` · `dataset_purpose=demo` · `service_import_approved=false`. 하나라도 다르면 전체 실패 |
+| 적재 대상 | `posting_import_allowed`를 따른다. `review_required`는 값만 보존하고 적재 여부에는 쓰지 않는다 |
+| 게시일 | 원본에 없으면 null로 보존 |
+| 경력 조건 | 해석할 수 없으면 null로 보존 |
+| 마감 공고 | 적재한다. 노출은 조회 조건으로 거른다 |
+| 문자열 길이 | 모델 상한(근무지 100자, 학력 200자 등) 안인지 검사만 하고 줄이지 않는다 |
+| 스킬 | 검증된 후보만 저장. DB에 없는 slug가 있으면 전체 실패 |
+| 필수 · 우대 | 둘 다 있으면 필수 |
+| 직군 | `predicted_role`을 `job_roles`에 저장. 없으면 빈 배열 |
 | 공고 중복 | `(source, source_id)` 기준 |
 | 기존 공고 | 직군이 비어 있을 때만 채운다 |
-| 필수 및 우대 | 둘 다 있으면 필수 |
-| 직군 | `predicted_role`을 `job_roles`에 저장하며 없으면 빈 배열 |
-| 검증 | DB의 Wanted 공고 및 스킬 관계가 입력과 정확히 일치해야 한다 |
+| 합성 공고 | 새로 넣지 않는다. 지우는 것은 `--replace-synthetic`을 줄 때만 (4번) |
+| 검증 | DB의 Wanted 공고 · 기술 관계가 입력과 정확히 같아야 한다 |
 
-재실행으로 공고와 기술 관계가 중복 생성되지 않는다.
-모델 또는 스킬 사전 변경으로 관계가 달라지면 별도 갱신 정책이 필요하다.
+다시 실행해도 공고와 기술 관계가 중복으로 생기지 않는다.
+모델이나 스킬 사전이 바뀌어 관계가 달라지면 따로 갱신 정책이 필요하다.
 
 ### 4. 기존 합성 공고 교체 (격리 DB 전용)
 
-Wanted 공고 적재 시 기존 합성 공고를 제거하려면
-`--replace-synthetic` 옵션을 명시한다.
+Wanted 공고를 넣으면서 기존 합성 공고를 지우려면 `--replace-synthetic`을 붙인다. 붙이지 않으면 합성 공고는 지우지 않는다.
 
-기본 적재에서는 기존 합성 공고를 삭제하지 않는다.
-
-이 옵션을 사용하면 source=synthetic인 공고와 연결된
-스크랩, 매칭 점수, 기술 관계가 연쇄 삭제된다.
-
-삭제 및 Wanted 공고 적재는 동일 트랜잭션에서 처리한다.
-검증 실패 시 모든 변경 사항을 롤백하며,
-적재 대상이 0건이면 합성 공고 삭제를 거부한다.
+이 옵션을 쓰면 `source=synthetic`인 공고와 거기에 연결된 스크랩 · 매칭 점수 · 기술 관계가 함께 지워진다.
+삭제와 Wanted 공고 적재는 한 트랜잭션이라 검증에 실패하면 모두 롤백되고, 적재 대상이 0건이면 삭제를 거부한다.
 
 #### 4-1. 교체 Dry-run
 
-아래 명령어는 전용 격리 DB 환경에서 실행한다.
+전용 격리 DB 환경에서 실행한다 (연결 조건은 2번과 같다).
 
 ```bash
 python manage.py import_job_postings jobs_export.txt \
@@ -337,28 +355,12 @@ python manage.py import_job_postings jobs_export.txt \
     --expect-relations 149
 ```
 
-실제 PostgreSQL 연결은 다음 조건을 충족해야 한다.
-
-- DB 이름: `wekey_jobs_demo`
-- DB 사용자: `wekey_jobs`
-- PostgreSQL 설정과 실제 연결 정보가 모두 일치해야 한다.
-
-`--save`를 지정하지 않으면 합성 공고 삭제와
-Wanted 공고 적재를 모두 롤백한다.
-
-삭제 예정 공고, 스크랩, 매칭 점수 건수를 확인한다.
-
-- `synthetic_removed`
-- `scraps_removed`
-- `match_scores_removed`
-
-160건 및 149개 기술 관계는 기존 Wanted 검증 결과 기준이다.
-새로운 배치에서는 검증된 Export 결과에 맞춰 기대 건수를 지정한다.
+`--save`가 없으면 합성 공고 삭제와 Wanted 공고 적재를 모두 롤백한다.
+결과의 `synthetic_removed` · `scraps_removed` · `match_scores_removed`로 지워질 공고 · 스크랩 · 매칭 점수 수를 확인한다.
 
 #### 4-2. 격리 DB 저장
 
-Dry-run 결과와 삭제 대상을 확인하고,
-격리 DB에서 교체 작업이 승인된 경우에만 실행한다.
+dry-run 결과와 삭제 대상을 확인했고 격리 DB 교체가 승인됐을 때만 실행한다. 이 명령은 운영 서비스 DB에 쓰지 않는다.
 
 ```bash
 python manage.py import_job_postings jobs_export.txt \
@@ -370,47 +372,25 @@ python manage.py import_job_postings jobs_export.txt \
     --save
 ```
 
-이 명령어를 운영 서비스 DB에 사용하지 않는다.
-
-#### 4-3. Wanted 데이터 적재 정책 (격리 검증 전용)
-
-| 항목 | 정책 |
-| --- | --- |
-| 데이터 출처 | wanted / real / demo |
-| 적재 대상 | posting_import_allowed 기준 |
-| 품질 검토 | review_required와 공고 적재 허용 여부 분리 |
-| 등록일 누락 | NULL 보존 |
-| 경력 조건 미확정 | NULL 보존 |
-| 문자열 길이 | 모델 허용 범위 검증, 임의 축약 금지 |
-| 근무지 | 최대 100자 |
-| 학력 | 최대 200자 |
-| 마감 공고 | 적재 후 조회 조건으로 관리 |
-| 합성 공고 신규 적재 | 허용하지 않음 |
-| 합성 공고 교체 | 명시적 옵션으로만 허용 |
-
 ### 5. 운영 서비스 반영
 
-운영 적재는 MR !123의 기존 적재 정책을 유지한다.
-격리 검증과 달리 `--isolated` 옵션을 지정하지 않는다.
-
-Wanted 원본 및 파생 데이터의 이용 권한과 서비스 적재 정책을
-확인하고 승인된 Export만 운영 DB에 반영한다.
-운영 서버에는 Spark가 없으므로 로컬에서 검증한 Export를 전달한다.
+운영 적재는 `--isolated` 없이 실행하고, 아래 5-1 정책을 따른다.
+Wanted 원본 · 파생 데이터의 이용 권한과 서비스 적재 정책을 확인하고, 승인된 Export만 운영 DB에 넣는다.
 
 #### 5-1. 운영 적재 정책
 
 | 항목 | 운영 정책 |
 | --- | --- |
-| 데이터 출처 | wanted / demo |
-| 적재 대상 | posting_import_allowed이며 posting_review_required가 아닌 공고 |
+| 입력 기록 | `source`가 `--source` 값(`wanted` 또는 `synthetic`)과 같고 `dataset_purpose=demo` |
+| 적재 대상 | `posting_import_allowed`이고 `posting_review_required`가 아닌 공고 |
 | 마감 공고 | 상시 채용이 아니고 마감일이 지났으면 제외 |
 | 등록일 누락 | 적재 시각 사용 |
 | 경력 조건 누락 | 원문에서 추출하고, 추출하지 못하면 경력 무관 |
-| 근무지 | 30자 초과 시 앞의 시 · 구만 사용 |
-| 학력 | 기존 30자 제한 유지 |
+| 근무지 | 30자를 넘으면 앞의 시 · 구만 사용 |
+| 학력 | 30자를 넘으면 줄임표로 줄인다 |
 | 기존 공고 | 직군이 비어 있을 때만 채우며 등록일은 유지 |
 | 기술 관계 | DB에 없는 스킬 slug가 있으면 전체 실패 |
-| 합성 공고 교체 | --replace-synthetic을 명시한 경우만 수행 |
+| 합성 공고 교체 | `--replace-synthetic`을 명시한 경우만 수행 |
 | 검증 실패 | 전체 트랜잭션 롤백 |
 
 경력 조건 추출 예시:
@@ -422,15 +402,9 @@ Wanted 원본 및 파생 데이터의 이용 권한과 서비스 적재 정책�
 #### 5-2. 운영 적재 Dry-run
 
 운영 DB 접속 대상, 백업 상태, Export 체크섬을 먼저 확인한다.
+`--replace-synthetic`은 기존 합성 공고와 거기에 연결된 스크랩 · 매칭 점수 · 기술 관계를 함께 지운다.
 
-`--replace-synthetic`은 기존 합성 공고와 연결된 스크랩,
-매칭 점수 및 기술 관계를 연쇄 삭제한다.
-
-12/22 시연 배치의 최초 운영 적재 기준은
-입력 160건, 적재 대상 153건, 제외 7건, 기술 관계 145개다.
-
-아래 기대 건수는 해당 배치의 예시이며,
-다른 배치나 실행 시점에는 검증된 기대 건수를 사용한다.
+12/22 시연 배치의 첫 운영 적재는 입력 160건 중 적재 대상 153건, 제외 7건, 기술 관계 145개였다.
 
 ```bash
 docker compose exec -T backend python manage.py import_job_postings - \
@@ -441,23 +415,13 @@ docker compose exec -T backend python manage.py import_job_postings - \
     < jobs_export.txt
 ```
 
-다음 결과를 확인한다.
-
-- 적재 대상 공고 수 및 제외 건수
-- 기술 관계 수
-- synthetic_removed
-- scraps_removed
-- match_scores_removed
-- saved=False
-
-Dry-run은 모든 변경을 롤백한다.
-마감일 판정은 실행 시각에 따라 달라질 수 있으므로
-이전 적재 건수와 다르면 원인을 확인한 뒤 진행한다.
+결과에서 적재 대상 · 제외 건수, 기술 관계 수, `synthetic_removed` · `scraps_removed` · `match_scores_removed`,
+`saved=False`를 확인한다. dry-run은 모든 변경을 롤백한다.
+마감일 판정은 실행 시각에 따라 달라지므로, 이전 적재 건수와 다르면 원인을 확인한 뒤 진행한다.
 
 #### 5-3. 운영 DB 저장
 
-Dry-run 결과 및 삭제 대상이 확인되고
-운영 반영이 승인된 경우에만 실행한다.
+dry-run 결과와 삭제 대상을 확인했고 운영 반영이 승인됐을 때만 실행한다.
 
 ```bash
 docker compose exec -T backend python manage.py import_job_postings - \
@@ -469,44 +433,41 @@ docker compose exec -T backend python manage.py import_job_postings - \
     < jobs_export.txt
 ```
 
-기존 Wanted 공고가 있으면 inserted 대신 existing으로 집계될 수 있다.
-재실행 시 기존 공고의 등록일과 기술 관계를 임의로 덮어쓰지 않는다.
-
-기존 데이터와 입력의 공고 또는 기술 관계가 다르면
-검증에 실패하므로 별도 갱신 정책을 마련해야 한다.
+이미 Wanted 공고가 있으면 `inserted` 대신 `existing`으로 집계될 수 있다. 다시 실행해도 기존 공고의 등록일과 기술 관계는
+덮어쓰지 않는다. 기존 데이터와 입력의 공고나 기술 관계가 다르면 검증에 실패하므로, 그때는 따로 갱신 정책을 정해야 한다.
 
 #### 5-4. 매칭 점수 재계산
 
-운영 적재가 성공한 후 실행한다.
+운영 적재가 성공한 뒤 실행한다.
 
 ```bash
 docker compose exec backend python manage.py refresh_all_job_matches --save
 ```
 
-격리 DB 검증 절차는 운영 적재와 별개다.
-격리 경로에서는 `--isolated`를 사용하며,
-등록일 및 경력 조건의 NULL과 마감 공고를 보존한다.
-
-원본 CSV는 로컬에 보존하며 Git 추적 대상에서 제외한다.
-기존 Git History는 변경하지 않았다.
-
 ### 6. 추천 직군 모델 확인
 
-마이페이지 추천 직군(`method: spark_ml`)은
-공고 적재와 별개로 모델 메타데이터가 필요하다.
+마이페이지 추천 직군(`method: spark_ml`)은 공고 적재와 별개로 모델 메타데이터가 필요하다.
 
-승인된 `role_model.json`을
-`docker-compose.roles.yml`을 통해 읽기 전용으로 마운트한다.
+승인된 `role_model.json`을 서버에 두고, 배포할 때 셸 환경 변수 `WEKEY_ENABLE_ROLE_MODEL=1`을 붙인다.
+`.env`에 넣는 값이 아니다. 그러면 `deploy.sh`가 `docker-compose.roles.yml`을 더해 파일을 backend의
+`/app/role_model.json`에 읽기 전용으로 붙이고, 상태 확인 때 모델을 읽을 수 있는지도 본다.
+파일 위치는 `WEKEY_ROLE_MODEL_PATH`로 바꿀 수 있다 (기본 `backend/role_model.json`).
 
-보유 기술이 등록된 계정으로 다음 API를 호출한다.
+```bash
+WEKEY_ENABLE_ROLE_MODEL=1 bash scripts/deploy.sh
+```
+
+켠 뒤에는 재배포 · DB 복원(`restore-db.sh`) 때마다 같은 값을 붙인다. 빠지면 backend가 모델 없이 다시 뜬다.
+`.env`의 `COMPOSE_FILE`(`docker-compose.yml:docker-compose.prod.yml`)로 `docker compose up`을 직접 치면
+`docker-compose.roles.yml`이 빠진다.
+
+보유 기술이 등록된 계정으로 다음 API를 호출해 응답의 `method`가 `spark_ml`인지 확인한다.
 
 ```text
 GET /api/v1/users/me/recommended-roles/
 ```
 
-응답의 `method`가 `spark_ml`인지 확인한다.
-이 API 확인은 모델 연결 검증이며,
-채용공고 운영 DB 적재 승인을 의미하지 않는다.
+이 확인은 모델 연결 검증일 뿐, 채용 공고 운영 DB 적재 승인을 뜻하지 않는다.
 
 ## 자주 쓰는 명령
 
@@ -667,8 +628,9 @@ docker compose exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" wekey_before_<
 ## 되돌리기 (롤백)
 
 새 배포에서 문제가 생기면 **그 배포의 롤백 기준 커밋(배포 전에 서비스 중이던 이미지)과 직전 백업**으로 돌린다.
-둘 다 `backups/deploy-history.tsv`의 그 배포 `start` 줄에 있다. git HEAD는 빌드 실패 등으로 서비스 버전과 다를 수 있어 쓰지 않는다. `backups/`의 가장 최근 파일을 고르지 않는다: 문제 배포 뒤에 다시 배포했다면
-(`--no-pull` 포함) 마이그레이션이 적용된 뒤의 백업이 가장 최근 파일이다.
+둘 다 `backups/deploy-history.tsv`의 그 배포 `start` 줄에 있다. git HEAD는 빌드 실패 등으로 서비스 버전과 다를 수 있어 쓰지 않는다.
+가장 최근 파일이 아니라 그 줄에 적힌 백업을 쓴다. 문제 배포 뒤 다시 배포했다면(`--no-pull` 포함) 가장 최근 파일은
+이미 마이그레이션이 적용된 뒤의 백업이기 때문이다.
 
 ```bash
 cd ~/wekey
@@ -779,19 +741,22 @@ bsky exec -T bluesky-jobmanager python3 /opt/flink/usrlib/consumer/bluesky_submi
 
 ## GitHub 트렌드 스냅샷
 
-기존 운영 Compose 설정에 GitHub 집계 결과의 읽기 전용
-마운트가 포함되어 있다. 별도의 GH Archive Compose 파일을
-운영 배포 명령에 추가할 필요는 없다.
+`docker-compose.prod.yml`이 `data/.gh-output`을 backend에 읽기 전용으로 붙이므로 따로 할 일은 없다.
 
 - 호스트 경로: `data/.gh-output/latest.json`
 - backend 경로: `/opt/gh-output/latest.json`
-- 스냅샷이 없어도 서비스는 정상 기동한다.
-- 최초 배포 후 디렉터리 소유권과 읽기/쓰기 권한을 확인한다.
-- 완료된 스냅샷은 임시 파일로 전달하고 검증 후 원자적으로 교체한다.
-- 이후 스냅샷 갱신에는 컨테이너 재시작이 필요하지 않다.
+- 스냅샷이 없어도 서비스는 정상으로 뜬다. 폴더가 없으면 배포 때 Docker가 만든다.
+- `refresh-gharchive.sh`가 새 스냅샷을 검증한 뒤 임시 파일에 쓰고 `latest.json`을 원자적으로 교체한다.
+  갱신할 때 컨테이너를 재시작하지 않아도 된다.
 
-수집, 집계 및 상세 갱신 정책은
-[GH Archive 운영 문서](../data/GHARCHIVE.md)를 참고한다.
+아래 첫 갱신을 돌린 뒤, 배포하는 사람이 서버에서 파일 권한과 backend에서 읽히는지 확인한다.
+
+```bash
+ls -l data/.gh-output/latest.json                                       # -rw-r--r-- 이어야 한다
+docker compose exec backend test -r /opt/gh-output/latest.json && echo ok
+```
+
+수집 · 집계 · 갱신 정책은 [GH Archive 운영 문서](../data/GHARCHIVE.md)를 본다.
 
 ### 서버에서 매시간 갱신
 

@@ -36,7 +36,7 @@ watch(
 )
 
 function applyFilters() {
-  emit('apply', {
+  const values = {
     ...draft.value,
     isClosed: props.isRecommended ? props.modelValue.isClosed : draft.value.isClosed,
     ordering: props.isRecommended ? props.modelValue.ordering : draft.value.ordering,
@@ -47,7 +47,10 @@ function applyFilters() {
       .map((skill) => skill.trim())
       .filter(Boolean)
       .join(','),
-  })
+  }
+
+  draft.value = { ...values }
+  emit('apply', values)
 }
 
 function resetFilters() {
@@ -83,8 +86,11 @@ function resetFilters() {
       />
 
       <Select
-        v-model="draft.careerType"
-        :options="CAREER_OPTIONS"
+        :model-value="draft.careerType || null"
+        :options="CAREER_OPTIONS.filter((option) => option.value !== '')"
+        placeholder="경력 선택"
+        show-clear
+        @update:model-value="draft.careerType = $event ?? ''"
         option-label="label"
         option-value="value"
         aria-label="경력"
@@ -94,7 +100,7 @@ function resetFilters() {
 
       <InputText
         v-model="draft.skills"
-        placeholder="포함할 기술 (python, kafka)"
+        placeholder="기술 스택 입력 (예: Python, Kafka)"
         aria-label="기술 스택"
       />
 

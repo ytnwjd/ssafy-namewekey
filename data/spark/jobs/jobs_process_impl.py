@@ -39,6 +39,7 @@ RESULT_SCHEMA = """
     new_graduate_eligible BOOLEAN,
     required_skill_candidates ARRAY<STRING>,
     preferred_skill_candidates ARRAY<STRING>,
+    alternative_skill_groups ARRAY<STRUCT<skills:ARRAY<STRING>,is_required:BOOLEAN>>,
     model_skill_candidates ARRAY<STRING>,
     review_required BOOLEAN,
     review_reasons ARRAY<STRING>,
@@ -159,6 +160,7 @@ def normalize_job(payload, reference_date):
         "preferred_skill_candidates": skills[
             "preferred_skill_candidates"
         ],
+        "alternative_skill_groups": skills["alternative_skill_groups"],
         # ML 특성은 서비스용 관계 후보와 분리한다. 구역 검토로 인해
         # 관계 후보가 보류되어도 Wanted 원본 keywords를 잃지 않는다.
         "model_skill_candidates": sorted(raw_text_skills | keyword_skills),

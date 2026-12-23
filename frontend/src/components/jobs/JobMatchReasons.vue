@@ -1,6 +1,7 @@
 <script setup>
 import BaseBadge from '@/components/common/BaseBadge.vue'
 import { formatDateTime } from '@/utils/date'
+import { missingJobSkillLabels } from '@/utils/jobs'
 
 defineProps({
   job: {
@@ -36,7 +37,7 @@ defineProps({
       <span class="label">부족한 기술</span>
 
       <div class="badges">
-        <BaseBadge v-for="skill in job.missingSkillSlugs" :key="skill" variant="missing">
+        <BaseBadge v-for="skill in missingJobSkillLabels(job)" :key="skill" variant="missing">
           {{ skill }}
         </BaseBadge>
 

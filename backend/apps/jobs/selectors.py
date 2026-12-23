@@ -3,6 +3,7 @@
 from django.db.models import (
     BooleanField,
     Case,
+    CharField,
     Count,
     Exists,
     F,
@@ -12,6 +13,7 @@ from django.db.models import (
     Value,
     When,
 )
+from django.db.models.functions import Cast, Concat
 from django.utils import timezone
 
 from apps.jobs.models import (
@@ -101,14 +103,22 @@ def get_recommended_job_postings(user):
         Exists(matched_skills),
     )
 
+    requirement_key = Case(
+        When(
+            posting_skills__alternative_group__isnull=False,
+            then=Concat(Value("g:"), Cast("posting_skills__alternative_group", CharField())),
+        ),
+        default=Concat(Value("s:"), Cast("posting_skills__skill_id", CharField())),
+        output_field=CharField(),
+    )
     queryset = queryset.annotate(
         required_skill_count=Count(
-            "posting_skills",
+            requirement_key,
             filter=Q(posting_skills__is_required=True),
             distinct=True,
         ),
         matched_required_skill_count=Count(
-            "posting_skills",
+            requirement_key,
             filter=Q(
                 posting_skills__is_required=True,
                 posting_skills__skill_id__in=owned_skill_ids,

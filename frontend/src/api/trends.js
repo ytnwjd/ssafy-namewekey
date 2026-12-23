@@ -29,3 +29,15 @@ export async function fetchBlueskyMentions(period, signal) {
 
   return { ...status, ...mentions }
 }
+
+export const fetchRoleSkillDemand = (signal) =>
+  client.get('/trends/jobs/role-skills/', {
+    signal,
+    timeout: 15_000,
+  })
+
+export const fetchWeeklySkillDemand = (signal) =>
+  client.get('/trends/jobs/weekly-skills/', {
+    signal,
+    timeout: 15_000,
+  })

@@ -5,17 +5,21 @@ serialized_rollback은 다른 동시성 테스트와 같이 돌 때 content type
 테스트에서는 Redis 대신 메모리 channel layer를 쓴다.
 """
 
+import json
+
 import pytest
 from asgiref.sync import async_to_sync
 from channels.db import database_sync_to_async
 from channels.layers import channel_layers
 from channels.routing import URLRouter
 from channels.testing import WebsocketCommunicator
+from django.core.cache import cache
 from django.utils import timezone
 from rest_framework_simplejwt.tokens import AccessToken
 
 from apps.accounts.models import Classroom, User
 from apps.chat.models import ChatMessage, ChatOutbox, ChatRoom
+from apps.chat.rate_limit import MAX_PER_WINDOW
 from apps.chat.routing import websocket_urlpatterns
 from apps.chat.services import ensure_default_room, join_default_rooms
 from apps.common.models import BannedWord
@@ -385,3 +389,87 @@ def test_invalid_requests_get_error(classroom, room, payload):
     error = run(scenario)
     assert (error["type"], error["code"]) == ("chat.error", "INVALID_MESSAGE")
     assert not ChatMessage.objects.exists()
+
+
+# 조작한 요청 · 도배
+
+
+def exchange(user, room, frames):
+    """한 연결로 frames(bytes면 바이너리)를 차례로 보내고 받은 응답을 모은다."""
+
+    async def scenario():
+        communicator = await connect(room.pk, token(user))
+        received = []
+        for frame in frames:
+            field = "bytes_data" if isinstance(frame, bytes) else "text_data"
+            await communicator.send_to(**{field: frame})
+            received.append(await communicator.receive_json_from())
+        await communicator.disconnect()
+        return received
+
+    return run(scenario)
+
+
+def chat_frame(content, client_id=None):
+    return json.dumps({"type": "chat.send", "content": content, "client_id": client_id})
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        "{{{",
+        "[" * 100_000,
+        b"\x00\xff",
+        chat_frame("a\x00b"),
+        chat_frame("a\ud800b"),
+        chat_frame({"a": 1}),
+    ],
+    ids=["broken_json", "deep_json", "binary", "nul", "surrogate", "object"],
+)
+def test_malformed_frame_is_rejected_and_connection_stays(classroom, room, frame):
+    user = make_user("나", classroom)
+
+    rejected, sent = exchange(user, room, [frame, chat_frame("정상 메시지")])
+
+    assert (rejected["type"], rejected["code"]) == ("chat.error", "INVALID_MESSAGE")
+    assert sent["message"]["content"] == "정상 메시지"
+    assert ChatMessage.objects.count() == 1
+
+
+def test_unsendable_client_id_is_dropped(classroom, room):
+    [sent] = exchange(make_user("나", classroom), room, [chat_frame("안녕", "\ud800")])
+
+    assert sent["client_id"] is None
+
+
+def test_non_utf8_query_is_closed_4401(room):
+    async def scenario():
+        communicator = WebsocketCommunicator(application, f"/ws/chat/{room.pk}/")
+        communicator.scope["query_string"] = b"token=\xff"
+        await communicator.connect()
+        closed = await communicator.receive_output()
+        await communicator.disconnect()
+        return closed
+
+    assert run(scenario)["code"] == 4401
+
+
+def test_flood_is_limited_per_user(classroom, room, monkeypatch):
+    monkeypatch.setattr("apps.chat.rate_limit.time.time", lambda: 1000.0)
+    cache.clear()
+    me, friend = make_user("나", classroom), make_user("친구", classroom)
+
+    received = exchange(me, room, [chat_frame(f"도배 {i}") for i in range(MAX_PER_WINDOW + 3)])
+
+    assert [item["type"] for item in received] == (
+        ["chat.message"] * MAX_PER_WINDOW + ["chat.error"] * 3
+    )
+    assert received[-1]["code"] == "CHAT_RATE_LIMITED"
+    assert ChatMessage.objects.count() == MAX_PER_WINDOW
+    # 다시 연결해도 이어서 세고, 다른 사람은 막지 않는다
+    assert exchange(me, room, [chat_frame("또")])[0]["code"] == "CHAT_RATE_LIMITED"
+    assert exchange(friend, room, [chat_frame("안녕")])[0]["type"] == "chat.message"
+
+    # 시간이 지나면 다시 보낼 수 있다
+    monkeypatch.setattr("apps.chat.rate_limit.time.time", lambda: 1010.0)
+    assert exchange(me, room, [chat_frame("다시")])[0]["type"] == "chat.message"

@@ -55,8 +55,12 @@ def desired_roles(user):
 
 def current_match(posting, skills, levels, desired):
     """지금 프로필 기준 매칭 결과 (score · missing_skill_slugs 등)."""
+    groups = dict(posting.posting_skills.values_list("skill__slug", "alternative_group"))
     return score_posting(
-        [(slug, required) for slug, _, required in skills], posting.job_roles, levels, desired
+        [(slug, required, groups.get(slug)) for slug, _, required in skills],
+        posting.job_roles,
+        levels,
+        desired,
     )
 
 
@@ -70,11 +74,20 @@ def build_messages(posting, skills, levels, missing):
     names = {slug: name for slug, name, _ in skills}
     required = {slug for slug, _, is_required in skills if is_required}
     level_labels = dict(UserSkill.Level.choices)
+    alternatives = {}
+    for row in posting.posting_skills.select_related("skill"):
+        if row.alternative_group is not None:
+            alternatives.setdefault(row.alternative_group, []).append(row.skill.slug)
+    grouped = {slug for options in alternatives.values() for slug in options}
     posting_part = {
         "title": posting.title,
         "company": posting.company_name_raw,
-        "required_skills": [names[s] for s, _, r in skills if r],
-        "preferred_skills": [names[s] for s, _, r in skills if not r],
+        "required_skills": [names[s] for s, _, r in skills if r and s not in grouped],
+        "preferred_skills": [names[s] for s, _, r in skills if not r and s not in grouped],
+        "alternative_skill_groups": [
+            {"skills": [names[s] for s in sorted(options)], "required": options[0] in required}
+            for options in alternatives.values()
+        ],
     }
     my_skills = [
         {"skill": names.get(slug, slug), "level": level_labels.get(level, "")}

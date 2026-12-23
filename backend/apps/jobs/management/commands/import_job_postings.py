@@ -30,6 +30,7 @@ class Command(BaseCommand):
             action="store_true",
             help="Wanted 전용 격리 DB 검증 정책을 사용합니다.",
         )
+        parser.add_argument("--refresh-wanted-skills", action="store_true")
         parser.add_argument("--expect-jobs", type=int)
         parser.add_argument("--expect-relations", type=int)
 

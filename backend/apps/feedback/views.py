@@ -1,9 +1,10 @@
 """피드백 API."""
 
 from rest_framework import generics
-from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.throttling import ScopedRateThrottle
 
+from apps.common.parsers import JSONParser
 from apps.feedback.serializers import FeedbackCreateSerializer
 
 

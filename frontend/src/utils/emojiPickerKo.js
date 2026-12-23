@@ -1,0 +1,28 @@
+/** 이모티콘 선택 창(emoji-picker-element)의 한국어 문구. */
+export default {
+  categoriesLabel: '분류',
+  emojiUnsupportedMessage: '이 브라우저에서는 이모티콘을 볼 수 없어요.',
+  favoritesLabel: '자주 쓰는 이모티콘',
+  loadingMessage: '불러오는 중이에요.',
+  networkErrorMessage: '이모티콘을 불러오지 못했어요.',
+  regionLabel: '이모티콘 고르기',
+  searchDescription: '결과가 나오면 위아래 키로 고르고 Enter로 달아요.',
+  searchLabel: '이모티콘 검색',
+  searchResultsLabel: '검색 결과',
+  skinToneDescription: '펼치면 위아래 키로 고르고 Enter로 정해요.',
+  skinToneLabel: '피부색 고르기 (지금 {skinTone})',
+  skinTonesLabel: '피부색',
+  skinTones: ['기본', '밝은 색', '조금 밝은 색', '중간 색', '조금 어두운 색', '어두운 색'],
+  categories: {
+    custom: '기타',
+    'smileys-emotion': '표정과 감정',
+    'people-body': '사람과 몸',
+    'animals-nature': '동물과 자연',
+    'food-drink': '음식과 음료',
+    'travel-places': '여행과 장소',
+    activities: '활동',
+    objects: '사물',
+    symbols: '기호',
+    flags: '깃발',
+  },
+}

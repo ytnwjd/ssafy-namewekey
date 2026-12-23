@@ -1,7 +1,7 @@
 <script setup>
 import { ref, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { jobTab } from '@/utils/jobs'
+import { readJobsQuery, sameJobFilters, writeJobsQuery } from '@/utils/jobsNavigation'
 import Button from 'primevue/button'
 import Select from 'primevue/select'
 import Paginator from 'primevue/paginator'
@@ -32,13 +32,11 @@ const {
   isSubmitting,
   error,
   loadJobs,
-  changeTab,
-  applyFilters,
-  changeScrapOrdering,
-  goToPage,
   toggleScrap,
   saveMemo,
-} = useJobs()
+} = useJobs({
+  onInvalidPage: recoverInvalidPage,
+})
 
 async function loadJobRoles() {
   try {
@@ -98,20 +96,64 @@ async function handleSaveMemo(jobId, memo) {
 const route = useRoute()
 const router = useRouter()
 
+function navigateList(overrides, replace = false) {
+  const state = {
+    tab: activeTab.value,
+    page: page.value,
+    filters: filters.value,
+    scrapOrdering: scrapOrdering.value,
+    ...overrides,
+  }
+  const target = { name: 'jobs', query: writeJobsQuery(state) }
+  if (router.resolve(target).fullPath === route.fullPath) return
+  return replace ? router.replace(target) : router.push(target)
+}
+
+function recoverInvalidPage() {
+  if (route.name !== 'jobs') return
+  return navigateList({ page: 1 }, true)
+}
+
 function selectTab(tab) {
-  router.replace({ query: { ...route.query, tab: tab === 'all' ? undefined : tab } })
+  if (activeTab.value === tab) return
+  return navigateList({ tab, page: 1 })
+}
+
+function applyFilters(values) {
+  return navigateList({ filters: { ...filters.value, ...values }, page: 1 })
+}
+
+function changeScrapOrdering(ordering) {
+  return navigateList({ scrapOrdering: ordering, page: 1 })
+}
+
+function goToPage(nextPage) {
+  return navigateList({ page: nextPage })
 }
 
 watch(
-  () => route.query.tab,
-  (tab) => changeTab(jobTab(tab)),
+  () => route.fullPath,
+  async () => {
+    if (route.name !== 'jobs') return
+    const state = readJobsQuery(route.query)
+
+    if (activeTab.value !== state.tab) {
+      items.value = []
+      count.value = 0
+    }
+
+    activeTab.value = state.tab
+    page.value = state.page
+    if (!sameJobFilters(filters.value, state.filters)) {
+      filters.value = state.filters
+    }
+    scrapOrdering.value = state.scrapOrdering
+    await loadJobs()
+  },
+  { immediate: true },
 )
 
-onMounted(() => {
-  activeTab.value = jobTab(route.query.tab)
-  loadJobs()
-  loadJobRoles()
-})
+onMounted(loadJobRoles)
 </script>
 
 <template>
@@ -124,7 +166,7 @@ onMounted(() => {
     <JobTabs :model-value="activeTab" @update:model-value="selectTab" />
 
     <JobFilters
-      v-if="activeTab !== 'scraps'"
+      v-show="activeTab !== 'scraps'"
       :model-value="filters"
       :job-roles="jobRoles"
       :is-recommended="activeTab === 'recommended'"
@@ -172,7 +214,6 @@ onMounted(() => {
           v-for="job in items"
           :key="job.id"
           :job="job"
-          :tab="activeTab"
           :is-submitting="isSubmitting"
           @toggle-scrap="handleToggleScrap"
         >

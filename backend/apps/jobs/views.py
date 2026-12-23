@@ -102,7 +102,9 @@ class JobRecommendationListView(generics.ListAPIView):
         params = JobSearchParamsSerializer(data=self.request.query_params.dict())
         params.is_valid(raise_exception=True)
 
-        queryset = get_recommended_job_postings(self.request.user)
+        queryset = get_recommended_job_postings(self.request.user).prefetch_related(
+            Prefetch("posting_skills", queryset=JobPostingSkill.objects.select_related("skill"))
+        )
 
         if params.validated_data["is_closed"]:
             return queryset.none()

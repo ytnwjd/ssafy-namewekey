@@ -2,6 +2,7 @@ import { onScopeDispose, ref } from 'vue'
 
 import { fetchChatMessages } from '@/api/chat'
 import { cursorOf, mergeMessages } from '@/utils/chat'
+import { applyReaction } from '@/utils/chatReactions'
 
 /**
  * 채팅방 하나의 메시지 목록. 오래된 것부터 쌓는다.
@@ -9,6 +10,7 @@ import { cursorOf, mergeMessages } from '@/utils/chat'
  * - loadLatest: 최근 30개. keepOlder면 이미 받은 메시지에 합친다 (다시 연결된 뒤 빈 곳 채우기)
  * - loadOlder: cursor로 이전 30개를 위에 붙인다
  * - add: WebSocket으로 받은 메시지를 넣는다
+ * - react: 한 사람이 단 · 뗀 이모티콘을 반영한다
  *
  * 방이 바뀌거나 화면을 떠나면 진행 중인 요청을 취소하고, 늦게 온 응답은 버린다.
  */
@@ -132,6 +134,15 @@ export function useChatMessages(roomId) {
     messages.value = mergeMessages(messages.value, [message])
   }
 
+  /** { messageId, emoji, userId, added }를 반영한다. 아직 안 불러온 메시지면 넘어간다. */
+  function react(change) {
+    messages.value = messages.value.map((message) =>
+      message.id === change.messageId
+        ? { ...message, reactions: applyReaction(message.reactions ?? [], change) }
+        : message,
+    )
+  }
+
   // 컴포넌트가 사라지면(scope 종료) 진행 중인 요청을 취소한다
   onScopeDispose(cancel)
 
@@ -146,5 +157,6 @@ export function useChatMessages(roomId) {
     loadLatest,
     loadOlder,
     add,
+    react,
   }
 }

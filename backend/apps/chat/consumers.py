@@ -3,6 +3,7 @@
 받는 이벤트: chat.send {content, client_id}
 보내는 이벤트: chat.ready {} (연결을 받아 줬을 때 한 번, 나만)
             chat.message {message, client_id} (방 전체)
+            chat.reaction {message_id, emoji, user_id, added} (방 전체, 이모티콘을 달거나 뗐을 때)
             chat.error {code, message, details, client_id} (보낸 사람만)
 
 권한은 연결할 때와 메시지를 보낼 때마다 확인한다. 연결 중에 비활성 · 승인 취소 ·
@@ -10,6 +11,7 @@
 연결도 바로 닫는다.
 """
 
+import json
 from urllib.parse import parse_qs
 
 from asgiref.sync import async_to_sync
@@ -18,8 +20,9 @@ from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import AccessToken
 
 from apps.accounts.models import User
+from apps.chat.rate_limit import check_send_rate
 from apps.chat.serializers import ChatMessageSerializer
-from apps.chat.services import member_room, send_message
+from apps.chat.services import is_storable, member_room, send_message
 from apps.common.exceptions import BusinessError
 from apps.common.permissions import MAX_BIGINT
 
@@ -83,7 +86,7 @@ class ChatConsumer(JsonWebsocketConsumer):
         self.accept()
 
         # 브라우저 WebSocket은 헤더를 못 붙여서 토큰을 query string으로 받는다
-        query = parse_qs(self.scope["query_string"].decode())
+        query = parse_qs(self.scope["query_string"].decode(errors="replace"))
         user = user_from_token(query.get("token", [""])[0])
 
         code, room = close_code_for(user, self.scope["url_route"]["kwargs"]["room_id"])
@@ -113,6 +116,17 @@ class ChatConsumer(JsonWebsocketConsumer):
         self.group = None
         self.user_group = None
 
+    def receive(self, text_data=None, bytes_data=None, **kwargs):
+        """JSON으로 읽을 수 없는 요청(깨진 JSON · 너무 깊은 JSON · 바이너리)은 None으로 넘긴다.
+
+        그대로 두면 예외가 consumer 밖으로 나가 서버 에러로 남고 연결이 끊긴다.
+        """
+        try:
+            content = json.loads(text_data or "")
+        except (ValueError, RecursionError):
+            content = None
+        self.receive_json(content, **kwargs)
+
     def receive_json(self, content, **kwargs):
         """chat.send만 받는다."""
         # 거절해서 닫는 중인 연결로 온 메시지는 무시한다
@@ -121,9 +135,16 @@ class ChatConsumer(JsonWebsocketConsumer):
 
         # client_id는 화면이 보낸 메시지와 응답을 짝짓는 값. 문자열만 받고 길이를 자른다
         client_id = content.get("client_id") if isinstance(content, dict) else None
-        if not isinstance(client_id, str):
+        if not isinstance(client_id, str) or not is_storable(client_id):
             client_id = None
         client_id = client_id[:CLIENT_ID_MAX] if client_id else None
+
+        # 잘못된 요청도 함께 센다. DB를 보기 전에 막아서 도배해도 부담이 적다
+        try:
+            check_send_rate(self.user.pk)
+        except BusinessError as error:
+            self.send_error(error, client_id)
+            return
 
         # 1차는 보내기만 있다. 그 밖의 요청은 에러로 돌려준다
         if not isinstance(content, dict) or content.get("type") != "chat.send":
@@ -180,6 +201,18 @@ class ChatConsumer(JsonWebsocketConsumer):
         """방 그룹에 온 새 메시지를 이 연결로 보낸다."""
         self.send_json(
             {"type": "chat.message", "message": event["message"], "client_id": event["client_id"]}
+        )
+
+    def chat_reaction(self, event):
+        """방 그룹에 온 이모티콘 변경을 이 연결로 보낸다. 달기 · 떼기는 REST로 한다."""
+        self.send_json(
+            {
+                "type": "chat.reaction",
+                "message_id": event["message_id"],
+                "emoji": event["emoji"],
+                "user_id": event["user_id"],
+                "added": event["added"],
+            }
         )
 
     def send_error(self, error, client_id):
