@@ -993,3 +993,74 @@ Flink PG 연산자는 첫 쓰기 때 연결하고 이후 연결을 재사용한�
 정상 종료 시 close()에서 연결을 정리한다.
 쓰기 실패 시 연결을 닫고 예외를 전파한다.
 프로세스 강제 종료 시 close() 호출은 보장되지 않는다.
+
+## Bluesky 실시간 기술 트렌드 (서비스 DB 통합)
+
+Bluesky의 지원 실행 경로는 저장소 루트의 `docker-compose.yml` +
+`docker-compose.bluesky.yml`이다. `data/docker-compose-flink.yml`은 뉴스용
+세션 클러스터이므로 Bluesky 집계 Job을 제출하지 않는다. 뉴스 DB에는 Django
+스킬 사전이 없으며 뉴스 TaskManager의 슬롯은 1개다.
+
+저장소 루트에서 기존 서비스와 같은 Compose 프로젝트명 및 환경 파일을 사용한다.
+별도의 검증용 고정 subnet 또는 network 변수는 요구하지 않는다.
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.bluesky.yml \
+  --profile bluesky up -d --build
+```
+
+초기 기동 시 `bluesky-job-submit`이 Job을 한 번 제출한다. 컨테이너를 추가로
+`run`하지 않는다. 제출기는 활성 Job을 확인하고 중복 제출을 건너뛰며, 사용 가능한
+슬롯 3개를 기다린다. 이미 체크포인트가 있는데 활성 Job이 없으면 새 Job으로
+시작하지 않고 명시적인 복원을 요구한다. 수동 제출을 동시에 실행하지 않는다.
+
+Collector와 Flink의 raw topic은 동일한 `KAFKA_TOPIC_BLUESKY`를 사용한다.
+Flink consumer group은 `KAFKA_CONSUMER_GROUP`(기본 `flink-bluesky-trends`),
+DLQ는 `KAFKA_TOPIC_BLUESKY_DLQ`(기본 `bluesky.dlq`)다. 운영 overlay는
+Elasticsearch 없이 서비스 PostgreSQL에 집계한다. Django 마이그레이션을
+먼저 완료한다. `bluesky_skill_mention`은 Flink가 관리하는 집계 테이블로,
+스킬 ID를 사전에서 조회해 기록하되 DB FK는 두지 않는다. 기존 FK만 제거하며
+PK/CHECK 제약과 집계 데이터는 유지한다.
+
+윈도우 집계(1m/1h/24h)는 Jetstream의 이벤트 시각(occurred_at)을 사용한다.
+게시글의 created_at이나 수집 재처리 시각으로 버킷을 재배치하지 않는다.
+Bluesky에 한해 URL을 기술 추출에서 제외하고, 모호한 C/Go 표현은 기술 문맥을
+검사한다. golang은 대소문자와 무관하게 독립된 기술명일 때 Go로 연결하며
+공통 기술 사전 자체는 수정하지 않는다.
+
+Kafka/ZooKeeper, collector cursor, Flink 체크포인트는 named volume에 남는다.
+ZooKeeper, Kafka, JobManager, TaskManager, Collector는 `unless-stopped`로
+재시작한다. Job 내부 장애 복구는 12회, 15초 간격으로 설정되어 있다.
+컨테이너 재기동이 세션 Job의 자동 복원까지 보장하지는 않는다.
+
+### Docker/JobManager 재시작 후 복원
+
+1. 동일한 Compose 프로젝트와 설정으로 서비스가 실행 중인지 확인한다.
+2. JobManager REST에서 상태를 확인한다. 활성 Job이 있으면 제출하지 않는다.
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.bluesky.yml \
+  --profile bluesky exec -T bluesky-jobmanager \
+  curl -fsS http://localhost:8081/jobs/overview
+docker compose -f docker-compose.yml -f docker-compose.bluesky.yml \
+  --profile bluesky exec -T bluesky-jobmanager \
+  find /opt/flink/checkpoints -name _metadata -type f
+```
+
+3. 활성 Job이 없고 호환되는 완료 체크포인트가 확인되면, 같은 Job 코드,
+   Kafka topic/group, 서비스 DB로 복원한다. 아래 경로는 확인한 실제
+   체크포인트 디렉터리로 변경한다(`_metadata` 파일 자체가 아니다).
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.bluesky.yml \
+  --profile bluesky exec -T bluesky-jobmanager \
+  python3 /opt/flink/usrlib/consumer/bluesky_submit.py \
+  --restore /opt/flink/checkpoints/JOB_ID/chk-N
+```
+
+4. 활성 Job 1개, RUNNING 상태, 복원 및 신규 완료 체크포인트, Kafka 소비,
+   PostgreSQL 최신 집계 버킷의 지속적인 갱신을 확인한다.
+
+체크포인트가 없거나 상태 호환성이 불명확하면 임의로 초기 offset부터 재처리하지
+않는다. 운영 데이터와 Kafka offset을 보존하고 별도 복구 계획을 수립한다.
+재시작 시 `down -v`, volume 삭제, offset reset을 사용하지 않는다.

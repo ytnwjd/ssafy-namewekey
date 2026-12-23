@@ -1,0 +1,20 @@
+# Dedicated Jetstream collector image. It intentionally has no news fixture
+# source and uses a separate cursor volume.
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app
+
+WORKDIR /app
+RUN pip install --no-cache-dir "confluent-kafka" websockets
+
+COPY common/ ./common/
+COPY collector/ ./collector/
+COPY producer/ ./producer/
+COPY config/ ./config/
+
+RUN useradd --create-home --uid 1000 app \
+    && mkdir -p /var/lib/bluesky \
+    && chown -R app:app /app /var/lib/bluesky
+USER app

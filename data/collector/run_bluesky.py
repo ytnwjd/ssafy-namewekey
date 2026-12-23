@@ -13,14 +13,20 @@ async def run_collector(
     bootstrap_servers: str,
     cursor_file: str,
     endpoint: str,
+    topic: str | None = None,
 ) -> None:
-    publisher = create_producer(bootstrap_servers)
+    publisher = (
+        create_producer(bootstrap_servers)
+        if topic is None
+        else create_producer(bootstrap_servers, topic=topic)
+    )
     store = CursorStore(cursor_file)
 
     try:
         await run_stream(
             store,
             publisher.handle_event,
+            cursor_flush_interval=1.0,
             stream_factory=lambda cursor: stream_events(
                 endpoint=endpoint,
                 cursor=cursor,
@@ -46,6 +52,7 @@ def main() -> None:
     parser.add_argument("--bootstrap-servers", required=True)
     parser.add_argument("--cursor-file", required=True)
     parser.add_argument("--endpoint", default=DEFAULT_ENDPOINT)
+    parser.add_argument("--topic", default="bluesky.raw")
 
     args = parser.parse_args()
 
@@ -59,6 +66,7 @@ def main() -> None:
             args.bootstrap_servers,
             args.cursor_file,
             args.endpoint,
+            args.topic,
         ))
     except KeyboardInterrupt:
         logging.info("Bluesky collector stopped")

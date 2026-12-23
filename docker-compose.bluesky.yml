@@ -1,0 +1,202 @@
+# Real Bluesky pipeline overlay for the service compose project.
+# Run together with docker-compose.yml so Flink and Django use the same
+# service PostgreSQL (the `postgres` service), not data's news-only database.
+services:
+  bluesky-zookeeper:
+    image: confluentinc/cp-zookeeper:7.6.1
+    profiles: [bluesky]
+    restart: unless-stopped
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    volumes:
+      - bluesky-zookeeper-data:/var/lib/zookeeper/data
+      - bluesky-zookeeper-log:/var/lib/zookeeper/log
+    networks: [default]
+
+  bluesky-kafka:
+    image: confluentinc/cp-kafka:7.6.1
+    profiles: [bluesky]
+    restart: unless-stopped
+    depends_on: [bluesky-zookeeper]
+    ports:
+      - "127.0.0.1:${KAFKA_HOST_PORT:-9092}:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: bluesky-zookeeper:2181
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:29092,EXTERNAL://0.0.0.0:9092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://bluesky-kafka:29092,EXTERNAL://localhost:${KAFKA_HOST_PORT:-9092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    volumes:
+      - bluesky-kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server bluesky-kafka:29092 > /dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+    networks: [default]
+
+  bluesky-kafka-init:
+    image: confluentinc/cp-kafka:7.6.1
+    profiles: [bluesky]
+    depends_on:
+      bluesky-kafka:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP: bluesky-kafka:29092
+      KAFKA_TOPIC_BLUESKY: ${KAFKA_TOPIC_BLUESKY:-bluesky.raw}
+      KAFKA_TOPIC_BLUESKY_DLQ: ${KAFKA_TOPIC_BLUESKY_DLQ:-bluesky.dlq}
+    entrypoint: ["/bin/sh"]
+    command:
+      - -c
+      - >-
+        kafka-topics --bootstrap-server "$${KAFKA_BOOTSTRAP}" --create --if-not-exists
+        --topic "$${KAFKA_TOPIC_BLUESKY}" --partitions 3 --replication-factor 1 &&
+        kafka-topics --bootstrap-server "$${KAFKA_BOOTSTRAP}" --create --if-not-exists
+        --topic "$${KAFKA_TOPIC_BLUESKY_DLQ}" --partitions 1 --replication-factor 1
+    networks: [default]
+
+  bluesky-checkpoint-init:
+    image: wekey-bluesky-flink:1.19.3
+    profiles: [bluesky]
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - >-
+        mkdir -p /opt/flink/checkpoints &&
+        chown "$$(id -u flink):$$(id -g flink)" /opt/flink/checkpoints &&
+        chmod 0770 /opt/flink/checkpoints
+    volumes:
+      - bluesky-checkpoints:/opt/flink/checkpoints
+    restart: "no"
+
+  bluesky-jobmanager:
+    build:
+      context: ./data
+      dockerfile: consumer/Dockerfile
+    image: wekey-bluesky-flink:1.19.3
+    profiles: [bluesky]
+    restart: unless-stopped
+    command: jobmanager
+    user: "0:0"
+    depends_on:
+      bluesky-checkpoint-init:
+        condition: service_completed_successfully
+      bluesky-kafka-init:
+        condition: service_completed_successfully
+      backend-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    environment: &bluesky-flink-env
+      FLINK_PROPERTIES: |-
+        jobmanager.rpc.address: bluesky-jobmanager
+        rest.address: bluesky-jobmanager
+        parallelism.default: 1
+        state.checkpoints.dir: file:///opt/flink/checkpoints
+        restart-strategy.type: fixed-delay
+        restart-strategy.fixed-delay.attempts: 12
+        restart-strategy.fixed-delay.delay: 15 s
+      KAFKA_BOOTSTRAP_SERVERS: bluesky-kafka:29092
+      KAFKA_TOPIC_BLUESKY: ${KAFKA_TOPIC_BLUESKY:-bluesky.raw}
+      KAFKA_TOPIC_BLUESKY_DLQ: ${KAFKA_TOPIC_BLUESKY_DLQ:-bluesky.dlq}
+      KAFKA_CONSUMER_GROUP: ${KAFKA_CONSUMER_GROUP:-flink-bluesky-trends}
+      BLUESKY_PG_ENABLED: ${BLUESKY_PG_ENABLED:-true}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-wekey}
+      POSTGRES_USER: ${POSTGRES_USER:-wekey}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      ELASTICSEARCH_URL: ""
+    volumes:
+      - bluesky-checkpoints:/opt/flink/checkpoints
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8081/overview > /dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+    networks: [default]
+
+  bluesky-taskmanager:
+    image: wekey-bluesky-flink:1.19.3
+    profiles: [bluesky]
+    restart: unless-stopped
+    command: taskmanager
+    user: "0:0"
+    depends_on:
+      bluesky-jobmanager:
+        condition: service_started
+    environment:
+      <<: *bluesky-flink-env
+      FLINK_PROPERTIES: |-
+        jobmanager.rpc.address: bluesky-jobmanager
+        rest.address: bluesky-jobmanager
+        taskmanager.numberOfTaskSlots: 3
+        parallelism.default: 1
+        state.checkpoints.dir: file:///opt/flink/checkpoints
+    volumes:
+      - bluesky-checkpoints:/opt/flink/checkpoints
+    networks: [default]
+
+  bluesky-job-submit:
+    image: wekey-bluesky-flink:1.19.3
+    profiles: [bluesky]
+    depends_on:
+      bluesky-jobmanager:
+        condition: service_healthy
+      bluesky-taskmanager:
+        condition: service_started
+    environment:
+      <<: *bluesky-flink-env
+      FLINK_PROPERTIES: |-
+        jobmanager.rpc.address: bluesky-jobmanager
+        rest.address: bluesky-jobmanager
+    command: [python3, /opt/flink/usrlib/consumer/bluesky_submit.py]
+    volumes:
+      - bluesky-checkpoints:/opt/flink/checkpoints:ro
+    restart: "no"
+    networks: [default]
+
+  bluesky-collector:
+    build:
+      context: ./data
+      dockerfile: collector/Dockerfile.bluesky
+    image: wekey-bluesky-collector
+    profiles: [bluesky]
+    depends_on:
+      bluesky-kafka-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: bluesky-kafka:29092
+      KAFKA_TOPIC_BLUESKY: ${KAFKA_TOPIC_BLUESKY:-bluesky.raw}
+      BLUESKY_JETSTREAM_ENDPOINT: "${BLUESKY_JETSTREAM_ENDPOINT:-wss://jetstream2.us-east.bsky.network/subscribe}"
+    command:
+      - python
+      - -m
+      - collector.run_bluesky
+      - --bootstrap-servers
+      - bluesky-kafka:29092
+      - --cursor-file
+      - /var/lib/bluesky/cursor.txt
+      - --endpoint
+      - "${BLUESKY_JETSTREAM_ENDPOINT:-wss://jetstream2.us-east.bsky.network/subscribe}"
+      - --topic
+      - "${KAFKA_TOPIC_BLUESKY:-bluesky.raw}"
+    volumes:
+      - bluesky-cursor:/var/lib/bluesky
+    restart: unless-stopped
+    networks: [default]
+
+volumes:
+  bluesky-checkpoints:
+  bluesky-cursor:
+  bluesky-kafka-data:
+  bluesky-zookeeper-data:
+  bluesky-zookeeper-log:

@@ -43,8 +43,9 @@ def route_record(row):
 class PublishDLQ:
     """브로커 ACK 확인 후에만 처리 성공을 반환한다."""
 
-    def __init__(self, bootstrap_servers):
+    def __init__(self, bootstrap_servers, topic="bluesky.dlq"):
         self.bootstrap_servers = bootstrap_servers
+        self.topic = topic
         self.producer = None
 
     def __call__(self, row):
@@ -67,7 +68,7 @@ class PublishDLQ:
         _, key, value = row
 
         self.producer.produce(
-            "bluesky.dlq",
+            self.topic,
             key=key.encode("utf-8"),
             value=value.encode("utf-8"),
             on_delivery=delivered,
@@ -78,15 +79,25 @@ class PublishDLQ:
         if pending or not result or result[0] is not None:
             raise RuntimeError("Bluesky DLQ delivery failed")
 
-        return "bluesky.dlq acknowledged"
+        return f"{self.topic} acknowledged"
 
 
-def attach_routing(env, bootstrap_servers):
+def attach_routing(
+    env,
+    bootstrap_servers,
+    *,
+    topic="bluesky.raw",
+    dlq_topic="bluesky.dlq",
+    group_id="flink-bluesky-trends",
+):
     from pyflink.common import Types
     from pyflink.table import StreamTableEnvironment
 
     table_env = StreamTableEnvironment.create(env)
     servers = bootstrap_servers.replace("'", "''")
+    for value in (topic, dlq_topic, group_id):
+        if not value or any(char in value for char in "'\n\r"):
+            raise ValueError("Kafka topic and group values must be non-empty and SQL-safe")
 
     table_env.execute_sql(f"""
         CREATE TEMPORARY TABLE bluesky_input (
@@ -96,9 +107,9 @@ def attach_routing(env, bootstrap_servers):
             k_offset BIGINT METADATA FROM 'offset' VIRTUAL
         ) WITH (
             'connector' = 'kafka',
-            'topic' = 'bluesky.raw',
+            'topic' = '{topic}',
             'properties.bootstrap.servers' = '{servers}',
-            'properties.group.id' = 'flink-bluesky-trends',
+            'properties.group.id' = '{group_id}',
             'properties.auto.offset.reset' = 'earliest',
             'scan.startup.mode' = 'group-offsets',
             'key.format' = 'raw',
@@ -128,7 +139,7 @@ def attach_routing(env, bootstrap_servers):
     dlq = routed.filter(lambda row: row[0] == "dlq")
 
     dlq.map(
-        PublishDLQ(bootstrap_servers),
+        PublishDLQ(bootstrap_servers, dlq_topic),
         output_type=Types.STRING(),
     ).name("bluesky-dlq-publish").print("bluesky-dlq-ack")
 

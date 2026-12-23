@@ -45,7 +45,7 @@ def post_contributions(
     validate_message(message)
 
     payload = message["payload"]
-    timestamp_ms = event_time_ms(payload["created_at"])
+    timestamp_ms = event_time_ms(message["occurred_at"])
 
     # 게시글 본문에서 추출된 기술만 사용한다.
     skill_ids = sorted(set(extract_skill_ids(payload["text"])))
