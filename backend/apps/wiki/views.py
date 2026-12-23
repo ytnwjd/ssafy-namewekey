@@ -1,6 +1,6 @@
 """위키 API 뷰."""
 
-from django.db.models import Exists, F, OuterRef, Prefetch, Q, Subquery
+from django.db.models import Case, Exists, F, OuterRef, Prefetch, Q, Subquery, Value, When
 from django.db.models.functions import Collate
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import generics, status
@@ -65,6 +65,18 @@ def owner_profile_prefetches():
     ]
 
 
+def mine_first_by_name(documents, user):
+    """내 위키를 맨 앞에, 나머지는 가나다순 (위키 목록 · 홈 우리 반 친구들이 같이 쓴다).
+
+    이름순은 12/13 결정: 편집할 때마다 카드 순서가 바뀌지 않게. 이름이 같으면 먼저 만든 문서가
+    위로 (페이지가 넘어가도 순서가 흔들리지 않게).
+    DB 기본 정렬 규칙(en_US 등)은 OS마다 한글 순서가 달라서 "C"(유니코드 순)로 고정한다.
+    한글 음절은 유니코드에 가나다순으로 놓여 있어 C 순서가 곧 가나다순이다.
+    """
+    is_mine = Case(When(owner=user, then=Value(0)), default=Value(1))
+    return documents.order_by(is_mine, Collate("owner__name", "C"), "id")
+
+
 def member_documents():
     """목록에 나올 수 있는 개인 위키 (프로필 · 마지막 편집한 사람을 같이 읽는다)."""
     # 문서마다 가장 최근 편집 이력 하나 (아래 Subquery에서 [:1]로 맨 앞만 쓴다)
@@ -127,16 +139,13 @@ class WikiMemberListView(ClassScopedMixin, ListAPIView):
             if masking_enabled():
                 documents = documents.filter(owner__is_demo_consented=True)
 
-        # 이름순 (12/13 결정: 편집할 때마다 카드 순서가 바뀌지 않게). 이름이 같으면 먼저 만든 문서가
-        # 위로 (페이지가 넘어가도 순서가 흔들리지 않게)
-        # DB 기본 정렬 규칙(en_US 등)은 OS마다 한글 순서가 달라서 "C"(유니코드 순)로 고정한다.
-        # 한글 음절은 유니코드에 가나다순으로 놓여 있어 C 순서가 곧 가나다순이다
-        return documents.order_by(Collate("owner__name", "C"), "id")
+        # 페이지로 나뉘므로 화면이 아니라 여기서 정렬해야 내 위키가 첫 페이지 맨 앞에 온다
+        return mine_first_by_name(documents, user)
 
 
 @extend_schema(tags=["wiki"])
 class WikiDocumentDetailView(APIView):
-    """위키 문서 조회. 볼 때마다 조회 수가 1 오른다."""
+    """위키 문서 조회. 볼 때마다 조회 수가 1 오른다 (편집 화면이 부를 때는 빼고)."""
 
     @extend_schema(responses=WikiDocumentSerializer)
     def get(self, request, pk):
@@ -146,12 +155,15 @@ class WikiDocumentDetailView(APIView):
         )
         document = get_visible_document(request.user, pk, queryset)
 
-        # 동시에 여러 명이 봐도 빠지지 않게 DB에서 더한다
-        WikiDocument.objects.filter(pk=document.pk).update(view_count=F("view_count") + 1)
-        document.view_count += 1
+        # 동시에 여러 명이 봐도 빠지지 않게 DB에서 더한다.
+        # 섹션 편집 화면이 문서를 불러올 때(?purpose=edit)는 보는 게 아니라서 세지 않는다
+        if request.query_params.get("purpose") != "edit":
+            WikiDocument.objects.filter(pk=document.pk).update(view_count=F("view_count") + 1)
+            document.view_count += 1
 
         top_sections, children = [], {}
-        for section in document.sections.order_by("sort_order", "id"):
+        sections = document.sections.select_related("last_edited_by")
+        for section in sections.order_by("sort_order", "id"):
             if section.parent_id is None:
                 top_sections.append(section)
             else:

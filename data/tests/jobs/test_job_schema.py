@@ -4,6 +4,8 @@ import unittest
 
 from data.common.job_schema import (
     RAW_SCHEMA_VERSION,
+    SUPPORTED_SOURCES,
+    DATA_ORIGINS,
     RAW_CSV_COLUMNS,
     RAW_REQUIRED_FIELDS,
     RAW_ENVELOPE_FIELDS,
@@ -103,7 +105,7 @@ class JobSchemaTests(unittest.TestCase):
             validate_raw_payload([])
 
     def test_preserve_invalid_semantic_values(self):
-        # 의미 검증은 Collector가 아닌 Spark의 책임이다.
+        # 구조 검증은 의미 값을 변경하지 않는다.
         self.payload["source"] = "unknown"
         self.payload["source_id"] = ""
         self.payload["career_min"] = "-1"
@@ -151,6 +153,31 @@ class JobSchemaTests(unittest.TestCase):
         self.assertEqual(
             len(PROCESSING_STATUSES),
             8,
+        )
+
+
+    def test_supported_sources(self):
+
+        self.assertEqual(
+            SUPPORTED_SOURCES,
+            frozenset({"wanted"}),
+        )
+
+        self.assertNotIn(
+            "synthetic",
+            SUPPORTED_SOURCES,
+        )
+
+    def test_supported_data_origins(self):
+
+        self.assertEqual(
+            DATA_ORIGINS,
+            frozenset({"real"}),
+        )
+
+        self.assertNotIn(
+            "synthetic",
+            DATA_ORIGINS,
         )
 
 

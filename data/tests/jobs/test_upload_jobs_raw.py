@@ -238,8 +238,8 @@ class RawBatchUploadTests(unittest.TestCase):
         }
 
         payload.update({
-            "source": "synthetic",
-            "source_id": "SYN-TEST-000001",
+            "source": "wanted",
+            "source_id": "WANTED-TEST-000001",
             "url": "https://example.invalid/job/1",
             "company_name_raw": "테스트 기업",
             "title": "데이터 엔지니어",
@@ -249,33 +249,33 @@ class RawBatchUploadTests(unittest.TestCase):
 
         self.record = {
             "schema_version": 1,
-            "source": "synthetic",
+            "source": "wanted",
             "source_id": payload["source_id"],
-            "data_origin": "synthetic",
+            "data_origin": "real",
             "dataset_purpose": purpose,
-            "dataset_version": "test_v001",
+            "dataset_version": "wanted_v001",
             "is_fixture": purpose == "test",
-            "is_simulated_collection": True,
+            "is_simulated_collection": False,
             "batch_id": self.BATCH_ID,
             "ingested_at": self.INGESTED_AT,
-            "source_file": "input.csv",
+            "source_file": "wanted_jobs_merged_160.csv",
             "input_row_number": 1,
             "payload": payload,
         }
 
         self.manifest = {
             "schema_version": 1,
-            "dataset_version": "test_v001",
+            "dataset_version": "wanted_v001",
             "dataset_purpose": purpose,
-            "data_origin": "synthetic",
+            "data_origin": "real",
             "is_fixture": purpose == "test",
-            "is_simulated_collection": True,
+            "is_simulated_collection": False,
             "batch_id": self.BATCH_ID,
             "ingested_at": self.INGESTED_AT,
             "collected_date": "2026-12-19",
             "reference_timezone": "Asia/Seoul",
             "input": {
-                "filename": "input.csv",
+            "filename": "wanted_jobs_merged_160.csv",
                 "sha256": "a" * 64,
                 "manifest_sha256": "b" * 64,
                 "row_count": 1,

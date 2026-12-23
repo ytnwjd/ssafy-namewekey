@@ -98,6 +98,8 @@ class WikiChildSectionSerializer(serializers.ModelSerializer):
 
     body = serializers.SerializerMethodField()
     can_edit = serializers.SerializerMethodField()
+    # 마지막으로 고친 사람 (편집 충돌 안내에 쓴다). 아직 아무도 안 고쳤거나 탈퇴했으면 null
+    last_edited_by = WikiEditorSerializer(allow_null=True, read_only=True)
 
     class Meta:
         model = WikiSection
@@ -111,6 +113,7 @@ class WikiChildSectionSerializer(serializers.ModelSerializer):
             "is_hidden",
             "can_edit",
             "updated_at",
+            "last_edited_by",
         ]
 
     @extend_schema_field(serializers.CharField(allow_null=True))

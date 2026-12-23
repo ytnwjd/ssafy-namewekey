@@ -4,15 +4,10 @@ import { ChevronDown, ChevronUp, History, Lock, Pencil, Trash2 } from '@lucide/v
 import { MdPreview } from 'md-editor-v3'
 import 'md-editor-v3/lib/preview.css'
 import Button from 'primevue/button'
-import { defineAsyncComponent } from 'vue'
 import { RouterLink } from 'vue-router'
 
 import { EDIT_SCOPE_LABEL, sectionAnchor } from '@/utils/wiki'
-
-// 편집기는 크니까 편집을 누를 때 불러온다
-const WikiSectionEditor = defineAsyncComponent(
-  () => import('@/components/wiki/WikiSectionEditor.vue'),
-)
+import { sectionEditLocation } from '@/utils/wikiEdit'
 
 defineProps({
   section: { type: Object, required: true },
@@ -21,10 +16,6 @@ defineProps({
   /** 하위 섹션이면 제목 단계를 하나 내린다 */
   isChild: { type: Boolean, default: false },
   documentId: { type: Number, required: true },
-  /** 지금 편집 중인 섹션인지 */
-  isEditing: { type: Boolean, default: false },
-  /** 개인 위키 주인이면 편집 권한을 바꿀 수 있다 */
-  canChangeScope: { type: Boolean, default: false },
   /** 주인이 추가한 하위 섹션이면 위 · 아래로 옮기거나 지울 수 있다 */
   canManage: { type: Boolean, default: false },
   /** 맨 위 · 맨 아래 하위 섹션이면 그쪽으로는 못 옮긴다 */
@@ -34,7 +25,7 @@ defineProps({
   isBusy: { type: Boolean, default: false },
 })
 
-defineEmits(['edit', 'saved', 'cancel', 'refreshed', 'dirty', 'move', 'remove'])
+defineEmits(['move', 'remove'])
 </script>
 
 <template>
@@ -55,7 +46,6 @@ defineEmits(['edit', 'saved', 'cancel', 'refreshed', 'dirty', 'move', 'remove'])
       </span>
 
       <RouterLink
-        v-if="!isEditing"
         class="history"
         :to="{ name: 'wiki-history', params: { id: documentId }, query: { section: section.id } }"
         :aria-label="`${section.heading} 편집 이력`"
@@ -65,19 +55,20 @@ defineEmits(['edit', 'saved', 'cancel', 'refreshed', 'dirty', 'move', 'remove'])
       </RouterLink>
 
       <Button
-        v-if="section.canEdit && !isEditing"
+        v-if="section.canEdit && !section.isHidden"
+        as="router-link"
+        :to="sectionEditLocation(documentId, section.id)"
         class="edit"
         size="small"
         severity="secondary"
         text
         :aria-label="`${section.heading} 편집`"
-        @click="$emit('edit', section.id)"
       >
         <Pencil :size="14" aria-hidden="true" />
         편집
       </Button>
 
-      <div v-if="canManage && !isEditing" class="manage">
+      <div v-if="canManage" class="manage">
         <Button
           size="small"
           severity="secondary"
@@ -114,17 +105,7 @@ defineEmits(['edit', 'saved', 'cancel', 'refreshed', 'dirty', 'move', 'remove'])
       </div>
     </div>
 
-    <WikiSectionEditor
-      v-if="isEditing"
-      :document-id="documentId"
-      :section="section"
-      :can-change-scope="canChangeScope"
-      @saved="$emit('saved', $event)"
-      @cancel="$emit('cancel')"
-      @refreshed="$emit('refreshed', $event)"
-      @dirty="$emit('dirty', $event)"
-    />
-    <p v-else-if="section.isHidden" class="notice">관리자가 숨긴 섹션이에요.</p>
+    <p v-if="section.isHidden" class="notice">관리자가 숨긴 섹션이에요.</p>
     <p v-else-if="!section.body" class="notice">아직 내용이 없어요.</p>
     <MdPreview
       v-else

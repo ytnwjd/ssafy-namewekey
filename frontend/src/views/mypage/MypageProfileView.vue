@@ -209,171 +209,178 @@ onBeforeUnmount(() => controller?.abort())
       <Button label="다시 불러오기" severity="secondary" variant="outlined" @click="load" />
     </div>
 
+    <!-- 넓은 화면: 왼쪽에 직접 고치는 기본 정보 · 보유 기술, 오른쪽 보조 열에 추천 직군 · 관심 기업 -->
     <form v-else-if="profile" class="layout" novalidate @submit.prevent="save">
-      <BaseCard as="section" title="기본 정보" title-tag="h2">
-        <div class="photo">
-          <div class="avatar" aria-hidden="true">
-            <img v-if="profile.profileImage" :src="profile.profileImage" alt="" />
-            <span v-else>{{ initialOf(profile.name) }}</span>
-          </div>
-          <div class="photo-body">
-            <div class="photo-actions">
-              <Button
-                type="button"
-                :label="profile.profileImage ? '사진 변경' : '사진 올리기'"
-                size="small"
-                severity="secondary"
-                variant="outlined"
-                :loading="imageAction === 'upload'"
-                :disabled="Boolean(imageAction)"
-                @click="fileInput.click()"
-              />
-              <Button
-                v-if="profile.profileImage"
-                type="button"
-                label="삭제"
-                size="small"
-                severity="secondary"
-                variant="text"
-                :loading="imageAction === 'delete'"
-                :disabled="Boolean(imageAction)"
-                @click="removeImage"
-              />
-              <input
-                ref="fileInput"
-                class="file-input"
-                type="file"
-                :accept="PROFILE_IMAGE_ACCEPT"
-                tabindex="-1"
-                aria-hidden="true"
-                @change="pickImage"
-              />
+      <div class="main">
+        <BaseCard as="section" title="기본 정보" title-tag="h2">
+          <div class="photo">
+            <div class="avatar" aria-hidden="true">
+              <img v-if="profile.profileImage" :src="profile.profileImage" alt="" />
+              <span v-else>{{ initialOf(profile.name) }}</span>
             </div>
-            <span v-if="imageError" class="field-error" role="alert">{{ imageError }}</span>
-            <span v-else class="hint"
-              >PNG · JPG · WebP, 5MB 이하. 가운데를 정사각형으로 잘라요.</span
-            >
+            <div class="photo-body">
+              <div class="photo-actions">
+                <Button
+                  type="button"
+                  :label="profile.profileImage ? '사진 변경' : '사진 올리기'"
+                  size="small"
+                  severity="secondary"
+                  variant="outlined"
+                  :loading="imageAction === 'upload'"
+                  :disabled="Boolean(imageAction)"
+                  @click="fileInput.click()"
+                />
+                <Button
+                  v-if="profile.profileImage"
+                  type="button"
+                  label="삭제"
+                  size="small"
+                  severity="secondary"
+                  variant="text"
+                  :loading="imageAction === 'delete'"
+                  :disabled="Boolean(imageAction)"
+                  @click="removeImage"
+                />
+                <input
+                  ref="fileInput"
+                  class="file-input"
+                  type="file"
+                  :accept="PROFILE_IMAGE_ACCEPT"
+                  tabindex="-1"
+                  aria-hidden="true"
+                  @change="pickImage"
+                />
+              </div>
+              <span v-if="imageError" class="field-error" role="alert">{{ imageError }}</span>
+              <span v-else class="hint"
+                >PNG · JPG · WebP, 5MB 이하. 가운데를 정사각형으로 잘라요.</span
+              >
+            </div>
           </div>
-        </div>
 
-        <dl class="readonly">
-          <div>
-            <dt>이름</dt>
-            <dd>{{ profile.name }}</dd>
-          </div>
-          <div>
-            <dt>이메일</dt>
-            <dd>{{ profile.email }}</dd>
-          </div>
-          <div>
-            <dt>반</dt>
-            <dd>{{ profile.class?.name ?? '없음' }}</dd>
-          </div>
-        </dl>
-        <p class="hint">이름 · 반을 바꾸려면 운영자에게 알려 주세요.</p>
+          <dl class="readonly">
+            <div>
+              <dt>이름</dt>
+              <dd>{{ profile.name }}</dd>
+            </div>
+            <div>
+              <dt>이메일</dt>
+              <dd>{{ profile.email }}</dd>
+            </div>
+            <div>
+              <dt>반</dt>
+              <dd>{{ profile.class?.name ?? '없음' }}</dd>
+            </div>
+          </dl>
+          <p class="hint">이름 · 반을 바꾸려면 운영자에게 알려 주세요.</p>
 
-        <div class="field">
-          <label for="profile-headline">한 줄 소개</label>
-          <InputText
-            id="profile-headline"
-            v-model="form.headline"
-            :maxlength="MAX_HEADLINE"
-            placeholder="예: 데이터로 문제를 푸는 백엔드 개발자"
-            :invalid="Boolean(fieldErrors.headline)"
-            :aria-describedby="fieldErrors.headline ? 'profile-headline-error' : undefined"
-            @input="clearError('headline')"
-          />
-          <span v-if="fieldErrors.headline" id="profile-headline-error" class="field-error">
-            {{ fieldErrors.headline }}
-          </span>
-          <span class="hint count">{{ headlineLength }} / {{ MAX_HEADLINE }}</span>
-        </div>
-
-        <div class="field">
-          <label for="profile-github">GitHub 주소</label>
-          <InputText
-            id="profile-github"
-            v-model="form.githubUrl"
-            type="url"
-            inputmode="url"
-            placeholder="https://github.com/아이디"
-            :invalid="Boolean(fieldErrors.githubUrl)"
-            :aria-describedby="fieldErrors.githubUrl ? 'profile-github-error' : undefined"
-            @input="clearError('githubUrl')"
-          />
-          <span v-if="fieldErrors.githubUrl" id="profile-github-error" class="field-error">
-            {{ fieldErrors.githubUrl }}
-          </span>
-        </div>
-
-        <fieldset
-          class="field"
-          :aria-describedby="fieldErrors.desiredRoles ? 'profile-roles-error' : 'profile-role-hint'"
-        >
-          <legend>희망 직군 (1~{{ MAX_DESIRED_ROLES }}개)</legend>
-          <div class="roles">
-            <button
-              v-for="role in jobRoles"
-              :key="role.slug"
-              type="button"
-              class="role"
-              :aria-pressed="rank(role.slug) > 0"
-              @click="pickRole(role.slug)"
-            >
-              <span v-if="rank(role.slug)" class="rank">{{ rank(role.slug) }}순위</span>
-              {{ role.name }}
-            </button>
-          </div>
-          <span v-if="fieldErrors.desiredRoles" id="profile-roles-error" class="field-error">
-            {{ fieldErrors.desiredRoles }}
-          </span>
-          <span id="profile-role-hint" class="hint">
-            누른 순서가 희망 순위예요. 다시 누르면 빠지고, {{ MAX_DESIRED_ROLES }}개까지 고를 수
-            있어요.
-          </span>
-        </fieldset>
-
-        <div class="consent">
-          <Checkbox
-            v-model="form.isDemoConsented"
-            binary
-            input-id="profile-demo"
-            aria-describedby="profile-demo-hint"
-          />
-          <label for="profile-demo">
-            <span>시연 · 발표 데이터 활용 동의</span>
-            <span id="profile-demo-hint" class="hint">
-              동의하지 않으면 시연 화면에서 이름과 프로필이 가려져요.
+          <div class="field">
+            <label for="profile-headline">한 줄 소개</label>
+            <InputText
+              id="profile-headline"
+              v-model="form.headline"
+              :maxlength="MAX_HEADLINE"
+              placeholder="예: 데이터로 문제를 푸는 백엔드 개발자"
+              :invalid="Boolean(fieldErrors.headline)"
+              :aria-describedby="fieldErrors.headline ? 'profile-headline-error' : undefined"
+              @input="clearError('headline')"
+            />
+            <span v-if="fieldErrors.headline" id="profile-headline-error" class="field-error">
+              {{ fieldErrors.headline }}
             </span>
-          </label>
-        </div>
+            <span class="hint count">{{ headlineLength }} / {{ MAX_HEADLINE }}</span>
+          </div>
 
-        <div v-if="failure" class="failure">
-          <CircleAlert :size="16" aria-hidden="true" />
-          <span role="alert">{{ failure }}</span>
-        </div>
+          <div class="field">
+            <label for="profile-github">GitHub 주소</label>
+            <InputText
+              id="profile-github"
+              v-model="form.githubUrl"
+              type="url"
+              inputmode="url"
+              placeholder="https://github.com/아이디"
+              :invalid="Boolean(fieldErrors.githubUrl)"
+              :aria-describedby="fieldErrors.githubUrl ? 'profile-github-error' : undefined"
+              @input="clearError('githubUrl')"
+            />
+            <span v-if="fieldErrors.githubUrl" id="profile-github-error" class="field-error">
+              {{ fieldErrors.githubUrl }}
+            </span>
+          </div>
 
-        <div class="actions">
-          <Button
-            label="되돌리기"
-            severity="secondary"
-            variant="outlined"
-            :disabled="!isDirty || isSaving"
-            @click="reset"
-          />
-          <Button type="submit" label="저장" :loading="isSaving" :disabled="!isDirty" />
-        </div>
-      </BaseCard>
+          <fieldset
+            class="field"
+            :aria-describedby="
+              fieldErrors.desiredRoles ? 'profile-roles-error' : 'profile-role-hint'
+            "
+          >
+            <legend>희망 직군 (1~{{ MAX_DESIRED_ROLES }}개)</legend>
+            <div class="roles">
+              <button
+                v-for="role in jobRoles"
+                :key="role.slug"
+                type="button"
+                class="role"
+                :aria-pressed="rank(role.slug) > 0"
+                @click="pickRole(role.slug)"
+              >
+                <span v-if="rank(role.slug)" class="rank">{{ rank(role.slug) }}순위</span>
+                {{ role.name }}
+              </button>
+            </div>
+            <span v-if="fieldErrors.desiredRoles" id="profile-roles-error" class="field-error">
+              {{ fieldErrors.desiredRoles }}
+            </span>
+            <span id="profile-role-hint" class="hint">
+              누른 순서가 희망 순위예요. 다시 누르면 빠지고, {{ MAX_DESIRED_ROLES }}개까지 고를 수
+              있어요.
+            </span>
+          </fieldset>
 
-      <BaseCard as="section" title="보유 기술" title-tag="h2">
-        <MySkillsEditor :skills="profile.skills" :wiki-to="myWiki" @updated="applySkills" />
-      </BaseCard>
+          <div class="consent">
+            <Checkbox
+              v-model="form.isDemoConsented"
+              binary
+              input-id="profile-demo"
+              aria-describedby="profile-demo-hint"
+            />
+            <label for="profile-demo">
+              <span>시연 · 발표 데이터 활용 동의</span>
+              <span id="profile-demo-hint" class="hint">
+                동의하지 않으면 시연 화면에서 이름과 프로필이 가려져요.
+              </span>
+            </label>
+          </div>
 
-      <MyRecommendedRoles :skills="profile.skills" />
+          <div v-if="failure" class="failure">
+            <CircleAlert :size="16" aria-hidden="true" />
+            <span role="alert">{{ failure }}</span>
+          </div>
 
-      <BaseCard as="section" title="관심 기업" title-tag="h2">
-        <MyInterestCompanies :companies="profile.interestCompanies" />
-      </BaseCard>
+          <div class="actions">
+            <Button
+              label="되돌리기"
+              severity="secondary"
+              variant="outlined"
+              :disabled="!isDirty || isSaving"
+              @click="reset"
+            />
+            <Button type="submit" label="저장" :loading="isSaving" :disabled="!isDirty" />
+          </div>
+        </BaseCard>
+
+        <BaseCard as="section" title="보유 기술" title-tag="h2">
+          <MySkillsEditor :skills="profile.skills" :wiki-to="myWiki" @updated="applySkills" />
+        </BaseCard>
+      </div>
+
+      <aside class="side" aria-label="추천 직군과 관심 기업">
+        <MyRecommendedRoles :skills="profile.skills" />
+
+        <BaseCard as="section" title="관심 기업" title-tag="h2">
+          <MyInterestCompanies :companies="profile.interestCompanies" />
+        </BaseCard>
+      </aside>
     </form>
   </section>
 </template>
@@ -383,7 +390,7 @@ onBeforeUnmount(() => controller?.abort())
   display: flex;
   flex-direction: column;
   gap: 16px;
-  max-width: 760px;
+  max-width: 1200px;
   font-size: 14px;
   line-height: 20px;
 }
@@ -423,9 +430,34 @@ h1 {
 }
 
 .layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  align-items: start;
+  gap: 16px;
+}
+
+.main,
+.side {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  min-width: 0;
+}
+
+/* 보조 열은 스크롤해도 화면 위쪽에 붙어 따라온다 */
+.side {
+  position: sticky;
+  top: 16px;
+}
+
+@media (max-width: 960px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .side {
+    position: static;
+  }
 }
 
 .layout :deep(.card) {

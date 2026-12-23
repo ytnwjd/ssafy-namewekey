@@ -269,7 +269,7 @@ def test_file_is_closed_even_when_reading_fails(tmp_path, skills, monkeypatch):
         return opened[-1]
 
     monkeypatch.setattr(
-        "apps.jobs.management.commands.import_job_postings.open", tracking_open, raising=False
+        "apps.jobs.management.jobs_import_operational.open", tracking_open, raising=False
     )
 
     with pytest.raises(CommandError, match="broken.txt 1번째 줄"):

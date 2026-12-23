@@ -44,6 +44,12 @@ const router = createRouter({
       meta: { title: '위키' },
     },
     {
+      path: '/wiki/:id(\\d+)/sections/:sectionId(\\d+)/edit',
+      name: 'wiki-section-edit',
+      component: () => import('@/views/wiki/WikiSectionEditView.vue'),
+      meta: { title: '위키 편집' },
+    },
+    {
       path: '/wiki/:id(\\d+)/history',
       name: 'wiki-history',
       component: () => import('@/views/wiki/WikiHistoryView.vue'),

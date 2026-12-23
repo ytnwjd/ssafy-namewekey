@@ -13,6 +13,7 @@ from rest_framework.views import APIView
 
 from apps.accounts.models import User
 from apps.common.exceptions import BusinessError
+from apps.jobs.matching import refresh_after_commit
 from apps.profiles.images import (
     delete_profile_image,
     delete_profile_image_on_commit,
@@ -222,6 +223,7 @@ class MySkillListView(APIView):
                 user=user, skill=skill, level=serializer.validated_data["level"]
             )
             added = add_skill_subsections(user, [skill.name])
+            refresh_after_commit(user)
 
         # 화면이 "위키에도 섹션이 생겼어요"를 실제로 만들었을 때만 안내하게 같이 준다
         data = MySkillAddedSerializer(
@@ -244,6 +246,7 @@ class MySkillDetailView(APIView):
             found = my_skill_or_404(request.user, slug)
             found.level = serializer.validated_data["level"]
             found.save(update_fields=["level", "updated_at"])
+            refresh_after_commit(request.user)
 
         return Response(MyProfileSerializer(load_my_profile(request.user.pk)).data)
 
@@ -253,5 +256,6 @@ class MySkillDetailView(APIView):
         with transaction.atomic():
             lock_me(request.user)
             my_skill_or_404(request.user, slug).delete()
+            refresh_after_commit(request.user)
 
         return Response(MyProfileSerializer(load_my_profile(request.user.pk)).data)

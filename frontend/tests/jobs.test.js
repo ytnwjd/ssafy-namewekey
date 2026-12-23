@@ -8,6 +8,8 @@ import {
   CLOSED_OPTIONS,
   SCRAP_ORDERING_OPTIONS,
   careerLabel,
+  normalizeJobInfo,
+  joinJobInfo,
   jobRoleLabel,
   deadlineLabel,
   hasMatchScore,
@@ -197,4 +199,90 @@ describe('매칭 점수 유효성', () => {
       expect(hasMatchScore({ matchScore: score })).toBe(false)
     },
   )
+})
+
+describe('채용 공고 NULL 정보 표시', () => {
+  it.each([null, undefined, '', '   ', 'null', 'NULL', ' Null ', 'undefined', 'None', 'NaN', NaN])(
+    '누락 정보 %s를 빈 문자열로 처리한다',
+    (value) => {
+      expect(normalizeJobInfo(value)).toBe('')
+    },
+  )
+
+  it.each([
+    ['서울', '서울'],
+    [' 신입 ', '신입'],
+    ['정규직', '정규직'],
+    [0, '0'],
+    [false, 'false'],
+  ])('정상 정보 %s를 유지한다', (value, expected) => {
+    expect(normalizeJobInfo(value)).toBe(expected)
+  })
+
+  it('NULL 항목과 불필요한 구분자를 제거한다', () => {
+    expect(joinJobInfo(['서울', null, '신입', 'undefined', ''])).toBe('서울 · 신입')
+  })
+
+  it('모든 정보가 누락되면 빈 문자열을 반환한다', () => {
+    expect(joinJobInfo([null, 'null', undefined, ''])).toBe('')
+  })
+
+  it('첫 번째 정보가 누락되어도 구분자를 남기지 않는다', () => {
+    expect(joinJobInfo([null, '상시 채용'])).toBe('상시 채용')
+  })
+
+  it('마지막 정보가 누락되어도 구분자를 남기지 않는다', () => {
+    expect(joinJobInfo(['서울', null])).toBe('서울')
+  })
+
+  it('유효한 숫자 0을 제거하지 않는다', () => {
+    expect(joinJobInfo(['경력', 0])).toBe('경력 · 0')
+  })
+
+  it.each([null, undefined, '', 'null', 'undefined', '   '])(
+    '경력 누락 정보 %s를 표시 정책에 맞게 처리한다',
+    (value) => {
+      expect(careerLabel(value)).toBe('미기재')
+      expect(careerLabel(value, '')).toBe('')
+    },
+  )
+
+  it.each([null, undefined, '', 'null', 'undefined', 'invalid-date'])(
+    '유효하지 않은 마감일 %s를 처리한다',
+    (deadlineAt) => {
+      const job = {
+        isClosed: false,
+        isAlwaysOpen: false,
+        deadlineAt,
+      }
+
+      expect(deadlineLabel(job)).toBe('마감일 미정')
+      expect(deadlineLabel(job, '')).toBe('')
+    },
+  )
+
+  it('마감일 숨김 정책에서도 상시 채용 상태를 유지한다', () => {
+    expect(
+      deadlineLabel(
+        {
+          isClosed: false,
+          isAlwaysOpen: true,
+          deadlineAt: null,
+        },
+        '',
+      ),
+    ).toBe('상시 채용')
+  })
+
+  it('마감일 숨김 정책에서도 채용 마감 상태를 유지한다', () => {
+    expect(
+      deadlineLabel(
+        {
+          isClosed: true,
+          deadlineAt: null,
+        },
+        '',
+      ),
+    ).toBe('채용 마감')
+  })
 })

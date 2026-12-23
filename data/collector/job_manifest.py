@@ -7,7 +7,10 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from data.common.job_schema import DATASET_PURPOSES
+from data.common.job_schema import (
+    DATASET_PURPOSES,
+    DATA_ORIGINS,
+)
 
 
 # 1. Manifest 전용 예외
@@ -74,6 +77,23 @@ def verify_job_input(
             manifest_bytes.decode("utf-8-sig")
         )
 
+        if not isinstance(manifest, dict):
+            raise JobManifestError(
+                "Manifest must be a JSON object"
+            )
+
+        schema_version = manifest.get("schema_version")
+
+        if type(schema_version) is not int or schema_version != 1:
+            raise JobManifestError(
+                "Unsupported dataset manifest schema version"
+            )
+
+        if manifest.get("simulated_collection") is not False:
+            raise JobManifestError(
+                "Simulated collection is not supported"
+            )
+
         # 4-2. 데이터셋 메타데이터 확인
         if expected_dataset_purpose not in DATASET_PURPOSES:
             raise JobManifestError(
@@ -96,7 +116,7 @@ def verify_job_input(
                 "Dataset purpose mismatch"
             )
 
-        if manifest["data_origin"] != "synthetic":
+        if manifest["data_origin"] not in DATA_ORIGINS:
             raise JobManifestError(
                 "Unsupported data origin"
             )
@@ -174,7 +194,7 @@ def verify_job_input(
             csv_path=csv_path.resolve(),
             dataset_version=expected_dataset_version,
             dataset_purpose=expected_dataset_purpose,
-            data_origin="synthetic",
+            data_origin=manifest["data_origin"],
             row_count=row_count,
             sha256=actual_digest,
             manifest_sha256=manifest_digest,

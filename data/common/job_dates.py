@@ -16,7 +16,7 @@ def parse_date(value):
 
     value = value.strip()
 
-    if not value:
+    if not value or value.casefold() in {"null", "none", "nan", "n/a"}:
         return None
 
     if not re.fullmatch(r"\d{4}([-/])\d{2}\1\d{2}", value):
@@ -41,7 +41,7 @@ def parse_boolean(value):
     return normalized == "true"
 
 
-def normalize_timestamp(value):
+def normalize_timestamp(value, *, allow_unknown_timezone=False):
     """시간대가 명시된 수집 시각을 UTC 문자열로 반환한다."""
     if not isinstance(value, str):
         raise JobDateError("TIMESTAMP_MUST_BE_STRING")
@@ -57,6 +57,8 @@ def normalize_timestamp(value):
         raise JobDateError("INVALID_COLLECTION_TIMESTAMP") from error
 
     if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+        if allow_unknown_timezone:
+            return None
         raise JobDateError("COLLECTION_TIMEZONE_REQUIRED")
 
     return (
@@ -66,7 +68,12 @@ def normalize_timestamp(value):
     )
 
 
-def normalize_job_dates(payload, *, reference_date):
+def normalize_job_dates(
+    payload,
+    *,
+    reference_date,
+    allow_unknown_collection_timezone=False,
+):
     """Rawから日付を計算する。評価用正解データには依存しない。"""
     if type(reference_date) is not date:
         raise JobDateError("REFERENCE_DATE_REQUIRED")
@@ -74,7 +81,10 @@ def normalize_job_dates(payload, *, reference_date):
     posted = parse_date(payload["posting_start_date"])
     deadline = parse_date(payload["posting_end_date"])
     always_open = parse_boolean(payload["is_always_open"])
-    collected = normalize_timestamp(payload["collected_at"])
+    collected = normalize_timestamp(
+        payload["collected_at"],
+        allow_unknown_timezone=allow_unknown_collection_timezone,
+    )
 
     if always_open and deadline is not None:
         raise JobDateError("ALWAYS_OPEN_WITH_DEADLINE")
@@ -114,6 +124,11 @@ def normalize_job_dates(payload, *, reference_date):
         "posted_at": posted.isoformat() if posted else None,
         "deadline_at": deadline.isoformat() if deadline else None,
         "collected_at": collected,
+        "collection_timezone_status": (
+            "unknown"
+            if collected is None
+            else "explicit"
+        ),
         "is_always_open": always_open,
         "date_status": status,
         "is_active": active,

@@ -109,6 +109,8 @@ def test_recent_wiki_edits(rooms):
     assert edits[0]["heading"] == "TMI"
     assert edits[0]["summary"] == "TMI 추가"
     assert edits[0]["editor"]["name"] == "친구"
+    # 기본 섹션을 친구가 고친 것: 추가가 아니라 수정, 주인이 아님
+    assert (edits[0]["is_new"], edits[0]["by_owner"]) == (False, False)
     assert data["briefing"]["wiki_edit_count"] == 1
 
 
@@ -127,6 +129,18 @@ def test_hidden_wiki_is_seen_only_by_owner(rooms):
     assert mine_view["briefing"]["classmate_count"] == 1
     assert {card["owner"]["name"] for card in friend_view["classmates"]} == {"나", "친구"}
     assert len(friend_view["recent_wiki_edits"]) == 1
+
+
+def test_classmates_mine_first_then_name_order(rooms):
+    mine, _ = rooms
+    me = member("하늘", mine)
+    friend = member("나리", mine)
+    member("가람", mine)
+    # 편집해도 순서는 그대로, 나는 이름이 늦어도 맨 앞이다
+    edit(friend, friend, "방금 고침")
+
+    assert [card["owner"]["name"] for card in get(me)["classmates"]] == ["하늘", "가람", "나리"]
+    assert [card["owner"]["name"] for card in get(friend)["classmates"]] == ["나리", "가람", "하늘"]
 
 
 def test_classmates_skip_inactive_and_other_class(rooms):
@@ -230,6 +244,29 @@ def test_visible_child_section_edit_is_shown(rooms):
 
     assert [item["id"] for item in data["recent_wiki_edits"]] == [child_edit.pk]
     assert data["briefing"]["wiki_edit_count"] == 1
+    # 주인이 자기 하위 섹션을 고친 것 (2번째 버전): 수정, 주인
+    assert data["recent_wiki_edits"][0]["is_new"] is False
+    assert data["recent_wiki_edits"][0]["by_owner"] is True
+
+
+def test_first_version_of_section_is_new(rooms):
+    mine, _ = rooms
+    me = member("나", mine)
+    friend = member("친구", mine)
+    section = add_child(me, "Java")
+    WikiRevision.objects.create(
+        section=section,
+        document=section.document,
+        version=1,
+        heading=section.heading,
+        body="",
+        editor=friend,
+        summary="하위 섹션 추가",
+    )
+
+    item = get(me)["recent_wiki_edits"][0]
+
+    assert (item["heading"], item["is_new"], item["by_owner"]) == ("Java", True, False)
 
 
 def test_classmates_are_not_cut_before_role_filter(rooms):

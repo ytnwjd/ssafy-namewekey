@@ -7,7 +7,7 @@ import { fetchJobRecommendations } from '@/api/jobs'
 import BaseCard from '@/components/common/BaseCard.vue'
 import WidgetState from '@/components/main/WidgetState.vue'
 import { useWidgetData } from '@/composables/useWidgetData'
-import { deadlineLabel, hasMatchScore } from '@/utils/jobs'
+import { deadlineLabel, hasMatchScore, joinJobInfo } from '@/utils/jobs'
 
 const JOB_LIMIT = 3
 
@@ -15,6 +15,10 @@ const { data, isLoading, error, reload } = useWidgetData((signal) =>
   fetchJobRecommendations({ ordering: 'match', page_size: JOB_LIMIT }, { signal }),
 )
 const jobs = computed(() => (data.value?.results ?? []).slice(0, JOB_LIMIT))
+
+function jobMetadata(job) {
+  return joinJobInfo([job.location, deadlineLabel(job, '')])
+}
 </script>
 
 <template>
@@ -46,7 +50,7 @@ const jobs = computed(() => (data.value?.results ?? []).slice(0, JOB_LIMIT))
               <span v-if="hasMatchScore(job)" class="score">매칭 {{ job.matchScore }}점</span>
             </span>
             <span class="title">{{ job.title }}</span>
-            <span class="meta">{{ job.location || '지역 미정' }} · {{ deadlineLabel(job) }}</span>
+            <span v-if="jobMetadata(job)" class="meta">{{ jobMetadata(job) }}</span>
           </RouterLink>
         </li>
       </ul>

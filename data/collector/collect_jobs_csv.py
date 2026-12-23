@@ -31,11 +31,21 @@ from data.common.job_envelope import (
 )
 
 
+from data.common.job_schema import SUPPORTED_SOURCES
+
+
 # 1. Collector 상수
 COLLECTION_SCHEMA_VERSION = 1
 DATASET_MANIFEST_SCHEMA_VERSION = 1
 
 REFERENCE_TIMEZONE = "Asia/Seoul"
+
+JOB_SOURCE = "wanted"
+
+if SUPPORTED_SOURCES != frozenset({JOB_SOURCE}):
+    raise RuntimeError(
+        "Collector source policy mismatch"
+    )
 
 RAW_FILENAME = "jobs.jsonl"
 MANIFEST_FILENAME = "collection_manifest.json"
@@ -88,6 +98,11 @@ def read_manifest_metadata(
     if type(simulated) is not bool:
         raise JobCollectionError(
             "Manifest simulation flag must be boolean"
+        )
+
+    if simulated:
+        raise JobCollectionError(
+            "Simulated collection is not supported"
         )
 
     if manifest.get("service_import_approved") is not False:
@@ -179,7 +194,7 @@ def get_batch_directory(
         output_root
         / "raw"
         / "jobs"
-        / f"source={metadata.data_origin}"
+        / f"source={JOB_SOURCE}"
         / f"collected_date={collected_date}"
         / f"batch_id={metadata.batch_id}"
     )

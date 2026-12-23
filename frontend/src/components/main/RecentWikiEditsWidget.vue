@@ -1,10 +1,11 @@
-<!-- 최근 위키 소식. 누가 누구 위키의 어느 섹션을 고쳤는지, 누르면 그 섹션으로 간다. -->
+<!-- 최근 위키 소식. "누가 누구 위키의 어느 섹션을 추가 · 수정했어요" 한 줄과 시각, 누르면 그 섹션으로 간다. -->
 <script setup>
 import { RouterLink } from 'vue-router'
 
 import BaseCard from '@/components/common/BaseCard.vue'
 import WidgetState from '@/components/main/WidgetState.vue'
 import { formatRelative } from '@/utils/date'
+import { wikiEditMessage } from '@/utils/main'
 import { sectionAnchor } from '@/utils/wiki'
 
 defineProps({
@@ -40,13 +41,10 @@ function sectionLocation(edit) {
       <ul class="list">
         <li v-for="edit in edits" :key="edit.id">
           <RouterLink :to="sectionLocation(edit)">
-            <span class="title">
-              <b>{{ edit.document.title }}</b> 위키 · {{ edit.heading }}
-            </span>
-            <span v-if="edit.summary" class="summary">{{ edit.summary }}</span>
-            <span class="meta">
-              {{ edit.editor?.name ?? '탈퇴한 사용자' }} · {{ formatRelative(edit.createdAt) }}
-            </span>
+            <span class="message">{{ wikiEditMessage(edit) }}</span>
+            <time :datetime="edit.createdAt" class="meta">{{
+              formatRelative(edit.createdAt)
+            }}</time>
           </RouterLink>
         </li>
       </ul>
@@ -77,24 +75,13 @@ function sectionLocation(edit) {
   text-decoration: none;
 }
 
-.title {
-  overflow: hidden;
+.message {
   font-size: 14px;
   line-height: 20px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
-.summary {
-  overflow: hidden;
-  color: var(--color-text);
-  font-size: 12px;
-  line-height: 18px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.list a:hover .title {
+.list a:hover .message {
   text-decoration: underline;
 }
 

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "dataset_version": "wanted_v001",
+  "dataset_purpose": "demo",
+  "data_origin": "real",
+  "simulated_collection": false,
+  "service_import_approved": false,
+  "files": [
+    {
+      "filename": "wanted_jobs_merged_160.csv",
+      "row_count": 160,
+      "size_bytes": 1044119,
+      "sha256": "d02996d9ba631ca92fb65f867cba42aa5337147b3102b40434d0e1fd49627a6e"
+    }
+  ]
+}

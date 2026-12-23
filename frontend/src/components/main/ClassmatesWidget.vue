@@ -1,10 +1,14 @@
-<!-- 우리 반 친구들. 직군으로 거르고, 누르면 그 친구 위키로 간다. -->
+<!--
+  우리 반 친구들. 직군으로 거르고, 누르면 그 친구 위키로 간다.
+  순서는 서버가 정한다: 내 위키가 맨 앞, 나머지는 가나다순. 내 원형은 연한 색으로 구분한다.
+-->
 <script setup>
 import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 
 import BaseCard from '@/components/common/BaseCard.vue'
 import WidgetState from '@/components/main/WidgetState.vue'
+import { useAuthStore } from '@/stores/auth'
 import { ROLE_FILTERS, filterClassmates, primaryRoleName } from '@/utils/main'
 import { initialOf } from '@/utils/wiki'
 
@@ -16,6 +20,7 @@ const props = defineProps({
 
 defineEmits(['retry'])
 
+const auth = useAuthStore()
 const role = ref('')
 const shown = computed(() => filterClassmates(props.classmates, role.value))
 </script>
@@ -61,7 +66,14 @@ const shown = computed(() => filterClassmates(props.classmates, role.value))
               alt=""
               class="avatar"
             />
-            <span v-else class="avatar" aria-hidden="true">{{ initialOf(card.owner.name) }}</span>
+            <span
+              v-else
+              class="avatar"
+              :class="{ 'is-mine': card.owner.id === auth.user?.id }"
+              aria-hidden="true"
+            >
+              {{ initialOf(card.owner.name) }}
+            </span>
             <span class="name">{{ card.owner.name }}</span>
             <span class="role">{{ primaryRoleName(card.owner) || '직군 미정' }}</span>
           </RouterLink>
@@ -136,6 +148,11 @@ const shown = computed(() => filterClassmates(props.classmates, role.value))
   font-size: 18px;
   font-weight: 700;
   object-fit: cover;
+}
+
+.avatar.is-mine {
+  background: var(--color-surface-green);
+  color: var(--color-primary);
 }
 
 .name {

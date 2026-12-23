@@ -15,7 +15,12 @@ from apps.jobs.models import (
     JobPostingSkill,
     JobScrap,
 )
-from apps.profiles.models import Skill
+from apps.profiles.models import (
+    JobRole,
+    Skill,
+    UserDesiredRole,
+    UserSkill,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -313,35 +318,194 @@ def test_future_posting_excluded(api, postings):
 # 추천 공고
 
 
-def test_recommended_order_and_eligibility(api, postings):
+@pytest.fixture
+def recommendation_profiles(users, postings):
+    """추천 테스트에서 사용할 사용자 기술 및 희망 직군."""
+
+    for key, roles, slugs in (
+        ("a", ("backend", "data"), ("python", "kafka")),
+        ("b", ("data",), ("java",)),
+    ):
+        for slug in roles:
+            role, _ = JobRole.objects.get_or_create(
+                slug=slug,
+                defaults={"name": slug},
+            )
+
+            UserDesiredRole.objects.create(
+                user=users[key],
+                job_role=role,
+            )
+
+        for slug in slugs:
+            UserSkill.objects.create(
+                user=users[key],
+                skill=Skill.objects.get(slug=slug),
+                level=UserSkill.Level.BEGINNER,
+            )
+
+    return users
+
+
+def test_recommended_order_and_eligibility(api, postings, recommendation_profiles):
     rows = get_rows(api, RECOMMENDED)
 
-    assert_order(rows, postings, "AEBCF")
-    assert [row["match_score"] for row in rows] == [90, 80, 70, 40, 0]
+    assert_order(rows, postings, "AEB")
+    assert [row["match_score"] for row in rows] == [90, 80, 70]
     assert all(row["is_closed"] is False for row in rows)
 
 
-def test_recommended_alias(api, postings):
+def test_recommended_alias(api, postings, recommendation_profiles):
     assert get_page(api, RECOMMENDED) == get_page(api, LEGACY_RECOMMENDED)
 
 
-def test_recommended_filters(api, postings):
+def test_recommended_filters(api, postings, recommendation_profiles):
     rows = get_rows(api, RECOMMENDED, skills="python,kafka")
     assert_order(rows, postings, "AE")
 
 
-def test_recommended_closed_filter(api, postings):
+def test_recommended_closed_filter(api, postings, recommendation_profiles):
     page = get_page(api, RECOMMENDED, is_closed="true")
 
     assert page["count"] == 0
     assert page["results"] == []
 
 
-def test_recommended_user_isolation(users, postings):
+def test_recommended_user_isolation(users, postings, recommendation_profiles):
     rows = get_rows(client_for(users["b"]), RECOMMENDED)
 
     assert_order(rows, postings, "H")
     assert rows[0]["match_score"] == 99
+
+
+@pytest.mark.parametrize(
+    ("score", "eligible"),
+    [(0, False), (59, False), (60, True), (100, True)],
+)
+def test_recommended_minimum_score(api, users, postings, recommendation_profiles, score, eligible):
+    posting = postings["A"]
+
+    JobMatchScore.objects.filter(user=users["a"], job_posting=posting).update(score=score)
+
+    ids = {row["id"] for row in get_rows(api, RECOMMENDED)}
+
+    assert (posting.pk in ids) is eligible
+
+
+def test_recommended_excludes_role_mismatch(api, postings, recommendation_profiles):
+    posting = postings["A"]
+    posting.job_roles = ["mobile"]
+    posting.save(update_fields=["job_roles"])
+
+    ids = {row["id"] for row in get_rows(api, RECOMMENDED)}
+
+    assert posting.pk not in ids
+
+
+def test_recommended_excludes_no_owned_skill_overlap(api, postings, recommendation_profiles):
+    posting = postings["A"]
+
+    posting.posting_skills.all().delete()
+
+    JobPostingSkill.objects.create(
+        job_posting=posting,
+        skill=Skill.objects.get(slug="java"),
+        is_required=True,
+    )
+
+    ids = {row["id"] for row in get_rows(api, RECOMMENDED)}
+
+    assert posting.pk not in ids
+
+
+def test_recommended_excludes_zero_level_skills(api, users, postings, recommendation_profiles):
+    UserSkill.objects.filter(user=users["a"]).update(level=0)
+
+    assert get_page(api, RECOMMENDED)["count"] == 0
+
+
+def test_recommended_excludes_insufficient_required_coverage(
+    api, postings, recommendation_profiles
+):
+    posting = postings["A"]
+
+    for slug in ("java", "spring", "spark"):
+        JobPostingSkill.objects.create(
+            job_posting=posting,
+            skill=Skill.objects.get(slug=slug),
+            is_required=True,
+        )
+
+    # 보유 2개 / 필수 5개 = 40%.
+    ids = {row["id"] for row in get_rows(api, RECOMMENDED)}
+
+    assert posting.pk not in ids
+
+
+def test_recommended_accepts_exact_half_required_coverage(api, postings, recommendation_profiles):
+    posting = postings["A"]
+
+    for slug in ("java", "spring"):
+        JobPostingSkill.objects.create(
+            job_posting=posting,
+            skill=Skill.objects.get(slug=slug),
+            is_required=True,
+        )
+
+    # 보유 2개 / 필수 4개 = 50%.
+    ids = {row["id"] for row in get_rows(api, RECOMMENDED)}
+
+    assert posting.pk in ids
+
+
+def test_recommended_accepts_preferred_only_match(api, postings, recommendation_profiles):
+    posting = postings["A"]
+
+    posting.posting_skills.all().update(is_required=False)
+
+    ids = {row["id"] for row in get_rows(api, RECOMMENDED)}
+
+    assert posting.pk in ids
+
+
+def test_recommended_excludes_missing_skill_information(api, postings, recommendation_profiles):
+    posting = postings["A"]
+    posting.posting_skills.all().delete()
+
+    ids = {row["id"] for row in get_rows(api, RECOMMENDED)}
+
+    assert posting.pk not in ids
+
+
+def test_recommended_excludes_empty_desired_roles(api, users, postings, recommendation_profiles):
+    UserDesiredRole.objects.filter(user=users["a"]).delete()
+
+    assert get_page(api, RECOMMENDED)["count"] == 0
+
+
+def test_recommended_excludes_empty_user_skills(api, users, postings, recommendation_profiles):
+    UserSkill.objects.filter(user=users["a"]).delete()
+
+    assert get_page(api, RECOMMENDED)["count"] == 0
+
+
+def test_recommended_filtering_precedes_pagination(api, postings, recommendation_profiles):
+    page = get_page(api, RECOMMENDED, page_size=1)
+
+    assert page["count"] == 3
+    assert len(page["results"]) == 1
+    assert page["results"][0]["id"] == postings["A"].pk
+
+
+def test_recommendation_policy_does_not_hide_general_postings(
+    api, postings, recommendation_profiles
+):
+    recommended_ids = {row["id"] for row in get_rows(api, RECOMMENDED)}
+
+    general_ids = {row["id"] for row in get_rows(api, JOBS)}
+
+    assert postings["F"].pk not in recommended_ids
+    assert postings["F"].pk in general_ids
 
 
 # 스크랩 목록

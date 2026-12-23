@@ -401,7 +401,9 @@ def reorder_subsections(user, document, section_ids):
         "하위 섹션 목록이 바뀌었어요. 새로고침한 뒤 다시 시도해 주세요.",
         400,
     )
-    sections = list(document.sections.select_related("parent").filter(pk__in=section_ids))
+    sections = list(
+        document.sections.select_related("parent", "last_edited_by").filter(pk__in=section_ids)
+    )
     parent_ids = {section.parent_id for section in sections}
     if len(sections) != len(section_ids) or len(parent_ids) != 1 or None in parent_ids:
         raise invalid
