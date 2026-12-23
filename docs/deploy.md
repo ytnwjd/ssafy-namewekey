@@ -753,15 +753,19 @@ Kafka · Flink · 수집기를 서비스와 **다른 Compose 프로젝트(`wekey
 ```bash
 cd ~/wekey
 bsky() { docker compose -p wekey-bluesky -f docker-compose.bluesky.yml -f docker-compose.bluesky.standalone.yml --profile bluesky "$@"; }
+BSKY_SERVICES="bluesky-zookeeper bluesky-kafka bluesky-kafka-init bluesky-checkpoint-init bluesky-jobmanager bluesky-taskmanager bluesky-job-submit bluesky-collector"
 bsky build bluesky-jobmanager bluesky-collector
-bsky up -d
+bsky up -d $BSKY_SERVICES
+bsky ps -a --format '{{.Service}}'   # bluesky-로 시작하는 서비스만 나와야 한다
 ```
 
-`bsky`는 그 터미널에서만 유지된다. 새로 접속하면 앞의 두 줄을 다시 실행한다.
+`up -d`에는 서비스 이름을 꼭 적는다. 이름 없이 띄우면 설정이 섞였을 때(`COMPOSE_FILE` 등) 웹 · PostgreSQL · Redis까지
+`wekey-bluesky` 프로젝트로 한 벌 더 떠서 포트와 공유 네트워크의 컨테이너 이름이 충돌한다.
+`bsky`와 `BSKY_SERVICES`는 그 터미널에서만 유지된다. 새로 접속하면 앞의 세 줄을 다시 실행한다.
 
 ```bash
 bsky exec -T bluesky-jobmanager curl -fsS http://localhost:8081/jobs/overview   # state가 RUNNING
-bsky stop                                                                       # 끄기 (데이터는 남는다)
+bsky stop $BSKY_SERVICES                                                        # 끄기 (데이터는 남는다)
 ```
 
 서비스를 재배포해도 이 컨테이너는 그대로 돈다. `data/`의 Bluesky 코드가 바뀌었을 때만 `bsky build`부터 다시 한다.
