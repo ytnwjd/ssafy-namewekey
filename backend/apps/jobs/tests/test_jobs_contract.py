@@ -797,3 +797,24 @@ def test_match_refresh_rechecks_profile_before_write(users, postings, monkeypatc
     with pytest.raises(CommandError, match="프로필이 변경"):
         call_command("refresh_job_matches", user_id=users["a"].pk, save=True)
     assert not JobMatchScore.objects.filter(user=users["a"], job_posting=postings["H"]).exists()
+
+
+def test_recommendation_required_group_counts_as_one(api, users, postings, recommendation_profiles):
+    posting = postings["A"]
+    posting.posting_skills.all().update(alternative_group=1)
+    for slug in ("java", "spring", "spark"):
+        JobPostingSkill.objects.create(
+            job_posting=posting,
+            skill=Skill.objects.get(slug=slug),
+            is_required=True,
+            alternative_group=2,
+        )
+    UserSkill.objects.filter(user=users["a"], skill__slug="kafka").delete()
+    rows = {row["id"]: row for row in get_rows(api, RECOMMENDED)}
+    assert posting.id in rows
+    groups = rows[posting.id]["alternative_skill_groups"]
+    assert groups[0]["skills"] == ["kafka", "python"]
+    assert groups[1]["skills"] == ["java", "spark", "spring"]
+    extra = Skill.objects.create(slug="test-group-extra", name="extra", category="backend")
+    JobPostingSkill.objects.create(job_posting=posting, skill=extra, is_required=True)
+    assert posting.id not in {row["id"] for row in get_rows(api, RECOMMENDED)}

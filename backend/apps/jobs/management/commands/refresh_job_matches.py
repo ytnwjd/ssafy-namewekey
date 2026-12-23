@@ -31,7 +31,9 @@ class Command(BaseCommand):
         batch = []
         count = best = 0
         for job in jobs.iterator(chunk_size=500):
-            skills = [(s.skill.slug, s.is_required) for s in job.posting_skills.all()]
+            skills = [
+                (s.skill.slug, s.is_required, s.alternative_group) for s in job.posting_skills.all()
+            ]
             result = score_posting(skills, job.job_roles, levels, desired)
             count += 1
             best = max(best, result["score"])

@@ -38,6 +38,7 @@ from apps.jobs.models import (
     JobPostingSkill,
     JobScrap,
 )
+from apps.jobs.skill_requirements import skill_memberships
 from apps.profiles.models import Skill
 
 KST = ZoneInfo("Asia/Seoul")
@@ -241,10 +242,11 @@ def posting_fields(record):
 
 
 def skill_flags(record):
-    """slug → 필수 여부. 필수와 우대에 모두 있으면 필수로 본다."""
-    required = set(record.get("required_skill_candidates") or [])
-    preferred = set(record.get("preferred_skill_candidates") or []) - required
-    return {**dict.fromkeys(preferred, False), **dict.fromkeys(required, True)}
+    """slug → (required, alternative_group)."""
+    try:
+        return skill_memberships(record)
+    except ValueError as exc:
+        raise CommandError(f"{record.get('source_id')}: {exc}") from exc
 
 
 def ensure_isolated_database():
@@ -290,6 +292,7 @@ class Command(BaseCommand):
         )
         parser.add_argument("--save", action="store_true")
         parser.add_argument("--isolated", action="store_true")
+        parser.add_argument("--refresh-wanted-skills", action="store_true")
         parser.add_argument("--expect-jobs", type=int)
         parser.add_argument("--expect-relations", type=int)
 
@@ -303,6 +306,7 @@ class Command(BaseCommand):
         expect_relations,
         source=SOURCE,
         replace_synthetic=False,
+        refresh_wanted_skills=False,
         **options,
     ):
         if not isolated:
@@ -311,6 +315,9 @@ class Command(BaseCommand):
         ensure_isolated_database()
         if source != SOURCE:
             raise CommandError("Wanted 출처만 허용돼요.")
+        if refresh_wanted_skills and source != "wanted":
+            raise CommandError("--refresh-wanted-skills requires wanted source")
+        self.refresh_wanted_skills = refresh_wanted_skills
         numbered = read_records(path)
         for number, record in numbered:
             check_record(path, number, record)
@@ -336,10 +343,11 @@ class Command(BaseCommand):
         try:
             with transaction.atomic():
                 removed = self.remove_synthetic() if replace_synthetic else None
-                counts = self.load(targets, expected, skills)
+                preserved = {}
+                counts = self.load(targets, expected, skills, preserved)
                 counts["skipped"] = len(records) - len(targets)
                 counts["relations_total"] = self.verify(
-                    expected, skills, expect_jobs, expect_relations
+                    expected, skills, expect_jobs, expect_relations, preserved
                 )
                 if removed is not None:
                     self.stdout.write(
@@ -363,9 +371,12 @@ class Command(BaseCommand):
         postings.delete()
         return removed
 
-    def load(self, targets, expected, skills):
+    def load(self, targets, expected, skills, preserved):
         """공고와 기술 관계를 넣는다. 이미 있는 공고는 빈 직군만 채운다."""
-        counts = {"inserted": 0, "existing": 0, "roles_filled": 0, "relations": 0}
+        counts = {
+            "inserted": 0, "existing": 0, "roles_filled": 0, "relations": 0,
+            "skills_refresh_skipped_review": 0,
+        }
         for record in targets:
             fields = posting_fields(record)
             posting, created = JobPosting.objects.get_or_create(
@@ -373,15 +384,47 @@ class Command(BaseCommand):
             )
             if not created:
                 counts["existing"] += 1
+                if self.refresh_wanted_skills and record.get("skill_review_required") is True:
+                    preserved[record["source_id"]] = set(
+                        posting.posting_skills.values_list(
+                            "skill_id", "is_required", "alternative_group"
+                        )
+                    )
+                    counts["skills_refresh_skipped_review"] += 1
+                    continue
                 if fields["job_roles"] and not posting.job_roles:
                     posting.job_roles = fields["job_roles"]
                     posting.save(update_fields=["job_roles", "updated_at"])
                     counts["roles_filled"] += 1
-                continue
-            counts["inserted"] += 1
+                if not self.refresh_wanted_skills:
+                    continue
+                old = {
+                    slug: (required, group)
+                    for slug, required, group in posting.posting_skills.values_list(
+                        "skill__slug", "is_required", "alternative_group"
+                    )
+                }
+                target = expected[record["source_id"]]
+                if old == target:
+                    continue
+                if (
+                    record.get("skill_review_required") is not False
+                    or "alternative_skill_groups" not in record
+                ):
+                    raise CommandError("Skill refresh requires an explicitly non-review record")
+                # Preserve the posting and scraps; invalidate only its cached matches.
+                posting.posting_skills.all().delete()
+                JobMatchScore.objects.filter(job_posting=posting).delete()
+            else:
+                counts["inserted"] += 1
             relations = [
-                JobPostingSkill(job_posting=posting, skill_id=skills[slug], is_required=required)
-                for slug, required in sorted(expected[record["source_id"]].items())
+                JobPostingSkill(
+                    job_posting=posting,
+                    skill_id=skills[slug],
+                    is_required=required,
+                    alternative_group=group,
+                )
+                for slug, (required, group) in sorted(expected[record["source_id"]].items())
             ]
             created_relations = JobPostingSkill.objects.bulk_create(
                 relations, ignore_conflicts=True
@@ -389,25 +432,32 @@ class Command(BaseCommand):
             counts["relations"] += len(created_relations)
         return counts
 
-    def verify(self, expected, skills, expect_jobs, expect_relations):
+    def verify(self, expected, skills, expect_jobs, expect_relations, preserved):
         """DB에 남은 Wanted 공고 · 기술 관계가 입력과 같은지 확인한다."""
-        actual_jobs = set(
-            JobPosting.objects.filter(source=SOURCE).values_list("source_id", flat=True)
-        )
+        postings = JobPosting.objects.filter(source=SOURCE)
+        if self.refresh_wanted_skills:
+            postings = postings.filter(source_id__in=expected)
+        actual_jobs = set(postings.values_list("source_id", flat=True))
         if actual_jobs != expected.keys():
             raise CommandError(
                 f"Wanted 공고가 입력과 달라요 (DB {len(actual_jobs)}건, 입력 {len(expected)}건)."
             )
         actual_pairs = set(
-            JobPostingSkill.objects.filter(job_posting__source=SOURCE).values_list(
-                "job_posting__source_id", "skill_id", "is_required"
+            JobPostingSkill.objects.filter(job_posting__in=postings).values_list(
+                "job_posting__source_id", "skill_id", "is_required", "alternative_group"
             )
         )
         expected_pairs = {
-            (source_id, skills[slug], required)
+            (source_id, skills[slug], required, group)
             for source_id, flags in expected.items()
-            for slug, required in flags.items()
+            if source_id not in preserved
+            for slug, (required, group) in flags.items()
         }
+        expected_pairs.update(
+            (source_id, skill_id, required, group)
+            for source_id, pairs in preserved.items()
+            for skill_id, required, group in pairs
+        )
         if actual_pairs != expected_pairs:
             raise CommandError(
                 f"기술 관계가 입력과 달라요 "
@@ -427,5 +477,6 @@ class Command(BaseCommand):
             f"input={total} inserted={counts['inserted']} existing={counts['existing']} "
             f"skipped={counts['skipped']} roles_filled={counts['roles_filled']} "
             f"relations_inserted={counts['relations']} relations_total={counts['relations_total']} "
+            f"skills_refresh_skipped_review={counts['skills_refresh_skipped_review']} "
             f"saved={save}"
         )

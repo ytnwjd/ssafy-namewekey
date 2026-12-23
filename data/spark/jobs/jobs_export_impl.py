@@ -7,6 +7,8 @@ import sys
 from datetime import date, datetime, time
 from zoneinfo import ZoneInfo
 
+from data.common.job_skill_requirements import skill_memberships
+
 KST = ZoneInfo("Asia/Seoul")
 
 
@@ -66,9 +68,10 @@ INSERT_SKILL = """
 INSERT INTO job_posting_skill (
     job_posting_id,
     skill_id,
-    is_required
+    is_required,
+    alternative_group
 )
-VALUES (%s, %s, %s)
+VALUES (%s, %s, %s, %s)
 ON CONFLICT (job_posting_id, skill_id) DO NOTHING
 """
 
@@ -274,9 +277,8 @@ def load_jobs():
 
             params = build_params(record)
 
-            required = set(record["required_skill_candidates"])
-            preferred = set(record["preferred_skill_candidates"]) - required
-            expected_jobs[params["source_id"]] = required | preferred
+            memberships = skill_memberships(record)
+            expected_jobs[params["source_id"]] = memberships
             cur.execute(INSERT_JOB, params)
 
             result = cur.fetchone()
@@ -296,11 +298,7 @@ def load_jobs():
             job_id = result[0]
             inserted += 1
 
-            required = set(record["required_skill_candidates"])
-
-            preferred = set(record["preferred_skill_candidates"]) - required
-
-            for slug in sorted(required | preferred):
+            for slug, (required, group) in sorted(memberships.items()):
                 if slug not in skills:
                     raise ValueError(f"Unknown skill: {slug}")
 
@@ -309,7 +307,8 @@ def load_jobs():
                     (
                         job_id,
                         skills[slug],
-                        slug in required,
+                        required,
+                        group,
                     ),
                 )
 
@@ -322,14 +321,17 @@ def load_jobs():
         ):
             raise RuntimeError("Demo job identity mismatch")
         cur.execute("""
-            SELECT j.source_id, s.slug FROM job_posting_skill js
+            SELECT j.source_id, s.slug, js.is_required, js.alternative_group
+            FROM job_posting_skill js
             JOIN job_posting j ON j.id = js.job_posting_id
             JOIN skill s ON s.id = js.skill_id
             WHERE j.source = 'wanted'
         """)
         actual_pairs = cur.fetchall()
         expected_pairs = {
-            (key, slug) for key, slugs in expected_jobs.items() for slug in slugs
+            (key, slug, required, group)
+            for key, memberships in expected_jobs.items()
+            for slug, (required, group) in memberships.items()
         }
         if (
             len(actual_pairs) != len(expected_pairs)

@@ -81,7 +81,9 @@ def refresh_user_matches(user):
     batch = []
     saved = 0
     for job in jobs.iterator(chunk_size=BATCH_SIZE):
-        skills = [(s.skill.slug, s.is_required) for s in job.posting_skills.all()]
+        skills = [
+            (s.skill.slug, s.is_required, s.alternative_group) for s in job.posting_skills.all()
+        ]
         result = score_posting(skills, job.job_roles, levels, desired)
         batch.append(JobMatchScore(user=locked_user, job_posting=job, computed_at=now, **result))
         if len(batch) == BATCH_SIZE:

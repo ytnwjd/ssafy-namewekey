@@ -113,6 +113,7 @@ class JobPostingSkill(models.Model):
         db_index=False,
     )
     is_required = models.BooleanField("필수 스킬", default=True)
+    alternative_group = models.PositiveIntegerField("선택 기술 그룹", null=True, blank=True)
 
     class Meta:
         db_table = "job_posting_skill"

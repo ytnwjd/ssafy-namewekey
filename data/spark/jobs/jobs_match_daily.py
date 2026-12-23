@@ -111,7 +111,8 @@ def load_inputs(spark, computed_at):
             SELECT
                 jps.job_posting_id,
                 s.slug,
-                jps.is_required
+                jps.is_required,
+                jps.alternative_group
             FROM job_posting_skill jps
             JOIN skill s
                 ON s.id = jps.skill_id
@@ -123,7 +124,8 @@ def load_inputs(spark, computed_at):
             """
             job_posting_id long,
             skill_slug string,
-            is_required boolean
+            is_required boolean,
+            alternative_group int
             """,
         )
 
@@ -205,54 +207,34 @@ def calculate_skill_scores(
         {"level": 0}
     )
 
-    # 3. 요구 스킬 가중치
+    if "alternative_group" not in matched.columns:
+        matched = matched.withColumn("alternative_group", F.lit(None).cast("int"))
     matched = matched.withColumn(
-        "skill_weight",
+        "requirement_key",
         F.when(
-            F.col("skill_slug").isNull(),
-            F.lit(0),
-        ).when(
-            F.col("is_required"),
-            F.lit(2),
-        ).otherwise(
-            F.lit(1),
-        ),
+            F.col("alternative_group").isNotNull(),
+            F.concat(F.lit("g:"), F.col("alternative_group").cast("string")),
+        ).otherwise(F.concat(F.lit("s:"), F.col("skill_slug"))),
+    ).withColumn(
+        "skill_weight",
+        F.when(F.col("skill_slug").isNull(), F.lit(0))
+        .when(F.col("is_required"), F.lit(2))
+        .otherwise(F.lit(1)),
     )
-
-    # 4. 숙련도 가중치 적용
-    matched = matched.withColumn(
-        "weighted_level",
-        F.col("skill_weight")
-        * F.col("level")
-        / F.lit(2.0),
+    groups = matched.groupBy("user_id", "job_posting_id", "requirement_key").agg(
+        F.max("skill_weight").alias("weight"),
+        F.max("level").alias("best_level"),
+        F.min("skill_slug").alias("representative"),
+        F.collect_set(F.when(F.col("level") > 0, F.col("skill_slug"))).alias("owned"),
     )
-
-    # 5. 사용자와 공고별 집계
-    scores = matched.groupBy(
-        "user_id",
-        "job_posting_id",
-    ).agg(
-        F.sum("skill_weight").alias(
-            "total_weight"
-        ),
-        F.sum("weighted_level").alias(
-            "matched_weight"
+    scores = groups.groupBy("user_id", "job_posting_id").agg(
+        F.sum("weight").alias("total_weight"),
+        F.sum(F.col("weight") * F.col("best_level") / F.lit(2.0)).alias("matched_weight"),
+        F.array_sort(F.array_distinct(F.flatten(F.collect_list("owned")))).alias(
+            "matched_skill_slugs"
         ),
         F.array_sort(
-            F.collect_set(
-                F.when(
-                    F.col("level") > 0,
-                    F.col("skill_slug"),
-                )
-            )
-        ).alias("matched_skill_slugs"),
-        F.array_sort(
-            F.collect_set(
-                F.when(
-                    F.col("level") == 0,
-                    F.col("skill_slug"),
-                )
-            )
+            F.collect_set(F.when(F.col("best_level") == 0, F.col("representative")))
         ).alias("missing_skill_slugs"),
     )
 
