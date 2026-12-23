@@ -8,6 +8,8 @@ import {
   mergeMessages,
   mergeUnread,
   messageText,
+  roomInitial,
+  senderInitial,
   senderName,
   setUnread,
   startsGroup,
@@ -155,6 +157,19 @@ describe('setUnread', () => {
       { id: 2, unreadCount: 0 },
     ])
     expect(rooms[1].unreadCount).toBe(5)
+  })
+})
+
+describe('아바타 글자', () => {
+  it('반 전체방은 "반", 나머지 방은 이름 첫 글자다', () => {
+    expect(roomInitial({ roomType: 'all', name: '16기 대전 5반 전체' })).toBe('반')
+    expect(roomInitial({ roomType: 'topic', name: ' 코딩 테스트' })).toBe('코')
+  })
+
+  it('보낸 사람은 이름의 둘째 글자, 한 글자면 그 글자, 탈퇴했으면 물음표다', () => {
+    expect(senderInitial({ sender: { name: '박준호' } })).toBe('준')
+    expect(senderInitial({ sender: { name: '나' } })).toBe('나')
+    expect(senderInitial({ sender: null })).toBe('?')
   })
 })
 
