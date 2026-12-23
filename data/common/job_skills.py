@@ -42,23 +42,108 @@ def _exact_skill(text):
 
 
 def explicit_alternative(fragment):
-    """Only a full, unambiguous OR expression of registered skill aliases."""
-    text = re.sub(r"^[•·*\-]\s*", "", fragment.strip()).rstrip(" .")
+    """Parse only unambiguous OR groups of registered skill aliases."""
+
+    text = unicodedata.normalize("NFC", fragment.strip())
+    text = re.sub(r"^[•·*∘\-]\s*", "", text).rstrip(" .")
+
+    if NEGATION.search(text):
+        return None
+
+    if "/" in text or "+" in text:
+        return None
+
+    original_skills = set(extract_skills(text))
+
+    # A parenthesized alternative is allowed only when its
+    # entire content is an explicit alternative skill alias.
     text = re.sub(
-        '\\s+(?:기반\\s+개발\\s+실무\\s+경험|기반\\s+개발\\s+경험|기반\\s+사용\\s+경험|기반\\s+실무\\s+경험|기반\\s+경험|개발\\s+실무\\s+경험|개발\\s+경험|사용\\s+경험|실무\\s+경험|경험|경험자|개발\\s+가능|사용\\s+가능)(?:\\s+필수)?$',
-        "", text,
+        r"\s*\(\s*(또는|혹은|or)\s+([^()]+)\)",
+        r" \1 \2",
+        text,
+        flags=re.IGNORECASE,
     )
-    list_suffix = re.search(r"\s+중\s*(?:하나|한\s*가지|택\s*1)$", text)
+
+    # Shared qualification suffixes observed in Wanted data.
+    # Anchored patterns prevent stripping independent clauses.
+    suffixes = (
+        r"\s+기반\s+서버\s+애플리케이션\s+개발\s+경험",
+        r"\s+환경에서\s+인프라를\s+구축하거나\s+운영한\s+경험이\s+있는\s+분",
+        r"\s+환경에서\s+서비스를\s+운영해보신\s+분",
+        r"\s*으로\s+백엔드\s+서비스를\s+개발해\s+본\s+분",
+        r"\s*를\s+능숙하게\s+활용해\s+서비스를\s+개발해보신\s+분",
+        r"\s+에\s+대한\s+이해가\s+깊음",
+        r"\s+기반\s+백엔드\s+개발\s+기본기",
+        r"\s+기반\s+서비스를\s+개발하고\s+운영해\s+보신\s+분",
+        r"\s+로\s+완성된\s+서비스를\s+개발,\s*배포,\s*운영한\s+경험이\s+있으신\s+분",
+        r"\s*에\s+대한\s+깊은\s+이해와\s+실무\s+경험이\s+있으신\s+분",
+        r"\s+클라우드\s+인프라\s+운영\s+경험이\s+있으신\s+분",
+        r"\s*로\s+업무\s+자동화·사내\s+도구를\s+구현하고\s+운영해\s+본\s+경험",
+        r"\s*로\s+백엔드\s+코드를\s+읽고\s+수정한\s+경험",
+        r"\s+기반\s+개발\s+실무\s+경험",
+        r"\s+기반\s+개발\s+경험",
+        r"\s+기반\s+사용\s+경험",
+        r"\s+기반\s+실무\s+경험",
+        r"\s+기반\s+경험",
+        r"\s+개발\s+실무\s+경험",
+        r"\s+개발\s+경험",
+        r"\s+사용\s+경험",
+        r"\s+실무\s+경험",
+        r"\s+경험자",
+        r"\s+경험",
+        r"\s+개발\s+가능",
+        r"\s+사용\s+가능",
+    )
+
+    list_suffix = re.search(
+        r"\s+중\s*(?:"
+        r"하나\s+이상을\s+활용한\s+백엔드\s+개발\s+경험이\s+있으신\s+분"
+        r"|하나의\s+언어로\s+프로젝트를\s+완성해\s+본\s+경험"
+        r"|하나(?:\s+이상)?"
+        r"|한\s*가지"
+        r"|택\s*1"
+        r")$",
+        text,
+    )
+
+    if not list_suffix:
+        text = re.sub(
+            "(?:" + "|".join(suffixes) + r")(?:\s+필수)?$",
+            "",
+            text,
+        )
+
+        list_suffix = re.search(
+            r"\s+중\s*(?:하나(?:\s+이상)?|한\s*가지|택\s*1)$",
+            text,
+        )
+
     if list_suffix:
         text = text[:list_suffix.start()]
-        parts = re.split(r"\s*[,，]\s*|\s+(?:또는|혹은|or)\s+", text, flags=re.I)
+
+        parts = re.split(
+            r"\s*[,，]\s*|\s+(?:또는|혹은|or)\s+",
+            text,
+            flags=re.IGNORECASE,
+        )
     else:
-        parts = re.split(r"\s+(?:또는|혹은|or)\s+", text, flags=re.I)
+        parts = re.split(
+            r"\s+(?:또는|혹은|or)\s+",
+            text,
+            flags=re.IGNORECASE,
+        )
+
     if len(parts) < 2:
         return None
+
     slugs = [_exact_skill(part) for part in parts]
+
     if None in slugs or len(set(slugs)) != len(slugs):
         return None
+
+    if set(slugs) != original_skills:
+        return None
+
     return sorted(slugs)
 
 

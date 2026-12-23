@@ -355,5 +355,102 @@ class SharedExperienceAlternativeTests(unittest.TestCase):
                 )
 
 
+
+
+class ObservedAlternativeRegressionTests(unittest.TestCase):
+
+    def test_observed_alternative_expressions(self):
+        from data.common.job_skills import explicit_alternative
+
+        cases = [
+            (
+                "Java 또는 Kotlin 기반 서버 애플리케이션 개발 경험",
+                {"java", "kotlin"},
+            ),
+            (
+                "AWS 또는 GCP 환경에서 인프라를 구축하거나 운영한 경험이 있는 분",
+                {"aws", "gcp"},
+            ),
+            (
+                "React 또는 Angular를 능숙하게 활용해 서비스를 개발해보신 분",
+                {"react", "angular"},
+            ),
+            (
+                "Java, JavaScript, Python 중 하나 이상을 활용한 백엔드 개발 경험이 있으신 분",
+                {"java", "javascript", "python"},
+            ),
+            (
+                "Vue.js (또는 React)에 대한 깊은 이해와 실무 경험이 있으신 분",
+                {"vue", "react"},
+            ),
+            (
+                "Java, Kotlin, Golang 중 하나의 언어로 프로젝트를 완성해 본 경험",
+                {"java", "kotlin", "go"},
+            ),
+            (
+                "Kotlin 또는 TypeScript 기반 개발 경험",
+                {"kotlin", "typescript"},
+            ),
+            (
+                "AWS 또는 GCP 클라우드 인프라 운영 경험이 있으신 분",
+                {"aws", "gcp"},
+            ),
+        ]
+
+        for expression, expected in cases:
+            with self.subTest(expression=expression):
+                self.assertEqual(
+                    set(explicit_alternative(expression) or []),
+                    expected,
+                )
+
+    def test_ambiguous_expressions_are_not_guessed(self):
+        from data.common.job_skills import explicit_alternative
+
+        cases = [
+            "Kotlin/Java + Spring Boot 또는 Node.js",
+            "SQL 또는 NoSQL DB 설계 및 쿼리 튜닝 경험",
+            "Java 또는 Kotlin과 Spring Boot",
+            "TypeScript(Node.js) 또는 Java",
+            "Python 또는 Ansible 개발 경험",
+            "Java 또는 Kotlin 경험이 없어도",
+            "React 또는 유사 프레임워크(Vue, Svelte 등)",
+            "Kubernetes 학습 또는 사용 경험",
+        ]
+
+        for expression in cases:
+            with self.subTest(expression=expression):
+                self.assertIsNone(explicit_alternative(expression))
+
+    def test_actual_group_extraction(self):
+        from data.common.job_skills import extract_job_skills
+
+        result = extract_job_skills(chr(10).join([
+            "자격요건",
+            "Java 또는 Kotlin 기반 서버 애플리케이션 개발 경험",
+            "Docker",
+            "우대사항",
+            "AWS 또는 GCP 클라우드 인프라 운영 경험이 있으신 분",
+        ]))
+
+        self.assertFalse(result["review_required"])
+
+        self.assertEqual(
+            set(result["required_skill_candidates"]),
+            {"docker"},
+        )
+
+        groups = {
+            (frozenset(group["skills"]), group["is_required"])
+            for group in result["alternative_skill_groups"]
+        }
+
+        self.assertEqual(groups, {
+            (frozenset({"java", "kotlin"}), True),
+            (frozenset({"aws", "gcp"}), False),
+        })
+
+
+
 if __name__ == "__main__":
     unittest.main()
