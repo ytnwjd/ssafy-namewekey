@@ -8,6 +8,7 @@ from threading import Barrier
 import pytest
 from django.core.cache import cache
 from django.db import connection
+from django.test import Client
 from django.utils import timezone
 from drf_spectacular.generators import SchemaGenerator
 from rest_framework.exceptions import AuthenticationFailed
@@ -465,3 +466,61 @@ def test_schema_shows_auth_apis():
         content = paths[LOGIN]["post"]["responses"][status]["content"]["application/json"]
         assert content["schema"] == {"$ref": "#/components/schemas/ErrorResponse"}
     assert "403" not in paths[LOGIN]["post"]["responses"]
+
+
+# 조작한 요청 · Django 관리자 로그인
+
+
+@pytest.mark.parametrize("depth", [500, 2_000, 100_000])
+@pytest.mark.parametrize("wrap", ["%s", '{"email": %s, "password": "x"}'])
+def test_deeply_nested_json_is_400(depth, wrap):
+    body = wrap % ("[" * depth + "]" * depth)
+    client = APIClient(raise_request_exception=False)
+
+    response = client.post("/api/v1/auth/login/", data=body, content_type="application/json")
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "VALIDATION_ERROR"
+
+
+@pytest.fixture
+def staff():
+    return make_user("staff@example.com", is_staff=True, is_superuser=True)
+
+
+def admin_login(password, email="staff@example.com"):
+    """Django 관리자에 로그인한다. 성공하면 302, 실패하면 폼을 다시 보여 주는 200."""
+    return Client().post("/django-admin/login/", {"username": email, "password": password})
+
+
+def test_django_admin_login_locks_after_five_failures(api, staff):
+    assert [admin_login("wrong").status_code for _ in range(5)] == [200] * 5
+
+    locked = admin_login(PASSWORD)
+
+    assert locked.status_code == 200
+    assert "로그인에 5번 실패했어요." in locked.content.decode()
+    # 화면 로그인과 함께 센다. 한쪽이 막히면 다른 쪽으로 더 시도할 수 없다
+    assert login(api, "staff@example.com").status_code == 429
+
+
+def test_django_admin_login_is_locked_by_api_failures(api, staff):
+    fail(api, 5, "staff@example.com")
+
+    assert admin_login(PASSWORD).status_code == 200
+
+
+def test_django_admin_login_success_resets_count(staff):
+    for _ in range(4):
+        admin_login("wrong")
+
+    assert admin_login(PASSWORD).status_code == 302
+    assert [admin_login("wrong").status_code for _ in range(4)] == [200] * 4
+    assert admin_login(PASSWORD).status_code == 302
+
+
+def test_django_admin_rejects_non_staff_and_keeps_counting(user):
+    for _ in range(5):
+        assert admin_login(PASSWORD, EMAIL).status_code == 200
+
+    assert "로그인에 5번 실패했어요." in admin_login(PASSWORD, EMAIL).content.decode()
