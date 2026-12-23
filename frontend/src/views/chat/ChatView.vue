@@ -23,6 +23,8 @@ const tab = ref('mine')
 const rooms = ref([])
 const isLoading = ref(true)
 const error = ref(null)
+// 참여는 됐지만 아직 내 목록에서 확인하지 못한 방. 목록을 불러오면 비운다
+const joinedId = ref(null)
 
 const activeId = computed(() => (route.params.roomId ? Number(route.params.roomId) : null))
 const activeRoom = computed(() => rooms.value.find((room) => room.id === activeId.value) ?? null)
@@ -30,29 +32,42 @@ const activeRoom = computed(() => rooms.value.find((room) => room.id === activeI
 // 모바일은 한 화면만 보인다. 목록을 못 불러왔으면 에러가 보이도록 목록 쪽을 보여 준다
 const showsRoom = computed(() => activeId.value !== null && !error.value)
 
+const errorText = computed(() =>
+  joinedId.value === null
+    ? error.value?.message
+    : '채팅방에 참여했어요. 그런데 목록을 불러오지 못했어요.',
+)
+
 let controller = null
 
 async function load() {
   controller?.abort()
-  controller = new AbortController()
+  const current = new AbortController()
+  controller = current
   isLoading.value = true
   error.value = null
 
   try {
-    rooms.value = await fetchChatRooms({ signal: controller.signal })
+    rooms.value = await fetchChatRooms({ signal: current.signal })
+    joinedId.value = null
   } catch (failure) {
     // 화면을 떠나서 취소한 요청은 알리지 않는다
     if (failure.code !== 'REQUEST_CANCELED') {
       error.value = failure
     }
   } finally {
-    isLoading.value = false
+    // 취소된 앞 요청이 새 요청의 불러오는 중 표시를 끄지 않게 한다
+    if (controller === current) {
+      isLoading.value = false
+    }
   }
 }
 
-// 새로 참여한 방을 내 목록에 넣고 바로 들어간다
+// 새로 참여한 방을 내 목록에 넣고 바로 들어간다.
+// 목록을 못 불러와도 주소는 그 방으로 옮겨 둔다 → 다시 시도가 성공하면 방이 바로 열린다
 async function handleJoined(roomId) {
   tab.value = 'mine'
+  joinedId.value = roomId
   await load()
   router.push({ name: 'chat', params: { roomId } })
 }
@@ -127,7 +142,7 @@ onBeforeUnmount(() => controller?.abort())
 
       <ChatRoomBrowser v-if="tab === 'all'" @joined="handleJoined" />
       <div v-else-if="error" class="notice" role="alert">
-        <p>{{ error.message }}</p>
+        <p>{{ errorText }}</p>
         <Button label="다시 시도" size="small" @click="load" />
       </div>
       <p v-else-if="isLoading" class="notice">채팅방을 불러오는 중이에요.</p>
@@ -144,6 +159,12 @@ onBeforeUnmount(() => controller?.abort())
     />
     <div v-else class="main placeholder">
       <p v-if="isLoading">채팅방을 불러오는 중이에요.</p>
+
+      <!-- 목록을 못 불러오면 참여 여부를 알 수 없다. 참여하지 않은 방으로 안내하지 않는다 -->
+      <template v-else-if="error">
+        <p>{{ errorText }}</p>
+        <Button label="다시 시도" size="small" @click="load" />
+      </template>
 
       <!-- 주소로 직접 들어온 방이 내 목록에 없을 때. 모바일은 목록이 가려져 있어 돌아갈 길을 준다 -->
       <template v-else-if="activeId">
