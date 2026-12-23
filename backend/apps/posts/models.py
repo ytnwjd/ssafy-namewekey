@@ -9,8 +9,25 @@ from django.conf import settings
 from django.contrib.postgres.fields import ArrayField
 from django.contrib.postgres.indexes import GinIndex
 from django.db import models
+from django.db.models.functions import Left
 
 from apps.common.models import TimeStampedModel
+
+# 목록 미리보기(120자)를 만들 때 읽는 본문 길이. 지워질 Markdown 기호까지 넉넉하게 잡는다
+EXCERPT_SOURCE_MAX = 2000
+
+
+class PostQuerySet(models.QuerySet):
+    """자료 글 조회."""
+
+    def for_list(self):
+        """목록용. 본문은 앞부분(body_head)만 읽는다.
+
+        본문 · AI 재료 글은 5만 자까지라, 목록에서 글마다 다 읽으면 서버가 느려진다.
+        """
+        return self.defer("body", "source_text").annotate(
+            body_head=Left("body", EXCERPT_SOURCE_MAX)
+        )
 
 
 class Post(TimeStampedModel):
@@ -73,6 +90,8 @@ class Post(TimeStampedModel):
     is_hidden = models.BooleanField("숨김", default=False)
     published_at = models.DateTimeField("게시 시각", null=True, blank=True)
     deleted_at = models.DateTimeField("삭제 시각", null=True, blank=True)
+
+    objects = PostQuerySet.as_manager()
 
     class Meta:
         db_table = "post"

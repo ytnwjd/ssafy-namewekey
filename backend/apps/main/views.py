@@ -156,9 +156,9 @@ class CommunityView(APIView):
                 .count(),
                 "classmate_count": documents.count(),
             },
-            "recent_posts": posts.select_related("author", "company").order_by(
-                "-published_at", "-id"
-            )[:RECENT_POST_LIMIT],
+            "recent_posts": posts.for_list()
+            .select_related("author", "company")
+            .order_by("-published_at", "-id")[:RECENT_POST_LIMIT],
             "recent_wiki_edits": recent_wiki_edits(user, documents),
             "classmates": classmates,
         }
