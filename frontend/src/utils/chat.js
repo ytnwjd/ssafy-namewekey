@@ -1,5 +1,7 @@
 /** 채팅 화면 계산. 메시지는 오래된 것부터 아래로 쌓는다. */
 
+import { formatDate } from '@/utils/date'
+
 export const MESSAGE_MAX = 1000
 
 // 서버가 연결을 닫은 이유 (consumers.py)
@@ -47,9 +49,14 @@ export function senderName(message) {
   return message.sender?.name ?? '탈퇴한 사용자'
 }
 
-/** 앞 메시지와 다른 사람이거나 5분 넘게 지났으면 이름을 보여 준다. */
+/** 맨 위 메시지거나 앞 메시지와 날짜(KST)가 다르면 그 위에 날짜를 보여 준다. */
+export function startsDay(previous, message) {
+  return !previous || formatDate(previous.createdAt) !== formatDate(message.createdAt)
+}
+
+/** 날짜가 바뀌었거나, 앞 메시지와 다른 사람이거나, 5분 넘게 지났으면 이름을 보여 준다. */
 export function startsGroup(previous, message) {
-  if (!previous || message.messageType === 'system') {
+  if (startsDay(previous, message) || message.messageType === 'system') {
     return true
   }
 
