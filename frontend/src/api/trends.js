@@ -35,3 +35,9 @@ export const fetchRoleSkillDemand = (signal) =>
     signal,
     timeout: 15_000,
   })
+
+export const fetchWeeklySkillDemand = (signal) =>
+  client.get('/trends/jobs/weekly-skills/', {
+    signal,
+    timeout: 15_000,
+  })
