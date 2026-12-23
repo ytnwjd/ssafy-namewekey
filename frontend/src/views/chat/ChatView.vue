@@ -39,6 +39,8 @@ const errorText = computed(() =>
 )
 
 let controller = null
+// 화면을 떠난 뒤 끝난 요청이 다른 화면으로 끌고 가지 않게 한다
+let isUnmounted = false
 
 async function load() {
   controller?.abort()
@@ -69,6 +71,7 @@ async function handleJoined(roomId) {
   tab.value = 'mine'
   joinedId.value = roomId
   await load()
+  if (isUnmounted) return
   router.push({ name: 'chat', params: { roomId } })
 }
 
@@ -118,7 +121,10 @@ async function refreshUnread() {
 }
 
 onMounted(load)
-onBeforeUnmount(() => controller?.abort())
+onBeforeUnmount(() => {
+  isUnmounted = true
+  controller?.abort()
+})
 </script>
 
 <template>
