@@ -62,7 +62,10 @@ describe('전체 채팅방에서 참여', () => {
 
     router = createRouter({
       history: createMemoryHistory(),
-      routes: [{ path: '/chat/:roomId(\\d+)?', name: 'chat', component: ChatView }],
+      routes: [
+        { path: '/chat/:roomId(\\d+)?', name: 'chat', component: ChatView },
+        { path: '/wiki', name: 'wiki', component: { render: () => null } },
+      ],
     })
     await router.push('/chat')
     page = mountPage({ render: () => h(RouterView) }, (app) => app.use(router))
@@ -119,6 +122,26 @@ describe('전체 채팅방에서 참여', () => {
     expect(joinChatRoom).toHaveBeenCalledOnce()
     expect(text()).toContain('코딩 테스트 대화')
     expect(text()).not.toContain('목록을 불러오지 못했어요.')
+  })
+
+  it('참여한 뒤 목록을 불러오는 중에 화면을 떠나면 그 방으로 이동하지 않는다', async () => {
+    await click('전체')
+    // 화면을 떠나 요청이 취소될 때까지 응답하지 않는다
+    fetchChatRooms.mockImplementation(
+      ({ signal }) =>
+        new Promise((_, reject) => {
+          signal.addEventListener('abort', () =>
+            reject(Object.assign(new Error('취소'), { code: 'REQUEST_CANCELED' })),
+          )
+        }),
+    )
+
+    await click('참여')
+    await router.push('/wiki')
+    await flush()
+
+    expect(joinChatRoom).toHaveBeenCalledExactlyOnceWith(2)
+    expect(router.currentRoute.value.fullPath).toBe('/wiki')
   })
 
   it('목록 조회에 성공했는데 내 방이 아니면 미참여로 안내한다', async () => {
