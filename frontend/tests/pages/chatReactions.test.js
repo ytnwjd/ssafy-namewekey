@@ -180,6 +180,64 @@ describe('메시지 이모티콘', () => {
     )
   })
 
+  describe('같은 계정의 다른 연결과 응답 순서가 엇갈릴 때', () => {
+    // 응답을 테스트가 정한 때에 돌려준다
+    const delayed = () => {
+      let resolve
+      const promise = new Promise((done) => {
+        resolve = done
+      })
+      return { promise, resolve: () => resolve({}) }
+    }
+
+    it('단 응답이 늦게 와도, 그사이 다른 연결에서 뗀 것을 다시 보여 주지 않는다', async () => {
+      const response = delayed()
+      addChatReaction.mockReturnValue(response.promise)
+      await open([message(1)])
+
+      picker.select('👍')
+      await flush()
+      // 내 요청의 알림, 이어서 다른 탭에서 뗀 알림이 응답보다 먼저 온다
+      socket.handlers.onReaction({ messageId: 1, emoji: '👍', userId: ME, added: true })
+      socket.handlers.onReaction({ messageId: 1, emoji: '👍', userId: ME, added: false })
+      await flush()
+      response.resolve()
+      await flush()
+
+      expect(chips()).toEqual([])
+    })
+
+    it('뗀 응답이 늦게 와도, 그사이 다른 연결에서 다시 단 것을 지우지 않는다', async () => {
+      const response = delayed()
+      removeChatReaction.mockReturnValue(response.promise)
+      await open([message(1, { reactions: [{ emoji: '👍', userIds: [ME] }] })])
+
+      byClass('chip')[0].props.onClick()
+      await flush()
+      socket.handlers.onReaction({ messageId: 1, emoji: '👍', userId: ME, added: false })
+      socket.handlers.onReaction({ messageId: 1, emoji: '👍', userId: ME, added: true })
+      await flush()
+      response.resolve()
+      await flush()
+
+      expect(chips()).toEqual(['👍1'])
+    })
+
+    it('알림이 오지 않으면 응답대로 반영하고, 늦게 온 내 알림은 한 번만 센다', async () => {
+      await open([message(1)])
+
+      picker.select('👍')
+      await flush()
+
+      expect(chips()).toEqual(['👍1'])
+
+      socket.handlers.onReaction({ messageId: 1, emoji: '👍', userId: ME, added: true })
+      await flush()
+
+      expect(chips()).toEqual(['👍1'])
+    })
+  })
+
   it('안내 · 숨긴 · 삭제된 메시지에는 버튼이 없다', async () => {
     await open([
       message(3, { messageType: 'system' }),
