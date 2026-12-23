@@ -40,8 +40,9 @@ const userInitial = computed(() => userName.value[1] ?? userName.value[0])
     </nav>
 
     <div v-if="userName" class="user">
+      <!-- 반장은 메인 화면의 우리 반 WeKey 관리 버튼으로 들어간다 -->
       <RouterLink
-        v-if="auth.isAdmin"
+        v-if="auth.isRoot"
         :to="{ name: 'admin-signup-requests' }"
         class="menu-item"
         :class="{ 'is-active': isActiveMenu('/admin', route.path) }"
