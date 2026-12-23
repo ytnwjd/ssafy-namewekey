@@ -98,6 +98,36 @@ describe('전체 채팅방에서 참여', () => {
     expect(text()).toContain('코딩 테스트 대화')
   })
 
+  it('참여한 뒤 목록 조회가 실패하면 미참여로 안내하지 않고, 다시 시도하면 방이 열린다', async () => {
+    await click('전체')
+    fetchChatRooms.mockRejectedValue(new Error('서버에 연결할 수 없어요.'))
+
+    await click('참여')
+    await flush()
+
+    expect(text()).toContain('채팅방에 참여했어요. 그런데 목록을 불러오지 못했어요.')
+    expect(text()).not.toContain('참여 중인 채팅방이 아니에요.')
+
+    // 또 실패해도 안내가 그대로 남는다
+    await click('다시 시도')
+    expect(text()).toContain('채팅방에 참여했어요. 그런데 목록을 불러오지 못했어요.')
+
+    fetchChatRooms.mockResolvedValue([mine(1, '반 전체방'), mine(2, '코딩 테스트')])
+    await click('다시 시도')
+
+    // 참여 요청은 다시 보내지 않고 목록만 다시 불러온다
+    expect(joinChatRoom).toHaveBeenCalledOnce()
+    expect(text()).toContain('코딩 테스트 대화')
+    expect(text()).not.toContain('목록을 불러오지 못했어요.')
+  })
+
+  it('목록 조회에 성공했는데 내 방이 아니면 미참여로 안내한다', async () => {
+    await router.push('/chat/2')
+    await flush()
+
+    expect(text()).toContain('참여 중인 채팅방이 아니에요.')
+  })
+
   it('참여에 실패하면 이유를 보여 주고 목록에 남는다', async () => {
     joinChatRoom.mockRejectedValue(new Error('닫힌 채팅방이라 참여할 수 없어요.'))
     await click('전체')
