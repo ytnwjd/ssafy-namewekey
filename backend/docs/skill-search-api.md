@@ -47,7 +47,7 @@ HTTP 400
 
 ## Frontend 연동
 
-기존 `searchSkills(query, { signal })`이 공통 Axios Client를 통해 `/skills/`를 호출한다. Client에서 성공 Envelope의 `data` 배열을 추출한다. Axios에는 원래 문자열을 `params.q`로 전달한다. URL을 직접 작성할 때는 `C++`를 `C%2B%2B`, `C#`을 `C%23`으로 인코딩한다. `.NET`은 그대로 전달할 수 있다.
+기존 `searchSkills(query, { signal })`이 공통 Axios Client를 통해 `/skills/`를 호출한다. Client에서 성공 Envelope의 `data` 배열을 추출한다. Axios를 쓸 때는 인코딩하지 않은 원문 문자열을 `params.q`로 넘긴다. URL을 직접 작성할 때는 `C++`를 `C%2B%2B`, `C#`을 `C%23`으로 인코딩한다. `.NET`은 그대로 전달할 수 있다.
 
 ## 실행과 검증
 
