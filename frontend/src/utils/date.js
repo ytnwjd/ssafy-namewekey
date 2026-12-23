@@ -10,6 +10,14 @@ const partsFormat = new Intl.DateTimeFormat('en-US', {
   minute: '2-digit',
 })
 
+const longDateFormat = new Intl.DateTimeFormat('ko-KR', {
+  timeZone: KST,
+  year: 'numeric',
+  month: 'long',
+  day: 'numeric',
+  weekday: 'long',
+})
+
 function toDate(value) {
   if (value === null || value === undefined || value === '') {
     return null
@@ -35,6 +43,13 @@ export function formatDate(value) {
   const parts = toParts(value)
 
   return parts ? `${parts.year}.${parts.month}.${parts.day}` : ''
+}
+
+/** 요일까지 쓴 KST 날짜. 예: 2026년 12월 11일 금요일 */
+export function formatLongDate(value) {
+  const date = toDate(value)
+
+  return date ? longDateFormat.format(date) : ''
 }
 
 /** KST 시각. 예: 14:30 */

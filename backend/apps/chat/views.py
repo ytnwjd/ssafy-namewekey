@@ -1,7 +1,7 @@
 """채팅 REST API. 메시지 송수신은 consumers.py의 WebSocket이 맡는다."""
 
 from django.db.models import F
-from drf_spectacular.utils import OpenApiParameter, extend_schema
+from drf_spectacular.utils import OpenApiParameter, PolymorphicProxySerializer, extend_schema
 from rest_framework import generics
 from rest_framework.exceptions import NotFound
 from rest_framework.response import Response
@@ -12,25 +12,47 @@ from apps.chat.serializers import (
     ChatMessageSerializer,
     ChatReadResponseSerializer,
     ChatReadSerializer,
+    ChatRoomBrowseSerializer,
     ChatRoomSerializer,
 )
-from apps.chat.services import mark_read, member_room, with_unread_count
+from apps.chat.services import (
+    browse_rooms,
+    join_room,
+    mark_read,
+    member_room,
+    with_member_count,
+    with_unread_count,
+)
 from apps.common.pagination import CursorPagination
 from apps.common.permissions import MAX_BIGINT
 
 
 class ChatRoomListView(APIView):
-    """내 채팅방 목록. 우리 반에서 참여 중인 방 (닫힌 방 제외)."""
+    """채팅방 목록. 우리 반 방만, 닫힌 방 제외. mine은 참여 중인 방, all은 참여하지 않은 방까지."""
 
     @extend_schema(
         parameters=[
-            OpenApiParameter("tab", str, enum=["mine"], description="mine만 (all은 2차)"),
+            OpenApiParameter(
+                "tab", str, enum=["mine", "all"], description="mine(기본): 내 채팅방, all: 전체"
+            ),
         ],
-        responses=ChatRoomSerializer(many=True),
+        responses=PolymorphicProxySerializer(
+            component_name="ChatRoomListItem",
+            serializers=[ChatRoomSerializer, ChatRoomBrowseSerializer],
+            resource_type_field_name=None,
+            many=True,
+        ),
     )
     def get(self, request):
-        """최근 메시지가 있는 방부터. 메시지가 없는 방은 뒤에 id순."""
+        """mine은 최근 메시지가 있는 방부터 (메시지가 없는 방은 뒤에 id순).
+
+        all은 참여하지 않은 방부터 이름순.
+        """
         user = request.user
+
+        if request.query_params.get("tab") == "all":
+            rooms = browse_rooms(user).filter(is_archived=False).order_by("is_joined", "name")
+            return Response(ChatRoomBrowseSerializer(rooms, many=True).data)
 
         # 루트처럼 반이 없는 사용자는 참여한 방이 없다
         if user.classroom_id is None:
@@ -38,11 +60,13 @@ class ChatRoomListView(APIView):
 
         # 최근 대화가 있는 방이 위로, 대화가 없는 방은 맨 뒤로
         rooms = list(
-            with_unread_count(
-                ChatRoom.objects.filter(
-                    classroom_id=user.classroom_id, is_archived=False, members__user=user
-                ),
-                user,
+            with_member_count(
+                with_unread_count(
+                    ChatRoom.objects.filter(
+                        classroom_id=user.classroom_id, is_archived=False, members__user=user
+                    ),
+                    user,
+                )
             ).order_by(F("last_message_at").desc(nulls_last=True), "id")
         )
 
@@ -86,6 +110,19 @@ class ChatMessageListView(generics.ListAPIView):
             raise NotFound()
 
         return ChatMessage.objects.filter(room=room).select_related("sender")
+
+
+class ChatRoomJoinView(APIView):
+    """채팅방 참여. 우리 반의 열린 방만."""
+
+    @extend_schema(request=None, responses=ChatRoomBrowseSerializer)
+    def post(self, request, pk):
+        """다른 반 방 · 없는 방은 404, 닫힌 방은 409. 이미 참여 중이면 그대로 200."""
+        room = join_room(request.user, pk) if pk <= MAX_BIGINT else None
+        if room is None:
+            raise NotFound()
+
+        return Response(ChatRoomBrowseSerializer(browse_rooms(request.user).get(pk=room.pk)).data)
 
 
 class ChatRoomReadView(APIView):

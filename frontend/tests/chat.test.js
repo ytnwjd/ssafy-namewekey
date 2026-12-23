@@ -8,8 +8,11 @@ import {
   mergeMessages,
   mergeUnread,
   messageText,
+  roomInitial,
+  senderInitial,
   senderName,
   setUnread,
+  startsDay,
   startsGroup,
   unreadLabel,
 } from '@/utils/chat'
@@ -54,6 +57,20 @@ describe('메시지 보이기', () => {
   it('탈퇴한 사람은 탈퇴한 사용자로 보인다', () => {
     expect(senderName(message(1, null))).toBe('탈퇴한 사용자')
     expect(senderName(message(1, friend))).toBe('친구')
+  })
+
+  it('맨 위 메시지와 KST로 날짜가 바뀐 메시지 위에만 날짜를 보인다', () => {
+    const late = message(1, me, '2026-12-09T14:59:00Z')
+
+    expect(startsDay(undefined, late)).toBe(true)
+    expect(startsDay(late, message(2, me, '2026-12-09T14:59:59Z'))).toBe(false)
+    expect(startsDay(late, message(2, me, '2026-12-09T15:00:00Z'))).toBe(true)
+  })
+
+  it('날짜가 바뀌면 5분 안에 이어 보내도 이름을 다시 쓴다', () => {
+    const late = message(1, me, '2026-12-09T23:59:00+09:00')
+
+    expect(startsGroup(late, message(2, me, '2026-12-10T00:00:00+09:00'))).toBe(true)
   })
 
   it('같은 사람이 5분 안에 이어 보내면 이름을 다시 쓰지 않는다', () => {
@@ -155,6 +172,19 @@ describe('setUnread', () => {
       { id: 2, unreadCount: 0 },
     ])
     expect(rooms[1].unreadCount).toBe(5)
+  })
+})
+
+describe('아바타 글자', () => {
+  it('반 전체방은 "반", 나머지 방은 이름 첫 글자다', () => {
+    expect(roomInitial({ roomType: 'all', name: '16기 대전 5반 전체' })).toBe('반')
+    expect(roomInitial({ roomType: 'topic', name: ' 코딩 테스트' })).toBe('코')
+  })
+
+  it('보낸 사람은 이름의 둘째 글자, 한 글자면 그 글자, 탈퇴했으면 물음표다', () => {
+    expect(senderInitial({ sender: { name: '박준호' } })).toBe('준')
+    expect(senderInitial({ sender: { name: '나' } })).toBe('나')
+    expect(senderInitial({ sender: null })).toBe('?')
   })
 })
 

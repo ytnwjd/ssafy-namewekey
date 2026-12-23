@@ -5,6 +5,16 @@ export function fetchChatRooms({ signal } = {}) {
   return client.get('/chat-rooms/', { params: { tab: 'mine' }, signal })
 }
 
+/** 우리 반의 열린 채팅방 전체. 참여하지 않은 방(isJoined: false)도 있다. */
+export function fetchAllChatRooms({ signal } = {}) {
+  return client.get('/chat-rooms/', { params: { tab: 'all' }, signal })
+}
+
+/** 채팅방 참여. 이미 참여 중이어도 성공한다. */
+export function joinChatRoom(roomId) {
+  return client.post(`/chat-rooms/${roomId}/members/`)
+}
+
 /** 이전 메시지. 최근순 30개씩, cursor는 앞 응답의 next에서 꺼낸 값. */
 export function fetchChatMessages(roomId, { cursor, signal } = {}) {
   return client.get(`/chat-rooms/${roomId}/messages/`, {

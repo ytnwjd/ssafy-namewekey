@@ -8,8 +8,16 @@ import { RouterLink } from 'vue-router'
 import { useChatMessages } from '@/composables/useChatMessages'
 import { useChatSocket } from '@/composables/useChatSocket'
 import { useAuthStore } from '@/stores/auth'
-import { draftError, MESSAGE_MAX, messageText, senderName, startsGroup } from '@/utils/chat'
-import { formatTime } from '@/utils/date'
+import {
+  draftError,
+  MESSAGE_MAX,
+  messageText,
+  senderInitial,
+  senderName,
+  startsDay,
+  startsGroup,
+} from '@/utils/chat'
+import { formatDate, formatLongDate, formatTime } from '@/utils/date'
 
 const props = defineProps({
   room: { type: Object, required: true },
@@ -40,6 +48,13 @@ const { status, send } = useChatSocket(roomId, {
     }
   },
 })
+
+// 방은 모두 내 반 방이라 반 이름은 내 정보에서 가져온다
+const roomInfo = computed(() =>
+  [auth.user?.class?.name, props.room.memberCount && `${props.room.memberCount}명 참여`]
+    .filter(Boolean)
+    .join(' · '),
+)
 
 const statusText = computed(
   () =>
@@ -188,7 +203,10 @@ watch(
       <RouterLink :to="{ name: 'chat' }" class="back" aria-label="채팅방 목록으로">
         <ArrowLeft :size="20" />
       </RouterLink>
-      <h2>{{ room.name }}</h2>
+      <div class="title">
+        <h2>{{ room.name }}</h2>
+        <p v-if="roomInfo">{{ roomInfo }}</p>
+      </div>
     </header>
 
     <p v-if="statusText" class="status" role="status">{{ statusText }}</p>
@@ -216,26 +234,39 @@ watch(
         <p v-if="!messages.length && !pending.length" class="center">첫 메시지를 보내 보세요.</p>
 
         <ol class="list">
-          <li
-            v-for="(message, index) in messages"
-            :key="message.id"
-            class="message"
-            :class="{
-              mine: message.sender?.id === auth.user?.id,
-              system: message.messageType === 'system',
-              muted: message.isHidden || message.isDeleted,
-            }"
-          >
-            <span v-if="startsGroup(messages[index - 1], message)" class="sender">
-              {{ senderName(message) }}
-            </span>
-            <span class="bubble-row">
-              <span class="bubble">{{ messageText(message) }}</span>
-              <time class="time" :datetime="message.createdAt">
-                {{ formatTime(message.createdAt) }}
+          <template v-for="(message, index) in messages" :key="message.id">
+            <li v-if="startsDay(messages[index - 1], message)" class="day">
+              <time :datetime="formatDate(message.createdAt).replaceAll('.', '-')">
+                {{ formatLongDate(message.createdAt) }}
               </time>
-            </span>
-          </li>
+            </li>
+            <li
+              class="message"
+              :class="{
+                mine: message.sender?.id === auth.user?.id,
+                system: message.messageType === 'system',
+                muted: message.isHidden || message.isDeleted,
+              }"
+            >
+              <template v-if="startsGroup(messages[index - 1], message)">
+                <span class="avatar" aria-hidden="true">
+                  <img
+                    v-if="message.sender?.profileImage"
+                    :src="message.sender.profileImage"
+                    alt=""
+                  />
+                  <template v-else>{{ senderInitial(message) }}</template>
+                </span>
+                <span class="sender">{{ senderName(message) }}</span>
+              </template>
+              <span class="bubble-row">
+                <span class="bubble">{{ messageText(message) }}</span>
+                <time class="time" :datetime="message.createdAt">
+                  {{ formatTime(message.createdAt) }}
+                </time>
+              </span>
+            </li>
+          </template>
 
           <li v-for="item in pending" :key="item.clientId" class="message mine pending">
             <span class="bubble-row">
@@ -283,8 +314,19 @@ watch(
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 12px 16px;
+  padding: 12px 20px;
   border-bottom: 1px solid var(--color-border);
+}
+
+.title {
+  min-width: 0;
+}
+
+.title p {
+  margin: 0;
+  color: var(--color-text-sub);
+  font-size: 12px;
+  line-height: 16px;
 }
 
 h2 {
@@ -303,7 +345,7 @@ h2 {
 
 .status {
   margin: 0;
-  padding: 6px 16px;
+  padding: 6px 20px;
   background: var(--color-surface-peach);
   font-size: 13px;
 }
@@ -311,7 +353,7 @@ h2 {
 .messages {
   flex: 1;
   min-height: 0;
-  padding: 12px 16px;
+  padding: 12px 20px;
   overflow-y: auto;
 }
 
@@ -350,59 +392,104 @@ h2 {
   list-style: none;
 }
 
+.day {
+  align-self: center;
+  margin: 12px 0 4px;
+  padding: 2px 12px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--color-border) 45%, var(--color-card));
+  color: var(--color-text-sub);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+/* 왼쪽 여백은 아바타 자리다. 이어 보낸 메시지도 같은 줄에 맞는다 */
 .message {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  gap: 4px;
+  padding-left: 40px;
 }
 
 .message.mine {
   align-items: flex-end;
+  padding-left: 0;
+}
+
+.avatar {
+  position: absolute;
+  top: 8px;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--color-surface-green);
+  color: var(--color-primary-strong);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .sender {
   margin-top: 8px;
   color: var(--color-text-sub);
   font-size: 12px;
+  line-height: 16px;
 }
 
-.message.mine .sender {
+.message.mine .avatar,
+.message.mine .sender,
+.message.system .avatar {
   display: none;
 }
 
 .bubble-row {
   display: flex;
-  align-items: flex-end;
-  gap: 6px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
   max-width: 80%;
 }
 
 .message.mine .bubble-row {
-  flex-direction: row-reverse;
+  align-items: flex-end;
 }
 
 .bubble {
   padding: 8px 12px;
-  border-radius: 14px;
-  background: var(--color-card);
-  border: 1px solid var(--color-border);
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--color-border) 45%, var(--color-card));
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  word-break: keep-all;
 }
 
 .message.mine .bubble {
-  border-color: transparent;
   background: var(--color-surface-green);
 }
 
 .message.muted .bubble {
+  border-color: var(--color-border);
+  background: var(--color-card);
   color: var(--color-text-sub);
   font-style: italic;
 }
 
 .message.system {
   align-items: center;
+  padding-left: 0;
 }
 
 .message.pending .bubble {
@@ -412,7 +499,8 @@ h2 {
 .time {
   flex-shrink: 0;
   color: var(--color-text-sub);
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .failed {
@@ -435,7 +523,7 @@ h2 {
   display: flex;
   align-items: flex-end;
   gap: 8px;
-  padding: 12px 16px 4px;
+  padding: 12px 20px;
   border-top: 1px solid var(--color-border);
 }
 
@@ -452,7 +540,7 @@ textarea {
 
 .composer-error {
   margin: 0;
-  padding: 0 16px 8px;
+  padding: 0 20px 8px;
   color: var(--color-danger);
   font-size: 13px;
 }

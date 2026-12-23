@@ -1,0 +1,20 @@
+# Bluesky 파이프라인을 서비스와 다른 Compose 프로젝트로 띄우는 덧붙임 설정.
+# 같은 프로젝트(wekey)로 띄우면 deploy.sh의 --remove-orphans가 재배포 때 지운다.
+#
+#   docker compose -p wekey-bluesky -f docker-compose.bluesky.yml \
+#     -f docker-compose.bluesky.standalone.yml --profile bluesky up -d
+#
+# 서비스가 먼저 떠 있어야 한다 (서비스 네트워크로 postgres에 접속하고, skill 테이블을 읽는다).
+services:
+  bluesky-jobmanager:
+    # postgres · backend-init은 다른 프로젝트라 depends_on에 둘 수 없다
+    depends_on: !override
+      bluesky-checkpoint-init:
+        condition: service_completed_successfully
+      bluesky-kafka-init:
+        condition: service_completed_successfully
+
+networks:
+  default:
+    name: wekey_default
+    external: true
