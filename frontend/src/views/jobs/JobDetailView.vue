@@ -243,10 +243,16 @@ onScopeDispose(() => {
 
       <BaseCard title="요구 기술">
         <div v-if="job.requiredSkills?.length" class="skills">
-          <div v-for="skill in job.requiredSkills" :key="skill.slug" class="skill-item">
+          <div v-for="skill in job.requiredSkills.filter((item) => item.alternativeGroup == null)" :key="skill.slug" class="skill-item">
             <BaseTag :label="skill.name || skill.slug" />
 
             <BaseBadge v-if="skill.isRequired" variant="green"> 필수 </BaseBadge>
+          </div>
+          <div v-for="group in job.alternativeSkillGroups" :key="'group-' + group.id" class="skill-item">
+            <BaseTag :label="group.names.join(' 또는 ')" />
+            <BaseBadge :variant="group.isRequired ? 'green' : 'neutral'">
+              {{ group.isRequired ? '필수 중 하나' : '우대 중 하나' }}
+            </BaseBadge>
           </div>
         </div>
 

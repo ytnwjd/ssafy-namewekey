@@ -651,3 +651,27 @@ def test_replace_synthetic_rejects_empty_targets(tmp_path, skills):
 
     assert JobPosting.objects.filter(pk=synthetic.pk).exists()
     assert not JobPosting.objects.filter(source="wanted").exists()
+
+
+def test_refresh_wanted_skills_preserves_posting_identity(tmp_path, skills):
+    path = write_export(tmp_path, [record("group-test", required=("python",))])
+    run(path, "--save")
+    posting = JobPosting.objects.get(source_id="group-test")
+    new = record(
+        "group-test",
+        required=(),
+        skill_review_required=False,
+        alternative_skill_groups=[{"skills": ["python", "kotlin"], "is_required": True}],
+    )
+    path = write_export(tmp_path, [new])
+    with pytest.raises(CommandError):
+        run(path, "--save")
+    run(path, "--refresh-wanted-skills")
+    assert posting.posting_skills.count() == 1
+    run(path, "--refresh-wanted-skills", "--save")
+    assert JobPosting.objects.get(source_id="group-test").pk == posting.pk
+    assert set(posting.posting_skills.values_list("skill__slug", "alternative_group")) == {
+        ("python", 1),
+        ("kotlin", 1),
+    }
+    run(path, "--refresh-wanted-skills", "--save")

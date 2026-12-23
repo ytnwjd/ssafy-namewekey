@@ -53,7 +53,7 @@ class JobPostingSkillSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = JobPostingSkill
-        fields = ("slug", "name", "is_required")
+        fields = ("slug", "name", "is_required", "alternative_group")
         read_only_fields = fields
 
 
@@ -93,6 +93,23 @@ class JobPostingListSerializer(serializers.ModelSerializer):
 class JobRecommendationSerializer(JobPostingListSerializer):
     """매칭 점수 및 매칭 이유."""
 
+    alternative_skill_groups = serializers.SerializerMethodField()
+
+    def get_alternative_skill_groups(self, obj) -> list[dict]:
+        groups = {}
+        for row in obj.posting_skills.all():
+            if row.alternative_group is not None:
+                groups.setdefault(row.alternative_group, []).append(row)
+        return [
+            {
+                "id": group_id,
+                "is_required": rows[0].is_required,
+                "skills": sorted(row.skill.slug for row in rows),
+                "names": [r.skill.name for r in sorted(rows, key=lambda r: r.skill.slug)],
+            }
+            for group_id, rows in sorted(groups.items())
+        ]
+
     matched_skill_slugs = serializers.ListField(
         child=serializers.CharField(),
         read_only=True,
@@ -108,6 +125,7 @@ class JobRecommendationSerializer(JobPostingListSerializer):
 
     class Meta(JobPostingListSerializer.Meta):
         fields = JobPostingListSerializer.Meta.fields + (
+            "alternative_skill_groups",
             "matched_skill_slugs",
             "missing_skill_slugs",
             "is_role_matched",

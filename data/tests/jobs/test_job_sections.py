@@ -111,5 +111,144 @@ class JobSectionsTests(unittest.TestCase):
             split_job_sections(None)
 
 
+    def test_wanted_nested_candidate_heading(self):
+        result = split_job_sections(
+            "자격요건\n[이런 분과 함께하고 싶어요]\nPython\n"
+            "우대사항\n[이런 분을 찾고 있어요]\nRedis"
+        )
+        self.assertEqual(result["required_text"], "Python")
+        self.assertEqual(result["preferred_text"], "Redis")
+        self.assertEqual(result["unknown_headings"], [])
+
+    def test_wanted_technology_stack_is_not_a_requirement(self):
+        result = split_job_sections(
+            "자격요건\n[이런 기술 스택을 사용해요]\nJava, Kotlin\n"
+            "현재 스택에 맞지 않아도 괜찮아요.\n"
+            "[이런 분을 찾고 있어요]\nPython"
+        )
+        self.assertEqual(result["required_text"], "Python")
+        self.assertEqual(result["unknown_headings"], [])
+
+    def test_wanted_stack_does_not_promote_preferred(self):
+        result = split_job_sections(
+            "자격요건\nJava\n우대사항\n"
+            "[이런 기술 스택을 사용해요]\nKotlin\n"
+            "[이런 분과 함께하고 싶어요]\nPython"
+        )
+        self.assertEqual(result["required_text"], "Java")
+        self.assertEqual(result["preferred_text"], "Python")
+
+    def test_wanted_unknown_nested_heading_still_stops_collection(self):
+        result = split_job_sections(
+            "자격요건\n[이런 분을 찾고 있어요]\nPython\n"
+            "[기타 내용]\nRedis"
+        )
+        self.assertEqual(result["required_text"], "Python")
+        self.assertEqual(len(result["unknown_headings"]), 1)
+
+    def test_wanted_informal_heading_without_context_is_reviewed(self):
+        result = split_job_sections("[이런 분을 찾고 있어요]\nPython")
+        self.assertEqual(result["required_text"], "")
+        self.assertEqual(len(result["unknown_headings"]), 1)
+
+    def test_wanted_heading_aliases(self):
+        result = split_job_sections(
+            "필수 자격요건\nPython\n[이런 분이면 더 좋아요]\nRedis\n"
+            "[이런 일을 해요]\nJava"
+        )
+        self.assertEqual(result["required_text"], "Python")
+        self.assertEqual(result["preferred_text"], "Redis")
+        self.assertEqual(result["unknown_headings"], [])
+
+    def test_wanted_observed_benefits_and_team_headings(self):
+        for heading in (
+            "이런 지원을 받아요", "합류하면 함께할 업무예요",
+            "합류하게 될 팀에 대해 알려드려요", "이렇게 일해요",
+            "이력서는 이렇게 작성하시는 걸 추천해요", "직무 소개",
+            "Healthy to be Wealthy", "Connection & Trust", "Growth as a Team",
+            "Life Comes First", "Support for Focus & Energy", "지원 서류",
+            "Culture 조직 문화", "Growth 개인의 성장 지원", "Health 잘 먹고 건강하게",
+        ):
+            with self.subTest(heading=heading):
+                result = split_job_sections(
+                    f"자격요건\nPython\n[ {heading} ]\nRedis"
+                )
+                self.assertEqual(result["required_text"], "Python")
+                self.assertEqual(result["unknown_headings"], [])
+
+    def test_wanted_generic_stack_outside_requirements(self):
+        for heading in ("기술 스택", "기술스택", "개발 환경"):
+            with self.subTest(heading=heading):
+                result = split_job_sections(
+                    f"회사 소개\n[{heading}]\nJava\n자격요건\nPython"
+                )
+                self.assertEqual(result["required_text"], "Python")
+                self.assertEqual(result["unknown_headings"], [])
+
+    def test_wanted_generic_stack_inside_requirements_stays_ambiguous(self):
+        result = split_job_sections("자격요건\nPython\n[기술 스택]\nJava")
+        self.assertEqual(result["required_text"], "Python")
+        self.assertEqual(len(result["unknown_headings"]), 1)
+
+    def test_wanted_vague_notice_is_not_guessed(self):
+        for heading in ("안내 사항", "참고사항"):
+            with self.subTest(heading=heading):
+                result = split_job_sections(f"자격요건\nPython\n[{heading}]\nJava")
+                self.assertEqual(len(result["unknown_headings"]), 1)
+
+
+    def test_wanted_unknown_subtitle_in_explicit_other_scope(self):
+        result = split_job_sections(
+            "포지션 상세\n[설립 이야기]\nJava\n"
+            "주요업무\n[제품 구축]\nRedis\n"
+            "자격요건\nPython\n혜택 및 복지\n[휴가]\nDocker"
+        )
+        self.assertEqual(result["required_text"], "Python")
+        self.assertEqual(result["preferred_text"], "")
+        self.assertEqual(len(result["unknown_headings"]), 3)
+        self.assertEqual(len(result["nonqualification_unknown_headings"]), 3)
+        self.assertEqual(result["blocking_unknown_headings"], [])
+
+    def test_wanted_unknown_with_no_explicit_outer_scope_is_blocking(self):
+        result = split_job_sections("[설립 이야기]\nJava\n자격요건\nPython")
+        self.assertEqual(result["required_text"], "Python")
+        self.assertEqual(len(result["blocking_unknown_headings"]), 1)
+
+    def test_wanted_candidate_like_heading_in_other_is_blocking(self):
+        result = split_job_sections(
+            "포지션 상세\n[이런 분과 잘 맞아요]\nJava\n자격요건\nPython"
+        )
+        self.assertEqual(result["required_text"], "Python")
+        self.assertEqual(len(result["blocking_unknown_headings"]), 1)
+
+    def test_wanted_unknown_in_qualification_preserves_parent_but_blocks(self):
+        result = split_job_sections(
+            "자격요건\nPython\n[기타 내용]\nRedis\n"
+            "[이런 분을 찾고 있어요!]\nKafka"
+        )
+        self.assertEqual(result["required_text"], "Python\nKafka")
+        self.assertEqual(len(result["blocking_unknown_headings"]), 1)
+
+    def test_wanted_nested_other_does_not_clear_qualification_scope(self):
+        result = split_job_sections(
+            "자격요건\nPython\n[지원 서류]\nJava\n[기술 스택]\nRedis"
+        )
+        self.assertEqual(result["required_text"], "Python")
+        self.assertEqual(len(result["blocking_unknown_headings"]), 1)
+
+    def test_wanted_new_preferred_alias_retains_role(self):
+        result = split_job_sections(
+            "자격요건\nPython\n[이런 경험을 가진 분이라면 더 좋아요!]\nRedis"
+        )
+        self.assertEqual(result["required_text"], "Python")
+        self.assertEqual(result["preferred_text"], "Redis")
+
+    def test_wanted_vague_notice_inside_other_is_still_blocking(self):
+        result = split_job_sections(
+            "혜택 및 복지\n[참고사항]\nJava\n자격요건\nPython"
+        )
+        self.assertEqual(len(result["blocking_unknown_headings"]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

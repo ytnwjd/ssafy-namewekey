@@ -45,6 +45,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.jobs.models import JobMatchScore, JobPosting, JobPostingSkill, JobScrap
+from apps.jobs.skill_requirements import skill_memberships
 from apps.profiles.models import Skill
 
 KST = ZoneInfo("Asia/Seoul")
@@ -310,10 +311,11 @@ def posting_fields(record):
 
 
 def skill_flags(record):
-    """slug → 필수 여부. 필수와 우대에 모두 있으면 필수로 본다."""
-    required = set(record.get("required_skill_candidates") or [])
-    preferred = set(record.get("preferred_skill_candidates") or []) - required
-    return {**dict.fromkeys(preferred, False), **dict.fromkeys(required, True)}
+    """slug → (required, alternative_group)."""
+    try:
+        return skill_memberships(record)
+    except ValueError as exc:
+        raise CommandError(f"{record.get('source_id')}: {exc}") from exc
 
 
 class Command(BaseCommand):
@@ -340,6 +342,7 @@ class Command(BaseCommand):
             help="--source wanted와 같이 쓴다. 같은 트랜잭션에서 합성 공고를 지운다",
         )
         parser.add_argument("--save", action="store_true", help="지정하지 않으면 되돌린다")
+        parser.add_argument("--refresh-wanted-skills", action="store_true")
         parser.add_argument("--expect-jobs", type=int, help="적재 대상 공고 수가 다르면 실패")
         parser.add_argument("--expect-relations", type=int, help="기술 관계 수가 다르면 실패")
 
@@ -352,10 +355,14 @@ class Command(BaseCommand):
         expect_relations,
         source=SYNTHETIC,
         replace_synthetic=False,
+        refresh_wanted_skills=False,
         **options,
     ):
         if replace_synthetic and source != WANTED:
             raise CommandError("--replace-synthetic은 --source wanted와 같이 써야 해요.")
+        if refresh_wanted_skills and source != "wanted":
+            raise CommandError("--refresh-wanted-skills requires wanted source")
+        self.refresh_wanted_skills = refresh_wanted_skills
         self.source = source
         numbered = read_records(path)
         for number, record in numbered:
@@ -424,11 +431,35 @@ class Command(BaseCommand):
                     posting.job_roles = fields["job_roles"]
                     posting.save(update_fields=["job_roles", "updated_at"])
                     counts["roles_filled"] += 1
-                continue
-            counts["inserted"] += 1
+                if not self.refresh_wanted_skills:
+                    continue
+                old = {
+                    slug: (required, group)
+                    for slug, required, group in posting.posting_skills.values_list(
+                        "skill__slug", "is_required", "alternative_group"
+                    )
+                }
+                target = expected[record["source_id"]]
+                if old == target:
+                    continue
+                if (
+                    record.get("skill_review_required") is not False
+                    or "alternative_skill_groups" not in record
+                ):
+                    raise CommandError("Skill refresh requires an explicitly non-review record")
+                # Preserve the posting and scraps; invalidate only its cached matches.
+                posting.posting_skills.all().delete()
+                JobMatchScore.objects.filter(job_posting=posting).delete()
+            else:
+                counts["inserted"] += 1
             relations = [
-                JobPostingSkill(job_posting=posting, skill_id=skills[slug], is_required=required)
-                for slug, required in sorted(expected[record["source_id"]].items())
+                JobPostingSkill(
+                    job_posting=posting,
+                    skill_id=skills[slug],
+                    is_required=required,
+                    alternative_group=group,
+                )
+                for slug, (required, group) in sorted(expected[record["source_id"]].items())
             ]
             created_relations = JobPostingSkill.objects.bulk_create(
                 relations, ignore_conflicts=True
@@ -448,13 +479,13 @@ class Command(BaseCommand):
             )
         actual_pairs = set(
             JobPostingSkill.objects.filter(job_posting__source=self.source).values_list(
-                "job_posting__source_id", "skill_id", "is_required"
+                "job_posting__source_id", "skill_id", "is_required", "alternative_group"
             )
         )
         expected_pairs = {
-            (source_id, skills[slug], required)
+            (source_id, skills[slug], required, group)
             for source_id, flags in expected.items()
-            for slug, required in flags.items()
+            for slug, (required, group) in flags.items()
         }
         if actual_pairs != expected_pairs:
             raise CommandError(

@@ -101,3 +101,13 @@ export function hasMatchScore(job) {
 export function jobTab(tab) {
   return tab === 'recommended' || tab === 'scraps' ? tab : 'all'
 }
+
+// A missing group is represented by one slug in the legacy score payload.
+export function missingJobSkillLabels(job) {
+  const missing = job.missingSkillSlugs || []
+  const groups = job.alternativeSkillGroups || []
+  return missing.map((slug) => {
+    const group = groups.find((item) => item.skills.includes(slug))
+    return group ? group.names.join(' 또는 ') : slug
+  })
+}
