@@ -55,14 +55,18 @@ const trendClass = (n) => (n == null || n === 0 ? 'neutral' : n > 0 ? 'up' : 'do
   <section v-if="!compact" class="github-dashboard" aria-labelledby="github-heading">
     <header class="dashboard-head">
       <div>
-        <h1 id="github-heading">개발 기술 트렌드</h1>
-        <p class="dashboard-description">개발 활동, 채용 시장과 우리 반의 기술 현황을 비교해요.</p>
+        <h1 id="github-heading">개발자 기술 트렌드</h1>
+        <p class="dashboard-description">
+          개발자들의 기술 관심도, 실제 개발 활동과 채용 시장 수요를 비교해요.
+        </p>
       </div>
       <button class="refresh" type="button" :disabled="isLoading" @click="reload">
         ↻ GitHub 새로고침
       </button>
     </header>
+    <slot name="bluesky" />
     <WidgetState
+      v-if="isLoading || error || data?.end"
       :is-loading="isLoading"
       :error="error"
       :is-empty="!data?.end"
@@ -115,10 +119,7 @@ const trendClass = (n) => (n == null || n === 0 ? 'neutral' : n > 0 ? 'up' : 'do
       </div>
     </WidgetState>
 
-    <slot name="bluesky" />
-    <slot name="comparison" />
-
-    <div v-if="!isLoading && !error && data?.end" class="panels">
+    <div class="panels">
       <BaseCard as="section" title="GitHub 언어별 활동" title-tag="h2" class="panel">
         <div class="panel-subhead">
           <span>저장소 주 언어별 공개 이벤트 수</span>
@@ -127,7 +128,12 @@ const trendClass = (n) => (n == null || n === 0 ? 'neutral' : n > 0 ? 'up' : 'do
             <span><i class="previous-key"></i> 직전 24시간</span>
           </div>
         </div>
-        <div v-if="!languages.length" class="no-data">언어를 확인할 수 있는 저장소가 없어요.</div>
+        <p v-if="isLoading" class="no-data">언어별 활동을 불러오고 있어요.</p>
+        <p v-else-if="error" class="no-data">언어별 활동을 조회하지 못했어요.</p>
+        <p v-else-if="!data?.end" class="no-data">첫 GitHub 집계를 준비하고 있어요.</p>
+        <div v-else-if="!languages.length" class="no-data">
+          언어를 확인할 수 있는 저장소가 없어요.
+        </div>
         <div v-else class="language-chart">
           <div class="chart-head"><span>언어</span><span>이벤트</span><span>증감률</span></div>
           <div v-for="row in languages" :key="row.language" class="chart-row">
@@ -158,7 +164,7 @@ const trendClass = (n) => (n == null || n === 0 ? 'neutral' : n > 0 ? 'up' : 'do
           </div>
         </div>
         <button
-          v-if="languageRows.length > 8"
+          v-if="!isLoading && !error && data?.end && languageRows.length > 8"
           class="expand"
           type="button"
           :aria-expanded="expandedLanguages"
@@ -171,7 +177,10 @@ const trendClass = (n) => (n == null || n === 0 ? 'neutral' : n > 0 ? 'up' : 'do
 
       <BaseCard as="section" title="GitHub 트렌딩 레포" title-tag="h2" class="panel">
         <div class="panel-subhead">최근 24시간 새로 받은 스타 수</div>
-        <div v-if="!repos.length" class="no-data">해당 기간에 새 스타가 없어요.</div>
+        <p v-if="isLoading" class="no-data">트렌딩 레포를 불러오고 있어요.</p>
+        <p v-else-if="error" class="no-data">트렌딩 레포를 조회하지 못했어요.</p>
+        <p v-else-if="!data?.end" class="no-data">첫 GitHub 집계를 준비하고 있어요.</p>
+        <div v-else-if="!repos.length" class="no-data">해당 기간에 새 스타가 없어요.</div>
         <ol v-else class="repo-list">
           <li v-for="(repo, index) in repos" :key="repo.name">
             <a
@@ -194,7 +203,7 @@ const trendClass = (n) => (n == null || n === 0 ? 'neutral' : n > 0 ? 'up' : 'do
           </li>
         </ol>
         <button
-          v-if="allRepos.length > 5"
+          v-if="!isLoading && !error && data?.end && allRepos.length > 5"
           class="expand"
           type="button"
           :aria-expanded="expandedRepos"
@@ -206,6 +215,7 @@ const trendClass = (n) => (n == null || n === 0 ? 'neutral' : n > 0 ? 'up' : 'do
         <p class="panel-note">스타 취소는 반영하지 않으며 GitHub 공식 트렌딩 순위와는 달라요.</p>
       </BaseCard>
     </div>
+    <slot name="comparison" />
   </section>
 
   <BaseCard v-else as="section" title="GitHub 트렌딩 레포" title-tag="h2" class="compact-card">
@@ -317,16 +327,16 @@ h1 {
   justify-content: center;
   gap: 7px;
   min-width: 0;
-  min-height: 126px;
-  padding: 19px;
+  min-height: 108px;
+  padding: 16px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-card);
   background: var(--color-card);
 }
 .primary-metric {
-  background: var(--color-primary-strong);
-  border-color: var(--color-primary-strong);
-  color: white;
+  background: var(--color-surface-green);
+  border-color: var(--color-border);
+  color: var(--color-primary-strong);
 }
 .metric-label {
   font-size: 13px;
@@ -352,7 +362,7 @@ h1 {
 }
 .primary-metric .metric-label,
 .primary-metric .metric-detail {
-  color: #e8ebdc;
+  color: var(--color-text-sub);
 }
 .language-value {
   font-size: clamp(21px, 2.5vw, 29px);
@@ -386,7 +396,7 @@ h1 {
 }
 .panels {
   display: grid;
-  grid-template-columns: minmax(0, 1.42fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
   align-items: start;
   gap: 16px;
 }

@@ -11,7 +11,6 @@ import {
 } from 'chart.js'
 import { fetchBlueskyMentions, fetchBlueskyRising } from '@/api/trends'
 import { risingEmptyText } from '@/utils/skillComparison'
-import BaseCard from '@/components/common/BaseCard.vue'
 import WidgetState from '@/components/main/WidgetState.vue'
 import { useWidgetData } from '@/composables/useWidgetData'
 import {
@@ -150,23 +149,20 @@ const width = (value) => `${(value / maximum.value) * 100}%`
 </script>
 
 <template>
-  <BaseCard as="section" title="Bluesky 급상승 기술" title-tag="h2" class="bluesky-card">
-    <template #actions>
-      <button type="button" class="refresh" :disabled="isLoading || seriesLoading" @click="refresh">
-        ↻ 새로고침
-      </button>
-    </template>
-
+  <section class="bluesky-card" aria-label="Bluesky 기술 트렌드">
     <div class="source-line">
       <span><span class="source-dot"></span> Bluesky 게시글 · 최근 1시간 / 직전 1시간 비교</span>
       <span v-if="data?.asOf">집계 기준 {{ formatTime(data.asOf) }} KST · 5분 지연</span>
       <span v-if="data?.latestBucket">마지막 집계 {{ formatTime(data.latestBucket) }} KST</span>
       <span v-if="data?.status === 'stale'">최근 집계 지연</span>
+      <button type="button" class="refresh" :disabled="isLoading || seriesLoading" @click="refresh">
+        ↻ 새로고침
+      </button>
     </div>
 
-    <div class="bluesky-grid">
+    <div class="bluesky-grid" :class="{ 'empty-ranking': !isLoading && !rows.length }">
       <div class="ranking">
-        <h3 class="section-title">급상승 기술 TOP 10</h3>
+        <h2 class="section-title">실시간 급상승 키워드 TOP 10</h2>
         <WidgetState
           :is-loading="isLoading && !data"
           :error="error"
@@ -216,8 +212,10 @@ const width = (value) => `${(value / maximum.value) * 100}%`
       <div class="detail">
         <div class="detail-header">
           <div>
-            <p class="detail-label">기술별 언급량 추이</p>
-            <h3>{{ manualIds === null ? '언급량 TOP 5' : '선택 기술 비교' }}</h3>
+            <h2 class="section-title">키워드 언급량 추이</h2>
+            <p class="detail-label">
+              {{ manualIds === null ? '언급량 TOP 5' : '선택 기술 비교' }}
+            </p>
           </div>
           <div class="period-buttons" role="group" aria-label="조회 기간">
             <button
@@ -291,11 +289,14 @@ const width = (value) => `${(value / maximum.value) * 100}%`
     <p class="source-note">
       급상승 순위는 최근 1시간의 증가 건수 기준, 그래프는 선택 기간의 실제 집계 언급량 기준이에요.
     </p>
-  </BaseCard>
+  </section>
 </template>
 
 <style scoped>
 .bluesky-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
   gap: 12px;
 }
 .source-line {
@@ -317,13 +318,21 @@ const width = (value) => `${(value / maximum.value) * 100}%`
 }
 .bluesky-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.38fr);
-  gap: 20px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 16px;
   align-items: start;
 }
+.bluesky-grid.empty-ranking {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .ranking,
 .detail {
   min-width: 0;
+  padding: 20px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-card);
 }
 .list-head,
 .keyword {
@@ -367,8 +376,11 @@ const width = (value) => `${(value / maximum.value) * 100}%`
   cursor: default;
 }
 .section-title {
-  font-size: 14px;
-  margin: 0 0 6px;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: -0.025em;
+  margin: 0 0 8px;
 }
 .keyword-label {
   display: flex;
@@ -454,10 +466,6 @@ const width = (value) => `${(value / maximum.value) * 100}%`
   background: #b4b9a4;
 }
 .detail {
-  border: 1px solid var(--color-border);
-  border-radius: 12px;
-  padding: 16px;
-  background: #fafbf7;
   min-height: 285px;
 }
 .detail-header {
@@ -472,9 +480,7 @@ const width = (value) => `${(value / maximum.value) * 100}%`
   color: var(--color-text-sub);
   margin: 0 0 3px;
 }
-.detail h3 {
-  margin: 0;
-  font-size: 20px;
+.detail h2 {
   overflow-wrap: anywhere;
 }
 .period-buttons {
@@ -616,6 +622,7 @@ const width = (value) => `${(value / maximum.value) * 100}%`
     grid-template-columns: minmax(0, 1fr) 58px 60px;
     gap: 5px;
   }
+  .ranking,
   .detail {
     padding: 12px;
   }
