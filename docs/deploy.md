@@ -744,6 +744,35 @@ bash scripts/restore-db.sh --list
     (API 200, 위조한 `CF-Connecting-IP`도 통과) 같은 날 GCP 방화벽 80 · 443을 Cloudflare 대역으로만 제한했고,
     이후 서버 IP 직접 접속은 시간 초과, 도메인 접속은 정상인 것을 확인했다.
 
+## Bluesky 실시간 집계
+
+Kafka · Flink · 수집기를 서비스와 **다른 Compose 프로젝트(`wekey-bluesky`)** 로 띄운다. 같은 프로젝트로 띄우면
+`deploy.sh`의 `--remove-orphans`가 재배포 때 지운다. 메모리를 2.5GB쯤 써서 8GB 이상 서버에서만 켠다.
+서비스를 먼저 배포한 뒤(`bluesky_skill_mention` 테이블이 있어야 한다) 켠다.
+
+```bash
+cd ~/wekey
+bsky() { docker compose -p wekey-bluesky -f docker-compose.bluesky.yml -f docker-compose.bluesky.standalone.yml --profile bluesky "$@"; }
+bsky build bluesky-jobmanager bluesky-collector
+bsky up -d
+```
+
+`bsky`는 그 터미널에서만 유지된다. 새로 접속하면 앞의 두 줄을 다시 실행한다.
+
+```bash
+bsky exec -T bluesky-jobmanager curl -fsS http://localhost:8081/jobs/overview   # state가 RUNNING
+bsky stop                                                                       # 끄기 (데이터는 남는다)
+```
+
+서비스를 재배포해도 이 컨테이너는 그대로 돈다. `data/`의 Bluesky 코드가 바뀌었을 때만 `bsky build`부터 다시 한다.
+
+**VM이나 JobManager가 재시작되면 Flink Job은 저절로 돌아오지 않는다.** `jobs`가 비어 있으면 체크포인트로 복원한다.
+
+```bash
+CP=$(bsky exec -T bluesky-jobmanager sh -c 'ls -td /opt/flink/checkpoints/*/chk-*/ | head -1'); CP=${CP%/}; echo "$CP"
+bsky exec -T bluesky-jobmanager python3 /opt/flink/usrlib/consumer/bluesky_submit.py --restore "$CP"
+```
+
 ## GitHub 트렌드 스냅샷
 
 기존 운영 Compose 설정에 GitHub 집계 결과의 읽기 전용
@@ -759,3 +788,39 @@ bash scripts/restore-db.sh --list
 
 수집, 집계 및 상세 갱신 정책은
 [GH Archive 운영 문서](../data/GHARCHIVE.md)를 참고한다.
+
+### 서버에서 매시간 갱신
+
+`scripts/refresh-gharchive.sh`가 Spark 컨테이너 하나를 잠깐 띄워 최근 48시간을 수집 · 집계하고 `latest.json`을 바꾼다.
+Airflow · HDFS는 필요 없다. 서비스 compose와 따로 돌아서 `deploy.sh`와 서로 영향이 없다.
+
+- 원본이 1시간 단위로 올라와서 화면의 기준 시각은 현재보다 1~2시간 늦다.
+- 메모리는 최대 2GB로 제한한다. **메모리 4GB 서버에서는 켜지 않는다** (8GB 이상).
+- 언어 조회(요청 최대 200번) 때문에 한 번에 30분쯤 걸린다. 앞 실행이 안 끝났으면 다음 실행은 건너뛴다.
+- 실패하거나 언어를 하나도 확인하지 못하면(토큰 만료 등) 기존 스냅샷이 그대로 남는다.
+- 원본 · Parquet · 언어 캐시는 Docker 볼륨 `wekey-gharchive`에 두고, 48시간이 지난 원본 · Parquet은 지운다.
+
+1. GitHub 토큰(공개 저장소 읽기 전용)을 서버의 `data/.env`에 넣는다. 루트 `.env`에 넣으면 backend 컨테이너에도
+   전달되므로 넣지 않는다. 토큰이 만료되면 같은 곳에서 바꾼다.
+
+   ```bash
+   cd ~/wekey
+   touch data/.env && chmod 600 data/.env
+   nano data/.env    # GHARCHIVE_GITHUB_TOKEN=<토큰>
+   ```
+
+2. 한 번 직접 돌려 확인한다. 마지막에 `완료:`가 나와야 한다.
+
+   ```bash
+   nohup bash scripts/refresh-gharchive.sh > ~/gharchive.log 2>&1 &
+   grep -E "GH_|중단|Error|완료" ~/gharchive.log
+   ```
+
+3. 매시 20분에 돌도록 등록한다. 로그는 마지막 실행 것만 남는다.
+
+   ```bash
+   (crontab -l 2>/dev/null; echo '20 * * * * bash $HOME/wekey/scripts/refresh-gharchive.sh > $HOME/gharchive.log 2>&1') | crontab -
+   crontab -l
+   ```
+
+끄려면 `crontab -e`에서 그 줄을 지운다. 이미지를 다시 만들려면 `docker image rm wekey-gharchive:3.5.4` 후 다시 실행한다.
