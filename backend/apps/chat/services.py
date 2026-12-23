@@ -196,10 +196,23 @@ def build_message_envelope(message, room, now):
     }
 
 
+def is_storable(text):
+    """DB에 저장하고 다른 화면으로 보낼 수 있는 글자인지."""
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        return False
+    return "\x00" not in text
+
+
 def clean_content(content):
     """보낼 본문을 확인한다. 앞뒤 공백을 빼고 1~1000자가 아니면 400."""
     if not isinstance(content, str) or not content.strip():
         raise BusinessError("INVALID_MESSAGE", "메시지를 입력해 주세요.", 400)
+
+    # 저장할 수 없는 글자(NUL · 짝이 없는 surrogate). 화면에서는 입력되지 않고 조작한 요청에만 있다
+    if not is_storable(content):
+        raise BusinessError("INVALID_MESSAGE", "보낼 수 없는 글자가 들어 있어요.", 400)
 
     # 길이는 공백을 뺀 뒤에 센다 (저장도 뺀 값으로)
     content = content.strip()
